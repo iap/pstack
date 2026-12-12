@@ -8,7 +8,7 @@ git history preserves the final converted state.
 |---|---|---|
 | `plugin.json` | hand-written | Root agent-plugin manifest (JSON). Edit directly. |
 | `skills/` | hand-written | All `SKILL.md` and references. Edit directly. |
-| `config/models.json` | hand-written | Model panel; edit directly. |
+| `config/models.json` | derived copy | Model panel; source of truth is `tools/assets/model-panel.json` — edit that and mirror here (Stage-D equality in `validate.py` enforces both). |
 | `assets/` | hand-written | Manifest asset refs. Edit directly. |
 | `README.md` | hand-written | Edit directly. |
 | `LICENSE` | hand-written | MIT for this distribution (© Iko); upstream pstack attribution lives in `NOTICE.md`. Edit directly. |
