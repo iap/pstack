@@ -1,50 +1,37 @@
 # Dependabot configuration.
 #
-# Why this file exists: every action and tool in this repo is pinned - actions to
-# full commit SHAs, Python tools via uv.lock. A pin never moves on its own, so
-# without automation the pins silently rot; that is the failure mode the "pin SHA
-# must stay in lock-step" rule in AGENTS.md guards against by hand. Dependabot
-# understands SHA pins: for the github-actions ecosystem it opens a PR that
-# updates BOTH the SHA and the trailing `# vN` comment, so pins stay exact and
-# current. Review those bumps like any dependency change. NOTE: Dependabot
-# PRs may not trigger this repo's workflows at all (issue #271: pull_request
-# runs can fail at startup with zero jobs for the dependabot actor), so do not
-# assume the CI gates (build, lint, actionlint, determinism) ran on the PR -
-# verify locally or after re-dispatch before merging.
+# Every action and tool here is pinned (actions to full commit SHAs, Python via
+# uv.lock, bun via bun.lock); a pin never moves on its own, so Dependabot keeps
+# them current, updating a github-actions pin's SHA and its trailing `# vN`
+# comment together. Review those bumps like any dependency change. NOTE:
+# Dependabot PRs may not trigger this repo's workflows at all (issue #271), so
+# do not assume the CI gates ran on them - verify locally before merging.
 #
-# Grouped per ecosystem so an update lands as ONE reviewable PR rather than N.
-# Groups carry `update-types: [minor, patch]` deliberately: a major bump is not a
-# routine update, so it falls outside the group and arrives as its own PR where
-# the version jump cannot be mistaken for a patch.
+# One group per ecosystem keeps an update to ONE reviewable PR, with
+# update-types [minor, patch]: a major bump falls outside the group and arrives
+# alone, where it cannot be mistaken for a routine patch.
 #
-# COOLDOWN. A version is held back for a few days after publication before it is
-# proposed, so a release that gets yanked or flagged upstream is never the thing
-# CI validates and a human then approves. Security updates bypass cooldown by
-# design - an advisory is not a reason to wait.
+# Cooldown holds a version back a few days after publication, so a release that
+# is yanked or flagged upstream is never the thing CI validated and a human
+# approved. Security updates bypass cooldown by design. `default-days` is
+# required by tools/check_dependabot.py; the SemVer tiers appear only on
+# ecosystems GitHub documents them for (uv, bun - NOT github-actions).
 #
-# The tiered `semver-*-days` keys are declared for `uv` only. GitHub's Dependabot
-# options reference marks SemVer-bump cooldowns as NOT supported for the
-# github-actions ecosystem (only `default-days` applies there), and an
-# unsupported key invalidates the whole file - which would silently stop
-# version-update PRs entirely.
+# Merge policy (review-enforced, not expressed here). Auto-merge is allowed for
+# the actions minor/patch group only; everything else is merged by a human: any
+# major bump, and the whole uv group until the release workflow stops running
+# `uv run` inside a `contents: write` job. An Actions bump only moves a SHA
+# inside an already-allowlisted owner/repo; a PyPI artifact executes during the
+# build.
 #
-# MERGE POLICY (review-enforced, not expressed in this file). Auto-merge
-# (`gh pr merge --auto --squash`) is allowed for the `actions-minor-patch` group
-# only. Everything else is merged by a human: any major bump, and the whole `uv`
-# group until the release workflow stops running `uv run` inside a
-# `contents: write` job. A PyPI artifact executes during the build; an Actions bump only moves a
-# SHA inside an already-allowlisted owner/repo.
-#
-# Dependabot reads this configuration from master, the default development branch.
+# Dependabot reads this file from the default branch (master).
 
 version: 2
 updates:
   - package-ecosystem: "github-actions"
     directory: "/"
-    target-branch: "master"
     schedule:
       interval: "weekly"
-      day: "monday"
     cooldown:
       default-days: 7
     labels: ["tooling"]
@@ -53,18 +40,16 @@ updates:
         patterns: ["*"]
         update-types: ["minor", "patch"]
 
-  # Composite actions need their own entry. The root entry above covers
-  # .github/workflows plus a repo-root action.yml, but NOT
-  # .github/actions/*/action.yml - observed live: the setup-uv bump landed in
+  # Composite actions need their own entry: the root entry above covers
+  # .github/workflows plus a repo-root action.yml, NOT
+  # .github/actions/*/action.yml (observed live: a setup-uv bump landed in
   # every workflow and skipped .github/actions/build-package, leaving that pin
-  # to rot silently. Directory-scoped entries are the documented pattern
-  # (cf. actions/github-script).
+  # to rot silently). tools/check_dependabot.py enforces one entry for every
+  # composite action that uses an external action.
   - package-ecosystem: "github-actions"
     directory: "/.github/actions/build-package"
-    target-branch: "master"
     schedule:
       interval: "weekly"
-      day: "monday"
     cooldown:
       default-days: 7
     labels: ["tooling"]
@@ -73,14 +58,11 @@ updates:
   # actionlint-py, shellcheck-py).
   - package-ecosystem: "uv"
     directory: "/"
-    target-branch: "master"
     schedule:
       interval: "weekly"
-      day: "monday"
     cooldown:
       default-days: 7
       semver-major-days: 30
-      semver-patch-days: 3
     labels: ["tooling"]
     groups:
       uv-minor-patch:
@@ -91,14 +73,11 @@ updates:
   # package.json inside skills/poteto-mode/scripts/).
   - package-ecosystem: "bun"
     directory: "/skills/poteto-mode/scripts"
-    target-branch: "master"
     schedule:
       interval: "weekly"
-      day: "monday"
     cooldown:
       default-days: 7
       semver-major-days: 30
-      semver-patch-days: 3
     labels: ["tooling"]
     groups:
       bun-minor-patch:

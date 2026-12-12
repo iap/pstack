@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
 """Validate .github/dependabot.yml against the repo's documented rules.
 
-AGENTS.md and .github/dependabot.yml document the contract (cooldowns, semver
-tiers, groups with update-types, directory-scoped entries for composite actions).
-This gate makes it machine-checked. Fixture-based, no network.
+.github/dependabot.yml and CONTRIBUTING.md document the contract (cooldowns,
+semver tiers, groups with update-types, directory-scoped entries for composite
+actions). This gate makes it machine-checked. Fixture-based, no network.
 
 Exit codes: 0 valid; 1 invalid; 2 unreadable input.
 """
