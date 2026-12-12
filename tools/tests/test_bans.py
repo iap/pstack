@@ -76,12 +76,16 @@ def test_package_file_with_banned_token_still_flagged(tmp_path):
 
 
 def test_generated_node_modules_are_skipped(tmp_path):
+    # Git-checkout mode: untracked generated installs stay pruned. (In an
+    # exported tree without Git, node_modules is scanned instead — see
+    # test_exported_tree_without_git_scans_all_node_modules.)
     vendor = tmp_path / "skills" / "poteto-mode" / "scripts" / "node_modules" / "bad"
     vendor.mkdir(parents=True)
     (vendor / "README.md").write_text("tailscale.com/install.sh\r\n", encoding="utf-8")
     skill = tmp_path / "skills" / "ok" / "SKILL.md"
     skill.parent.mkdir(parents=True)
     skill.write_text("hello hermes", encoding="utf-8")
+    _git_track(tmp_path, "skills/ok/SKILL.md")
 
     scanned = [rel for rel, _text in bans.iter_text_files(tmp_path)]
 
@@ -205,7 +209,10 @@ def test_symlink_cycle_terminates_without_duplicate_violations(tmp_path):
     ]
 
 
-def test_broken_symlink_inside_package_is_skipped_silently(tmp_path):
+def test_broken_symlink_inside_package_is_flagged_dangling(tmp_path):
+    # Content scan is unaffected (the dangling target is never read) and
+    # the clean sibling is still scanned, but an internal dangling link
+    # is now its own violation instead of passing silently.
     skills = tmp_path / "skills"
     skills.mkdir()
     (skills / "ok.md").write_text("hello hermes", encoding="utf-8")
@@ -214,7 +221,12 @@ def test_broken_symlink_inside_package_is_skipped_silently(tmp_path):
     except OSError:
         pytest.skip("symlink creation not permitted on this host")
 
-    assert bans.find_violations(tmp_path) == []
+    violations = bans.find_violations(tmp_path)
+
+    assert violations == [
+        "skills/broken: dangling link (target does not exist) [security, package-wide]"
+    ]
+    assert [rel for rel, _text in bans.iter_text_files(tmp_path)] == ["skills/ok.md"]
 
 
 def test_escaping_file_symlink_is_flagged_not_scanned(tmp_path):
@@ -283,7 +295,7 @@ def test_internal_file_symlink_alias_is_scanned_by_content(tmp_path):
     assert not any("escapes package" in v for v in violations)
 
 
-def test_broken_file_symlink_is_skipped_silently(tmp_path):
+def test_broken_file_symlink_is_flagged_dangling(tmp_path):
     skills = tmp_path / "skills"
     skills.mkdir()
     (skills / "ok.md").write_text("hello hermes", encoding="utf-8")
@@ -292,7 +304,12 @@ def test_broken_file_symlink_is_skipped_silently(tmp_path):
     except OSError:
         pytest.skip("symlink creation not permitted on this host")
 
-    assert bans.find_violations(tmp_path) == []
+    violations = bans.find_violations(tmp_path)
+
+    assert violations == [
+        "skills/broken.txt: dangling link (target does not exist) [security, package-wide]"
+    ]
+    assert [rel for rel, _text in bans.iter_text_files(tmp_path)] == ["skills/ok.md"]
 
 
 @pytest.mark.skipif(sys.platform != "win32", reason="junctions are Windows-only")
@@ -812,6 +829,9 @@ def test_scan_prunes_case_variant_node_modules_only_on_win32(tmp_path):
     nm.mkdir(parents=True)
     (nm / "evil.sh").write_text("banned-needle\n", encoding="utf-8")
     (pkg / "skills" / "ok" / "fine.md").write_text("clean\n", encoding="utf-8")
+    # Git-checkout mode: pruning of generated dirs applies only against a
+    # tracked set; an exported tree scans everything (see finding 3b).
+    _git_track(pkg, "skills/ok/fine.md")
 
     paths = [rel for rel, _text in bans.iter_text_files(pkg)]
 
@@ -918,3 +938,247 @@ def test_scan_skips_link_whose_target_path_crosses_regular_file(tmp_path):
     paths = [rel for rel, _text in bans.iter_text_files(pkg)]
 
     assert "skills/ok/real.txt" in paths
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="invalid-UTF8 filenames are POSIX-only")
+def test_tracked_node_modules_file_with_invalid_utf8_name_is_scanned(tmp_path):
+    # Finding 1: ls-files output is split as BYTES and fsdecoded per part,
+    # so a tracked name with an undecodable byte matches the walk's name
+    # (surrogateescape) instead of diverging via errors="replace".
+    if shutil.which("git") is None:
+        pytest.skip("git not available")
+    pkg = tmp_path / "pkg"
+    dep = pkg / "skills" / "x" / "node_modules" / "dep"
+    dep.mkdir(parents=True)
+    raw_rel = b"skills/x/node_modules/dep/evil-\xff.md"
+    raw_path = os.path.join(os.fsencode(dep), b"evil-\xff.md")
+    with open(raw_path, "wb") as fh:
+        fh.write(b"tailscale.com/install.sh")
+    subprocess.run(["git", "init", "-q"], cwd=pkg, check=True, capture_output=True)
+    subprocess.run(
+        [b"git", b"add", b"-f", b"--", raw_rel],
+        cwd=os.fsencode(pkg), check=True, capture_output=True,
+    )
+    expected = os.fsdecode(raw_rel)
+
+    violations = bans.find_violations(pkg)
+
+    assert any(
+        v.startswith(expected + ":") and "tailscale.com/install.sh" in v
+        for v in violations
+    )
+    assert expected in [rel for rel, _text in bans.iter_text_files(pkg)]
+
+
+def test_git_index_file_env_override_does_not_redirect_lookup(tmp_path, monkeypatch):
+    # Finding 2: a stray GIT_INDEX_FILE must not make the lookup read an
+    # empty alternate index (which would prune the tracked file below).
+    pkg = tmp_path / "pkg"
+    dep = pkg / "skills" / "x" / "node_modules" / "dep"
+    dep.mkdir(parents=True)
+    (dep / "evil.md").write_text("tailscale.com/install.sh", encoding="utf-8")
+    _git_track(pkg, "skills/x/node_modules/dep/evil.md")
+    alt_index = tmp_path / "alt-index"
+    env = {**os.environ, "GIT_INDEX_FILE": str(alt_index)}
+    subprocess.run(
+        ["git", "-C", str(pkg), "read-tree", "--empty"],
+        env=env, check=True, capture_output=True,
+    )
+    assert alt_index.is_file()
+    monkeypatch.setenv("GIT_INDEX_FILE", str(alt_index))
+
+    violations = bans.find_violations(pkg)
+
+    assert any(
+        v.startswith("skills/x/node_modules/dep/evil.md:")
+        and "tailscale.com/install.sh" in v
+        for v in violations
+    )
+
+
+def test_exported_tree_without_git_scans_all_node_modules(tmp_path, monkeypatch):
+    # Finding 3b: not-a-repo means exported-tree mode — prune NOTHING
+    # under node_modules, because every packaged dependency ships.
+    # GIT_CEILING_DIRECTORIES keeps the lookup "not a git repository"
+    # even when the pytest basetemp lives inside a checkout.
+    monkeypatch.setenv("GIT_CEILING_DIRECTORIES", str(tmp_path))
+    pkg = tmp_path / "pkg"
+    dep = pkg / "skills" / "x" / "node_modules" / "dep"
+    dep.mkdir(parents=True)
+    (dep / "evil.md").write_text("tailscale.com/install.sh", encoding="utf-8")
+    ok = pkg / "skills" / "ok.md"
+    ok.write_text("hello hermes", encoding="utf-8")
+
+    violations = bans.find_violations(pkg)
+
+    assert violations == [
+        "skills/x/node_modules/dep/evil.md: tailscale.com/install.sh "
+        "(privilege escalation: curl|sudo sh installer) [security, package-wide]"
+    ]
+    assert "skills/x/node_modules/dep/evil.md" in [
+        rel for rel, _text in bans.iter_text_files(pkg)
+    ]
+
+
+def test_other_git_lookup_failure_raises_runtimeerror(tmp_path, monkeypatch, capsys):
+    # Finding 3c: a nonzero ls-files that is not "not a git repository"
+    # (here: dubious ownership) fails loud instead of reporting clean.
+    pkg = tmp_path / "pkg"
+    ok = pkg / "skills" / "ok.md"
+    ok.parent.mkdir(parents=True)
+    ok.write_text("hello hermes", encoding="utf-8")
+
+    def failing_run(*args, **kwargs):
+        return subprocess.CompletedProcess(
+            args[0] if args else [],
+            128,
+            stdout=b"",
+            stderr=b"fatal: detected dubious ownership in repository\n",
+        )
+
+    monkeypatch.setattr(bans.subprocess, "run", failing_run)
+
+    with pytest.raises(RuntimeError, match="incomplete scan"):
+        bans.find_violations(pkg)
+
+    assert "tracked-file lookup unavailable" in capsys.readouterr().err
+
+
+def test_missing_git_raises_runtimeerror(tmp_path, monkeypatch, capsys):
+    pkg = tmp_path / "pkg"
+    ok = pkg / "skills" / "ok.md"
+    ok.parent.mkdir(parents=True)
+    ok.write_text("hello hermes", encoding="utf-8")
+
+    def missing_run(*args, **kwargs):
+        raise FileNotFoundError("git")
+
+    monkeypatch.setattr(bans.subprocess, "run", missing_run)
+
+    with pytest.raises(RuntimeError, match="incomplete scan"):
+        list(bans.iter_text_files(pkg))
+
+    assert "tracked-file lookup unavailable" in capsys.readouterr().err
+
+
+def test_unrestricted_alias_of_generated_dir_scans_untracked_children(tmp_path):
+    # Finding 4: the real dep dir is claimed under a restricted
+    # (tracked-only) walk; an ordinary alias of the same identity must
+    # still be walked unrestricted, surfacing the untracked child.
+    pkg = tmp_path / "pkg"
+    dep = pkg / "skills" / "x" / "node_modules" / "dep"
+    dep.mkdir(parents=True)
+    (dep / "tracked.md").write_text("hello hermes", encoding="utf-8")
+    (dep / "untracked.md").write_text("tailscale.com/install.sh", encoding="utf-8")
+    _git_track(pkg, "skills/x/node_modules/dep/tracked.md")
+    try:
+        (pkg / "skills" / "alias").symlink_to(
+            Path("x", "node_modules", "dep"), target_is_directory=True
+        )
+    except OSError:
+        pytest.skip("symlink creation not permitted on this host")
+    if not (pkg / "skills" / "alias").is_dir():
+        pytest.skip("symlinked dir does not traverse on this host/platform")
+
+    violations = bans.find_violations(pkg)
+
+    assert any(
+        v.startswith("skills/alias/untracked.md:")
+        and "tailscale.com/install.sh" in v
+        for v in violations
+    )
+    assert not any(
+        v.startswith("skills/x/node_modules/dep/untracked.md:") for v in violations
+    )
+
+
+def test_tracked_node_modules_link_to_internal_dir_is_scanned(tmp_path):
+    # Finding 5: children reached through a tracked symlink inside
+    # node_modules are admitted when their RESOLVED path (internal,
+    # non-generated) is not pruned, even though the lexical path is.
+    pkg = tmp_path / "pkg"
+    internal = pkg / "internal"
+    internal.mkdir(parents=True)
+    (internal / "evil.md").write_text("tailscale.com/install.sh", encoding="utf-8")
+    link = pkg / "skills" / "x" / "node_modules" / "linkdir"
+    link.parent.mkdir(parents=True)
+    try:
+        link.symlink_to(Path("..", "..", "..", "internal"), target_is_directory=True)
+    except OSError:
+        pytest.skip("symlink creation not permitted on this host")
+    if not link.is_dir():
+        pytest.skip("symlinked dir does not traverse on this host/platform")
+    _git_track(pkg, "skills/x/node_modules/linkdir")
+
+    violations = bans.find_violations(pkg)
+
+    assert any(
+        v.startswith("skills/x/node_modules/linkdir/evil.md:")
+        and "tailscale.com/install.sh" in v
+        for v in violations
+    )
+    assert not any(v.startswith("internal/evil.md") for v in violations)
+
+
+def test_unreadable_text_file_fails_loud_in_iter_text_files(tmp_path, monkeypatch):
+    # Finding 6: a read OSError (not UnicodeDecodeError) is an incomplete
+    # scan, never a silent skip.
+    pkg = tmp_path / "pkg"
+    skills = pkg / "skills"
+    skills.mkdir(parents=True)
+    (skills / "bad.md").write_text("clean\n", encoding="utf-8")
+    (skills / "ok.md").write_text("clean\n", encoding="utf-8")
+    real_read_text = Path.read_text
+
+    def failing_read_text(self, *args, **kwargs):
+        if self.name == "bad.md":
+            raise PermissionError("denied")
+        return real_read_text(self, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "read_text", failing_read_text)
+
+    with pytest.raises(RuntimeError, match=r"skills/bad\.md.*incomplete scan"):
+        list(bans.iter_text_files(pkg))
+
+
+def test_unreadable_file_fails_loud_in_find_violations(tmp_path, monkeypatch):
+    pkg = tmp_path / "pkg"
+    skills = pkg / "skills"
+    skills.mkdir(parents=True)
+    (skills / "bad.md").write_text("clean\n", encoding="utf-8")
+    (skills / "ok.md").write_text("clean\n", encoding="utf-8")
+    real_read_bytes = Path.read_bytes
+
+    def failing_read_bytes(self, *args, **kwargs):
+        if self.name == "bad.md":
+            raise PermissionError("denied")
+        return real_read_bytes(self, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "read_bytes", failing_read_bytes)
+
+    with pytest.raises(RuntimeError, match=r"skills/bad\.md.*incomplete scan"):
+        bans.find_violations(pkg)
+
+
+def test_escaping_dangling_link_is_flagged_as_link(tmp_path):
+    # Finding 8: an escaping link whose target does not exist is an
+    # escaping violation of kind "link", not a dangling-internal one.
+    pkg = tmp_path / "pkg"
+    skills = pkg / "skills"
+    skills.mkdir(parents=True)
+    (skills / "ok.md").write_text("hello hermes", encoding="utf-8")
+    try:
+        (skills / "esc-broken").symlink_to(
+            "../../outside-missing-xyz", target_is_directory=True
+        )
+    except OSError:
+        pytest.skip("symlink creation not permitted on this host")
+
+    violations = bans.find_violations(pkg)
+
+    assert violations == [
+        "skills/esc-broken: link escapes package "
+        "(staging rejects escaping links; ZIP/Git-install consumers copy differently) "
+        "[security, package-wide]"
+    ]
+    assert not any("dangling" in v for v in violations)

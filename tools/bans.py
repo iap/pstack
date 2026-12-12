@@ -8,6 +8,9 @@ byte-level scan for the security bans only. ``node_modules`` is pruned as
 generated dependency content unless Git tracks a file under it: a
 force-added tracked file ships in Git/ZIP installs, so it is scanned like
 any other package file, while untracked generated installs stay pruned.
+An exported tree (no Git repository) prunes nothing under ``node_modules``
+— every packaged dependency ships, so all of it is scanned — and any other
+tracked-file lookup failure raises instead of reporting a partial scan.
 """
 
 from __future__ import annotations
@@ -538,48 +541,104 @@ def _is_scanned_node_modules_name(name: str) -> bool:
     return name.lower() == "node_modules" and _is_ignored_name(name)
 
 
+# Repo-local Git environment overrides that must not redirect the lookup
+# away from *pkg*'s own index/repository (e.g. an exported-tree scan run
+# from a hook or CI step that exports GIT_INDEX_FILE/GIT_DIR).
+_GIT_ENV_OVERRIDES = (
+    "GIT_DIR",
+    "GIT_WORK_TREE",
+    "GIT_INDEX_FILE",
+    "GIT_OBJECT_DIRECTORY",
+    "GIT_ALTERNATE_OBJECT_DIRECTORIES",
+    "GIT_COMMON_DIR",
+    "GIT_NAMESPACE",
+)
+
+
 def _git_tracked_files(pkg: Path) -> set[str] | None:
-    """Repo-relative POSIX paths Git tracks under *pkg*, or None outside Git.
+    """Repo-relative POSIX paths Git tracks under *pkg*, per coverage mode.
+
+    Returns the tracked set on Git success (prune untracked generated
+    content only), or None for an exported tree — ``git ls-files`` reports
+    "not a git repository" — where nothing under ``node_modules`` is
+    pruned because every packaged dependency ships. Any other failure
+    (git missing, timeout, dubious ownership, any other nonzero exit)
+    raises RuntimeError: a partial scan must never report clean, though
+    the stderr warning is retained for diagnosis.
 
     One bulk ``git ls-files -z`` per scan (mirrors
     ``validate.tracked_files``); per-path ``git ls-files -- <path>`` probes
-    during the walk would be far more subprocesses. None (not a Git
-    checkout, or git unavailable) means the scanner falls back to pruning
-    every ``node_modules`` exactly as before — loudly: a stderr warning
-    marks the degraded coverage so a misconfigured gate cannot pass
-    silently.
+    during the walk would be far more subprocesses. Output is split as
+    BYTES and decoded per part — ``os.fsdecode`` on POSIX (surrogateescape,
+    so undecodable tracked names match the walk's undecodable names),
+    strict UTF-8 on win32 — never with errors="replace", which would
+    diverge from the names the walk produces. Repo-local Git environment
+    overrides are stripped so the lookup always reads *pkg*'s own index.
     """
+    env = {k: v for k, v in os.environ.items() if k not in _GIT_ENV_OVERRIDES}
     try:
         proc = subprocess.run(
             ["git", "-C", str(pkg), "ls-files", "-z"],
             capture_output=True,
             timeout=30,
+            env=env,
         )
     except (OSError, subprocess.SubprocessError) as exc:
         print(
             f"scanner: tracked-file lookup unavailable ({exc}); "
-            "falling back to pruning all node_modules",
+            "refusing to report an incomplete scan",
             file=sys.stderr,
         )
-        return None
+        raise RuntimeError(
+            f"package scan cannot determine tracked files ({exc}); "
+            "incomplete scan, refusing to report clean"
+        ) from exc
     if proc.returncode != 0:
-        detail = proc.stderr.decode("utf-8", "replace").strip().splitlines()
+        stderr_text = proc.stderr.decode("utf-8", "replace")
+        if "not a git repository" in stderr_text.lower():
+            print(
+                "scanner: not a git repository; scanning exported tree "
+                "(all node_modules content included)",
+                file=sys.stderr,
+            )
+            return None
+        detail = stderr_text.strip().splitlines()
+        first = detail[0] if detail else "git ls-files failed"
         print(
-            "scanner: tracked-file lookup unavailable "
-            f"({detail[0] if detail else 'git ls-files failed'}); "
-            "falling back to pruning all node_modules",
+            f"scanner: tracked-file lookup unavailable ({first}); "
+            "refusing to report an incomplete scan",
             file=sys.stderr,
         )
-        return None
-    return {part for part in proc.stdout.decode("utf-8", "replace").split("\0") if part}
+        raise RuntimeError(
+            f"package scan cannot determine tracked files ({first}); "
+            "incomplete scan, refusing to report clean"
+        )
+    try:
+        if sys.platform == "win32":
+            parts = [part.decode("utf-8") for part in proc.stdout.split(b"\0") if part]
+        else:
+            parts = [os.fsdecode(part) for part in proc.stdout.split(b"\0") if part]
+    except UnicodeDecodeError as exc:
+        print(
+            f"scanner: tracked-file lookup undecodable ({exc}); "
+            "refusing to report an incomplete scan",
+            file=sys.stderr,
+        )
+        raise RuntimeError(
+            f"package scan cannot decode tracked files ({exc}); "
+            "incomplete scan, refusing to report clean"
+        ) from exc
+    return set(parts)
 
 
 def _tracked_node_modules_prefixes(pkg: Path) -> set[str] | None:
     """Every ancestor prefix (posix, platform-case-folded) of a tracked path.
 
     A path is tracked-relevant when it is in this set: it either is a
-    tracked file itself or is a directory containing one. ``None`` when
-    Git is unavailable, so callers keep the legacy prune-all rule.
+    tracked file itself or is a directory containing one. ``None`` is
+    exported-tree mode (no Git repository): callers prune nothing under
+    ``node_modules``. Other lookup failures raise (see
+    ``_git_tracked_files``).
     """
     tracked = _git_tracked_files(pkg)
     if tracked is None:
@@ -602,13 +661,14 @@ def _is_pruned_generated_rel(
     With a Git tracked set, only untracked paths are pruned: a tracked
     file under ``node_modules`` (and each directory leading to it) is
     scanned, while untracked siblings in the same ``node_modules`` tree
-    stay pruned as generated installs. Without Git the legacy rule
-    prunes every ``node_modules`` path.
+    stay pruned as generated installs. In exported-tree mode
+    (``tracked_prefixes is None``) nothing is pruned: an exported tree
+    ships every packaged dependency, so all of it is scanned.
     """
+    if tracked_prefixes is None:
+        return False
     if not any(_is_scanned_node_modules_name(part) for part in rel):
         return False
-    if tracked_prefixes is None:
-        return True
     key = "/".join(rel)
     if sys.platform == "win32":
         key = key.lower()
@@ -629,6 +689,25 @@ def _scanned_directory_identity(path: Path) -> tuple[int, int, str]:
     if st.st_ino:
         return (st.st_dev, st.st_ino, "")
     return (st.st_dev, 0, os.path.realpath(path))
+
+
+def _resolved_pkg_rel(path: Path, pkg_resolved: Path) -> tuple[str, ...] | None:
+    """Package-relative parts of *path*'s resolved target, or None.
+
+    None when the target escapes *pkg* or cannot be resolved (loop
+    resolution failure), so callers fall back to the lexical relative
+    path alone. Non-strict resolution keeps dangling targets usable:
+    their normalized would-be location is still package-relative (or
+    recognizably escaping).
+    """
+    try:
+        resolved = path.resolve()
+    except (OSError, RuntimeError):
+        return None
+    try:
+        return resolved.relative_to(pkg_resolved).parts
+    except ValueError:
+        return None
 
 
 def _iter_package_files(
@@ -654,17 +733,25 @@ def _iter_package_files(
     ``node_modules`` (platform case rule via `_is_pruned_generated_rel`;
     tracked files under ``node_modules`` are scanned) are pruned exactly
     as the filters in `iter_text_files` drop them; every other name is
-    scanned as before. An unreadable directory raises RuntimeError naming
-    its package-relative path rather than reporting a partial scan as
-    clean; a broken link target (FileNotFoundError) is silently skipped.
-    The entry cap is charged lazily per scandir entry, before the entry is
-    buffered, so an over-cap directory raises without being read to the end.
-    Returns ``(files, escaping)`` where escaping entries are
-    ``(posix-rel-path, "directory" | "file")``.
+    scanned as before. Prune decisions for children reached through a
+    link consider BOTH the lexical relative path and the resolved
+    relative path (relative to *pkg* when the target stays inside):
+    admission under either view admits the entry. An unreadable directory
+    raises RuntimeError naming its package-relative path rather than
+    reporting a partial scan as clean; a broken link's content is never
+    read, but the link itself is reported (dangling when its target
+    stays inside *pkg*, escaping when it leaves). The entry cap is
+    charged lazily per scandir entry, before the entry is buffered, so
+    an over-cap directory raises without being read to the end.
+    Returns ``(files, escaping, dangling)`` where escaping entries are
+    ``(posix-rel-path, "directory" | "file" | "link")`` ("link" when the
+    escaping target does not exist) and dangling entries are
+    posix-rel-paths of internal links whose target is missing.
     """
-    visited: set[tuple[int, int, str]] = set()
+    visited: set[tuple[tuple[int, int, str], bool]] = set()
     files: list[Path] = []
     escaping: list[tuple[str, str]] = []
+    dangling: list[str] = []
     entries_seen = 0
     try:
         pkg_resolved = pkg.resolve()
@@ -687,9 +774,25 @@ def _iter_package_files(
             raise RuntimeError(
                 f"package scan cannot stat directory {rel_display(rel)}: {exc}"
             ) from exc
-        if identity in visited:
+        # Coverage modes are claimed separately: a directory claimed under
+        # a restricted (tracked-only generated) walk must not suppress a
+        # later unrestricted alias walk of the same identity (which scans
+        # children the restricted walk pruned), and vice versa. A walk is
+        # restricted only when BOTH its lexical and resolved paths sit
+        # under node_modules (in Git mode); admission via either view
+        # otherwise makes the walk scan without pruning.
+        restricted = False
+        if tracked_prefixes is not None and any(
+            _is_scanned_node_modules_name(part) for part in rel
+        ):
+            resolved_rel = _resolved_pkg_rel(path, pkg_resolved)
+            restricted = resolved_rel is None or any(
+                _is_scanned_node_modules_name(part) for part in resolved_rel
+            )
+        key = (identity, restricted)
+        if key in visited:
             return False
-        visited.add(identity)
+        visited.add(key)
         return True
 
     def walk(
@@ -725,46 +828,78 @@ def _iter_package_files(
                             continue
                         child = current / name
                         child_rel = rel + (name,)
+                        # Prune gate: a lexically pruned entry is admitted
+                        # when its resolved relative path (through any
+                        # link ancestors, or the entry's own link target)
+                        # is not pruned; outside-package resolved targets
+                        # get no admission bonus (the lexical view governs).
                         if _is_pruned_generated_rel(child_rel, tracked_prefixes):
-                            continue
-
-                        def entry_flag(probe, _rel=child_rel):
+                            resolved_rel = _resolved_pkg_rel(child, pkg_resolved)
+                            if resolved_rel is None or _is_pruned_generated_rel(
+                                resolved_rel, tracked_prefixes
+                            ):
+                                continue
+                        # Classify via lstat BEFORE following the entry:
+                        # is_dir()/is_file() follow links, so a dangling
+                        # link looks like neither and vanished silently.
+                        try:
+                            lst = entry.stat(follow_symlinks=False)
+                        except OSError as exc:
+                            raise RuntimeError(
+                                f"package scan cannot stat {rel_display(child_rel)}: {exc}"
+                            ) from exc
+                        if entry.is_symlink() or stat.S_ISLNK(lst.st_mode) or _is_junction(child):
+                            # Link entry: resolve the target (non-strict)
+                            # and probe existence by following stat. The
+                            # link's own content is never read here.
                             try:
-                                return probe()
-                            except (FileNotFoundError, NotADirectoryError):
-                                return False  # broken link target: skip
-                            except OSError as exc:
-                                raise RuntimeError(
-                                    f"package scan cannot stat {rel_display(_rel)}: {exc}"
-                                ) from exc
-
-                        if not entry_flag(entry.is_dir):
-                            if entry_flag(entry.is_file):
-                                if entry_flag(entry.is_symlink) or _is_junction(child):
-                                    # Escaping file link: same channel as
-                                    # escaping directory links, and its
-                                    # outside content is not scanned (host
-                                    # content must not affect the scan).
-                                    # Broken links never reach here
-                                    # (is_file is False), so the broken-link
-                                    # skip above is preserved.
-                                    try:
-                                        resolved_file = child.resolve()
-                                    except (OSError, RuntimeError):
-                                        escaping.append(("/".join(child_rel), "file"))
-                                        continue
-                                    if (
-                                        resolved_file != pkg_resolved
-                                        and not resolved_file.is_relative_to(pkg_resolved)
-                                    ):
-                                        escaping.append(("/".join(child_rel), "file"))
-                                        continue
+                                resolved = child.resolve()
+                            except (OSError, RuntimeError):
+                                resolved = None
+                            try:
+                                followed = os.stat(child)
+                            except OSError:
+                                # Missing target, a path through a regular
+                                # file, or a resolution loop: unreachable.
+                                followed = None
+                            if resolved is None:
+                                # Unresolvable loop: cannot prove the
+                                # target stays inside, so report it in the
+                                # fail-safe channel as an escaping link.
+                                escaping.append(
+                                    (
+                                        "/".join(child_rel),
+                                        "link" if followed is None else "directory",
+                                    )
+                                )
+                                continue
+                            if (
+                                resolved != pkg_resolved
+                                and not resolved.is_relative_to(pkg_resolved)
+                            ):
+                                if followed is None:
+                                    kind = "link"
+                                elif stat.S_ISDIR(followed.st_mode):
+                                    kind = "directory"
+                                else:
+                                    kind = "file"
+                                escaping.append(("/".join(child_rel), kind))
+                                continue
+                            if followed is None:
+                                dangling.append("/".join(child_rel))
+                                continue
+                            if stat.S_ISDIR(followed.st_mode):
+                                links_out.append((child, child_rel))
+                            else:
                                 files.append(child)
                             continue
-                        if entry_flag(entry.is_symlink) or _is_junction(child):
-                            links_out.append((child, child_rel))
-                        elif claim(child, child_rel):
-                            subdirs.append((child, child_rel))
+                        if stat.S_ISDIR(lst.st_mode):
+                            if claim(child, child_rel):
+                                subdirs.append((child, child_rel))
+                        elif stat.S_ISREG(lst.st_mode):
+                            files.append(child)
+                        # Other types (fifo/socket/device) are not scanned,
+                        # exactly as the previous is_file() gate behaved.
             except (FileNotFoundError, NotADirectoryError):
                 continue
             except OSError as exc:
@@ -791,12 +926,24 @@ def _iter_package_files(
                 escaping.append(("/".join(link_rel), "directory"))
                 continue
             if resolved != pkg_resolved and not resolved.is_relative_to(pkg_resolved):
-                escaping.append(("/".join(link_rel), "directory"))
+                # Backstop for a target that changed since classification
+                # (the walk already classifies escaping/dangling links):
+                # kind "link" when the target no longer exists.
+                try:
+                    followed = os.stat(link)
+                except OSError:
+                    followed = None
+                kind = "directory"
+                if followed is None:
+                    kind = "link"
+                elif not stat.S_ISDIR(followed.st_mode):
+                    kind = "file"
+                escaping.append(("/".join(link_rel), kind))
                 continue
             if claim(link, link_rel, is_link=True):
                 walk(link, link_rel, next_links)
         links = next_links
-    return sorted(files), sorted(set(escaping))
+    return sorted(files), sorted(set(escaping)), sorted(set(dangling))
 
 
 def iter_text_files(pkg: Path) -> Iterator[tuple[str, str]]:
@@ -807,20 +954,27 @@ def iter_text_files(pkg: Path) -> Iterator[tuple[str, str]]:
 def _iter_text_files(
     pkg: Path, tracked_prefixes: set[str] | None
 ) -> Iterator[tuple[str, str]]:
-    files, _escaping = _iter_package_files(pkg, tracked_prefixes)
+    files, _escaping, _dangling = _iter_package_files(pkg, tracked_prefixes)
     for p in files:
         rel = p.relative_to(pkg)
         if not is_package_path(rel):
             continue
-        if _is_pruned_generated_rel(rel.parts, tracked_prefixes):
-            continue
-        if rel.as_posix() in EXEMPT_REPO_FILES:
+        # No lexical prune re-check here: the walk already applied the
+        # prune decision (lexical OR resolved admission), and re-checking
+        # lexically alone would drop admitted link-reached files.
+        rel_posix = rel.as_posix()
+        if rel_posix in EXEMPT_REPO_FILES:
             continue
         try:
             text = p.read_text(encoding="utf-8")
-        except (UnicodeDecodeError, OSError):
-            continue
-        yield p.relative_to(pkg).as_posix(), text
+        except UnicodeDecodeError:
+            continue  # binary pass (find_violations) handles these
+        except OSError as exc:
+            raise RuntimeError(
+                f"package scan cannot read file {rel_posix}: {exc}; "
+                "incomplete scan, refusing to report a partial scan as clean"
+            ) from exc
+        yield rel_posix, text
 
 
 def find_vocab_violations(pkg: Path) -> list[str]:
@@ -853,46 +1007,67 @@ def _find_vocab_violations(pkg: Path, tracked_prefixes: set[str] | None) -> list
 
 
 def find_violations(pkg: Path) -> list[str]:
-    """Return one human-readable line per banned construct found in pkg."""
+    """Return one human-readable line per banned construct found in pkg.
+
+    Single walk, single read per file: each file's bytes are read once,
+    decoded in memory, and checked on the text path (security + vocab
+    needles) or — when undecodable — the byte path (security needles
+    only, marked "(binary)"). The binary path closes the suffix gap
+    where needle bytes after invalid bytes (or a NUL suffix) previously
+    passed because the text pass skipped undecodable files. An
+    unreadable file raises RuntimeError naming its package-relative
+    path rather than being skipped silently.
+    """
     tracked_prefixes = _tracked_node_modules_prefixes(pkg)
     bad: list[str] = []
-    files, escaping_links = _iter_package_files(pkg, tracked_prefixes)
+    files, escaping_links, dangling_links = _iter_package_files(pkg, tracked_prefixes)
     for rel, kind in escaping_links:
+        label = "link" if kind == "link" else f"{kind} link"
         bad.append(
-            f"{rel}: {kind} link escapes package "
+            f"{rel}: {label} escapes package "
             "(staging rejects escaping links; ZIP/Git-install consumers copy differently) "
             "[security, package-wide]"
         )
-    for rel, text in _iter_text_files(pkg, tracked_prefixes):
-        for needle, why in SECURITY_BANS:
-            if needle in text:
-                bad.append(f"{rel}: {needle} ({why}) [security, package-wide]")
-    # Binary-suffix gap: a file that is not UTF-8-decodable was skipped
-    # entirely, so needle bytes hidden after invalid bytes (or a NUL
-    # suffix) passed. Byte-scan undecodable package files for the
-    # security needles (utf-8 encoded) only; vocab stays text-only.
+    for rel in dangling_links:
+        bad.append(
+            f"{rel}: dangling link (target does not exist) "
+            "[security, package-wide]"
+        )
+    # Skip vocab processing entirely while both lists are empty (they
+    # are; see DELEGATION_VOCAB_BANS) without changing output.
+    check_vocab = bool(DELEGATION_VOCAB_BANS or TRANSCRIPT_VOCAB_BANS)
     for p in files:
         rel = p.relative_to(pkg)
         if not is_package_path(rel):
             continue
-        if _is_pruned_generated_rel(rel.parts, tracked_prefixes):
-            continue
-        if rel.as_posix() in EXEMPT_REPO_FILES:
+        rel_posix = rel.as_posix()
+        if rel_posix in EXEMPT_REPO_FILES:
             continue
         try:
             data = p.read_bytes()
-        except OSError:
-            continue
+        except OSError as exc:
+            raise RuntimeError(
+                f"package scan cannot read file {rel_posix}: {exc}; "
+                "incomplete scan, refusing to report a partial scan as clean"
+            ) from exc
         try:
-            data.decode("utf-8")
+            text = data.decode("utf-8")
         except UnicodeDecodeError:
-            pass
-        else:
-            continue  # decodable: already covered by the text scan above
+            for needle, why in SECURITY_BANS:
+                if needle.encode("utf-8") in data:
+                    bad.append(
+                        f"{rel_posix}: {needle} ({why}) [security, package-wide] (binary)"
+                    )
+            continue
         for needle, why in SECURITY_BANS:
-            if needle.encode("utf-8") in data:
-                bad.append(
-                    f"{rel.as_posix()}: {needle} ({why}) [security, package-wide] (binary)"
-                )
-    bad.extend(_find_vocab_violations(pkg, tracked_prefixes))
+            if needle in text:
+                bad.append(f"{rel_posix}: {needle} ({why}) [security, package-wide]")
+        if check_vocab and not rel_posix.startswith(VOCAB_EXEMPT_PREFIXES):
+            for needle in DELEGATION_VOCAB_BANS:
+                if needle in text:
+                    bad.append(f"{rel_posix}: {needle} [delegation vocab, hermes-facing]")
+            if rel_posix.endswith(".md"):
+                for needle in TRANSCRIPT_VOCAB_BANS:
+                    if needle in text:
+                        bad.append(f"{rel_posix}: {needle} [transcript vocab, hermes-facing]")
     return bad
