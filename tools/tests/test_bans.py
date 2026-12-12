@@ -1,5 +1,6 @@
 """The shared banned-construct scanner: one source of truth for validate + CI gate."""
 
+import errno
 import os
 import shutil
 import subprocess
@@ -973,9 +974,13 @@ def test_tracked_node_modules_file_with_invalid_utf8_name_is_scanned(tmp_path):
     raw_path = os.path.join(os.fsencode(dep), b"evil-\xff.md")
     try:
         fh = open(raw_path, "wb")
-    except (UnicodeEncodeError, ValueError, OSError):
-        # macOS/APFS raises OSError EILSEQ for a non-UTF-8 name; the scanner
-        # path this covers is exercised on Linux CI.
+    except (UnicodeEncodeError, ValueError):
+        pytest.skip("filesystem rejects the raw filename encoding")
+    except OSError as exc:
+        # macOS/APFS reports a non-UTF-8 name as EILSEQ; any other OS error
+        # (permissions, disk full) is a real failure, not a platform limit.
+        if exc.errno != errno.EILSEQ:
+            raise
         pytest.skip("filesystem rejects the raw filename encoding")
     with fh:
         fh.write(b"tailscale.com/install.sh")
