@@ -576,6 +576,9 @@ def _git_tracked_files(pkg: Path) -> set[str] | None:
     overrides are stripped so the lookup always reads *pkg*'s own index.
     """
     env = {k: v for k, v in os.environ.items() if k not in _GIT_ENV_OVERRIDES}
+    # Pin the locale so the "not a git repository" diagnostic below is
+    # English regardless of the caller's locale.
+    env["LC_ALL"] = "C"
     try:
         proc = subprocess.run(
             ["git", "-C", str(pkg), "ls-files", "-z"],
@@ -595,7 +598,13 @@ def _git_tracked_files(pkg: Path) -> set[str] | None:
         ) from exc
     if proc.returncode != 0:
         stderr_text = proc.stderr.decode("utf-8", "replace")
-        if "not a git repository" in stderr_text.lower():
+        # Anchor on a diagnostic LINE: the phrase appearing inside a path
+        # in some other error (e.g. a malformed .git file naming the path)
+        # must not select exported-tree mode.
+        if any(
+            line.startswith("fatal: not a git repository")
+            for line in stderr_text.splitlines()
+        ):
             print(
                 "scanner: not a git repository; scanning exported tree "
                 "(all node_modules content included)",
@@ -691,6 +700,44 @@ def _scanned_directory_identity(path: Path) -> tuple[int, int, str]:
     return (st.st_dev, 0, os.path.realpath(path))
 
 
+def _stat_link_target(
+    child: Path, resolved: Path | None, rel_display: str
+) -> os.stat_result | None:
+    """Follow-stat a link target: stat result, or None when unreachable.
+
+    None only when the target is genuinely missing: FileNotFoundError /
+    NotADirectoryError from the follow-stat itself, or (Windows reports
+    ERROR_INVALID_NAME/EINVAL for a dangling ``../`` target instead of
+    ENOENT) when the resolved target itself lstats as missing, or when
+    resolution already failed as a loop (reported through the escaping
+    channel by the caller). PermissionError or any other OSError on a
+    target that exists — or whose existence cannot be disproved — is an
+    incomplete scan, never a silent dangling verdict.
+    """
+    try:
+        return os.stat(child)
+    except (FileNotFoundError, NotADirectoryError):
+        return None
+    except PermissionError as exc:
+        raise RuntimeError(
+            f"package scan cannot stat {rel_display}: {exc}; "
+            "incomplete scan, refusing to report a partial scan as clean"
+        ) from exc
+    except OSError as exc:
+        if resolved is None:
+            return None
+        try:
+            os.lstat(resolved)
+        except (FileNotFoundError, NotADirectoryError):
+            return None
+        except OSError:
+            pass
+        raise RuntimeError(
+            f"package scan cannot stat {rel_display}: {exc}; "
+            "incomplete scan, refusing to report a partial scan as clean"
+        ) from exc
+
+
 def _resolved_pkg_rel(path: Path, pkg_resolved: Path) -> tuple[str, ...] | None:
     """Package-relative parts of *path*'s resolved target, or None.
 
@@ -748,7 +795,7 @@ def _iter_package_files(
     escaping target does not exist) and dangling entries are
     posix-rel-paths of internal links whose target is missing.
     """
-    visited: set[tuple[tuple[int, int, str], bool]] = set()
+    visited: set[tuple[tuple[int, int, str], bool, bool]] = set()
     files: list[Path] = []
     escaping: list[tuple[str, str]] = []
     dangling: list[str] = []
@@ -774,22 +821,32 @@ def _iter_package_files(
             raise RuntimeError(
                 f"package scan cannot stat directory {rel_display(rel)}: {exc}"
             ) from exc
-        # Coverage modes are claimed separately: a directory claimed under
-        # a restricted (tracked-only generated) walk must not suppress a
-        # later unrestricted alias walk of the same identity (which scans
-        # children the restricted walk pruned), and vice versa. A walk is
-        # restricted only when BOTH its lexical and resolved paths sit
-        # under node_modules (in Git mode); admission via either view
-        # otherwise makes the walk scan without pruning.
-        restricted = False
-        if tracked_prefixes is not None and any(
+        # Coverage policies are claimed separately: a directory claimed
+        # under one pruning policy must not suppress a later walk of the
+        # same identity under a policy that checks more. The key carries
+        # BOTH views, not just their conjunction: a tracked
+        # node_modules alias to an ordinary in-package directory
+        # (lexical view under node_modules, resolved view outside it)
+        # prunes lexically-pruned children whose resolved target escapes
+        # (resolved view is None, so no admission bonus) — e.g. a nested
+        # escaping link is skipped — while an ordinary alias to the same
+        # directory reports it. Keying only on "restricted" (both views
+        # under node_modules) would collapse those walks onto one claim
+        # and let whichever alias claimed first suppress the other's
+        # classification. The two flags are booleans, so the key space
+        # per identity stays finite and alias cycles still terminate.
+        # In exported-tree mode nothing is pruned, so both flags are
+        # False and every walk shares one claim.
+        lexical_generated = tracked_prefixes is not None and any(
             _is_scanned_node_modules_name(part) for part in rel
-        ):
+        )
+        resolved_generated = False
+        if lexical_generated:
             resolved_rel = _resolved_pkg_rel(path, pkg_resolved)
-            restricted = resolved_rel is None or any(
+            resolved_generated = resolved_rel is None or any(
                 _is_scanned_node_modules_name(part) for part in resolved_rel
             )
-        key = (identity, restricted)
+        key = (identity, lexical_generated, resolved_generated)
         if key in visited:
             return False
         visited.add(key)
@@ -856,12 +913,13 @@ def _iter_package_files(
                                 resolved = child.resolve()
                             except (OSError, RuntimeError):
                                 resolved = None
-                            try:
-                                followed = os.stat(child)
-                            except OSError:
-                                # Missing target, a path through a regular
-                                # file, or a resolution loop: unreachable.
-                                followed = None
+                            # Missing target / path through a regular
+                            # file / resolution loop: unreachable (None).
+                            # PermissionError on an existing target raises
+                            # inside the helper (incomplete scan).
+                            followed = _stat_link_target(
+                                child, resolved, "/".join(child_rel)
+                            )
                             if resolved is None:
                                 # Unresolvable loop: cannot prove the
                                 # target stays inside, so report it in the
@@ -890,8 +948,11 @@ def _iter_package_files(
                                 continue
                             if stat.S_ISDIR(followed.st_mode):
                                 links_out.append((child, child_rel))
-                            else:
+                            elif stat.S_ISREG(followed.st_mode):
                                 files.append(child)
+                            # Other types (fifo/socket/device) are not
+                            # queued for reading, exactly as the non-link
+                            # branch below treats them.
                             continue
                         if stat.S_ISDIR(lst.st_mode):
                             if claim(child, child_rel):
@@ -929,10 +990,7 @@ def _iter_package_files(
                 # Backstop for a target that changed since classification
                 # (the walk already classifies escaping/dangling links):
                 # kind "link" when the target no longer exists.
-                try:
-                    followed = os.stat(link)
-                except OSError:
-                    followed = None
+                followed = _stat_link_target(link, resolved, "/".join(link_rel))
                 kind = "directory"
                 if followed is None:
                     kind = "link"

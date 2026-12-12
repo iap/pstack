@@ -93,15 +93,34 @@ def test_generated_node_modules_are_skipped(tmp_path):
     assert bans.find_violations(tmp_path) == []
 
 
+# Repo-location Git variables inherited from the caller's environment
+# (hooks, CI wrappers) must not redirect fixture setup away from the
+# tmp package's own repository.
+_GIT_ENV_LOCATION_VARS = (
+    *bans._GIT_ENV_OVERRIDES,
+    "GIT_CEILING_DIRECTORIES",
+    "GIT_DISCOVERY_ACROSS_FILESYSTEM",
+)
+
+
+def _git_env(extra: dict[str, str] | None = None) -> dict[str, str]:
+    env = {k: v for k, v in os.environ.items() if k not in _GIT_ENV_LOCATION_VARS}
+    if extra:
+        env.update(extra)
+    return env
+
+
 def _git_track(pkg: Path, *paths: str) -> None:
     if shutil.which("git") is None:
         pytest.skip("git not available")
     subprocess.run(
-        ["git", "init", "-q"], cwd=pkg, check=True, capture_output=True, text=True
+        ["git", "init", "-q"], cwd=pkg, check=True, capture_output=True, text=True,
+        env=_git_env(),
     )
     subprocess.run(
         ["git", "add", "-f", *paths],
         cwd=pkg, check=True, capture_output=True, text=True,
+        env=_git_env(),
     )
 
 
@@ -952,12 +971,20 @@ def test_tracked_node_modules_file_with_invalid_utf8_name_is_scanned(tmp_path):
     dep.mkdir(parents=True)
     raw_rel = b"skills/x/node_modules/dep/evil-\xff.md"
     raw_path = os.path.join(os.fsencode(dep), b"evil-\xff.md")
-    with open(raw_path, "wb") as fh:
+    try:
+        fh = open(raw_path, "wb")
+    except (UnicodeEncodeError, ValueError):
+        pytest.skip("filesystem rejects the raw filename encoding")
+    with fh:
         fh.write(b"tailscale.com/install.sh")
-    subprocess.run(["git", "init", "-q"], cwd=pkg, check=True, capture_output=True)
+    subprocess.run(
+        ["git", "init", "-q"], cwd=pkg, check=True, capture_output=True,
+        env=_git_env(),
+    )
     subprocess.run(
         [b"git", b"add", b"-f", b"--", raw_rel],
         cwd=os.fsencode(pkg), check=True, capture_output=True,
+        env=_git_env(),
     )
     expected = os.fsdecode(raw_rel)
 
@@ -979,7 +1006,9 @@ def test_git_index_file_env_override_does_not_redirect_lookup(tmp_path, monkeypa
     (dep / "evil.md").write_text("tailscale.com/install.sh", encoding="utf-8")
     _git_track(pkg, "skills/x/node_modules/dep/evil.md")
     alt_index = tmp_path / "alt-index"
-    env = {**os.environ, "GIT_INDEX_FILE": str(alt_index)}
+    # Deliberate override for this one command only, layered on the
+    # sanitized fixture env (fixture creation above used the clean env).
+    env = _git_env({"GIT_INDEX_FILE": str(alt_index)})
     subprocess.run(
         ["git", "-C", str(pkg), "read-tree", "--empty"],
         env=env, check=True, capture_output=True,
@@ -1182,3 +1211,140 @@ def test_escaping_dangling_link_is_flagged_as_link(tmp_path):
         "[security, package-wide]"
     ]
     assert not any("dangling" in v for v in violations)
+
+
+def test_not_a_git_repo_phrase_inside_path_does_not_select_exported_mode(
+    tmp_path, monkeypatch, capsys
+):
+    # Exported-tree mode is anchored on a stderr LINE starting with
+    # "fatal: not a git repository": the phrase merely appearing inside
+    # a path in another fatal error (malformed .git file) must raise.
+    pkg = tmp_path / "pkg"
+    ok = pkg / "skills" / "ok.md"
+    ok.parent.mkdir(parents=True)
+    ok.write_text("hello hermes", encoding="utf-8")
+    seen_envs: list[dict[str, str]] = []
+
+    def failing_run(*args, **kwargs):
+        seen_envs.append(kwargs.get("env") or {})
+        return subprocess.CompletedProcess(
+            args[0] if args else [],
+            128,
+            stdout=b"",
+            stderr=(
+                b"fatal: invalid gitfile format: "
+                b"/tmp/not a git repository (or any of the parent directories)/.git\n"
+                b"warning: '/some/fatal: not a git repository/x'\n"
+            ),
+        )
+
+    monkeypatch.setattr(bans.subprocess, "run", failing_run)
+
+    with pytest.raises(RuntimeError, match="incomplete scan"):
+        bans.find_violations(pkg)
+
+    assert "tracked-file lookup unavailable" in capsys.readouterr().err
+    # The not-a-repo diagnostic is matched in English regardless of the
+    # caller's locale.
+    assert seen_envs and seen_envs[0].get("LC_ALL") == "C"
+    assert "GIT_DIR" not in seen_envs[0]
+    assert "GIT_INDEX_FILE" not in seen_envs[0]
+
+
+@pytest.mark.parametrize(
+    ("gen_prefix", "ordinary_name"),
+    [("a", "b-ordinary"), ("z", "b-ordinary")],
+    ids=["generated-alias-first", "ordinary-alias-first"],
+)
+def test_alias_claim_keeps_lexical_pruning_policies_apart(
+    tmp_path, gen_prefix, ordinary_name
+):
+    # Ordinary alias and tracked node_modules alias reach the same
+    # in-package directory (internal/, not a package top level, so no
+    # real-path walk claims it first). Their lexical pruning differs:
+    # via the generated alias the nested escaping link is pruned
+    # (lexically under node_modules, resolved outside => no admission),
+    # via the ordinary alias it is classified escaping. Whichever alias
+    # the deferred walk claims first must not suppress the other, so
+    # the escaping link is reported in both orders.
+    pkg = tmp_path / "pkg"
+    internal = pkg / "internal"
+    internal.mkdir(parents=True)
+    (internal / "ok.md").write_text("hello hermes", encoding="utf-8")
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    skills = pkg / "skills"
+    skills.mkdir(parents=True)
+    ordinary = skills / ordinary_name
+    gen_link = skills / gen_prefix / "node_modules" / "genalias"
+    gen_link.parent.mkdir(parents=True)
+    try:
+        (internal / "bad").symlink_to(
+            Path("..", "..", "outside"), target_is_directory=True
+        )
+        ordinary.symlink_to(Path("..", "internal"), target_is_directory=True)
+        gen_link.symlink_to(
+            Path("..", "..", "..", "internal"), target_is_directory=True
+        )
+    except OSError:
+        pytest.skip("symlink creation not permitted on this host")
+    if not ordinary.is_dir() or not gen_link.is_dir():
+        pytest.skip("symlinked dir does not traverse on this host/platform")
+    _git_track(pkg, f"skills/{gen_prefix}/node_modules/genalias")
+
+    violations = bans.find_violations(pkg)
+
+    assert any(
+        v.startswith(f"skills/{ordinary_name}/bad:") and "escapes package" in v
+        for v in violations
+    ), violations
+
+
+def test_symlink_stat_permission_error_is_incomplete_scan(tmp_path, monkeypatch):
+    # EACCES probing a link target is not a dangling link: only
+    # FileNotFoundError/NotADirectoryError mean "unreachable".
+    pkg = tmp_path / "pkg"
+    skills = pkg / "skills"
+    skills.mkdir(parents=True)
+    (skills / "real.txt").write_text("clean\n", encoding="utf-8")
+    link = skills / "deniedlink"
+    try:
+        link.symlink_to("real.txt")
+    except OSError:
+        pytest.skip("symlink creation not permitted on this host")
+    if not link.is_file():
+        pytest.skip("symlinked file does not traverse on this host/platform")
+    real_stat = os.stat
+
+    def failing_stat(path, *args, **kwargs):
+        name = Path(os.fsdecode(os.fspath(path))).name
+        if name == "deniedlink":
+            raise PermissionError("denied")
+        return real_stat(path, *args, **kwargs)
+
+    monkeypatch.setattr(os, "stat", failing_stat)
+
+    with pytest.raises(RuntimeError, match=r"skills/deniedlink.*incomplete scan"):
+        bans.find_violations(pkg)
+
+
+@pytest.mark.skipif(
+    sys.platform == "win32" or not hasattr(os, "mkfifo"),
+    reason="FIFO targets are POSIX-only",
+)
+def test_symlink_to_fifo_is_not_queued_for_reading(tmp_path):
+    # A link to a FIFO must not be queued as a file to read (reading
+    # one would block); non-regular link targets are skipped exactly
+    # like non-regular real entries.
+    pkg = tmp_path / "pkg"
+    skills = pkg / "skills"
+    skills.mkdir(parents=True)
+    (skills / "ok.md").write_text("hello hermes", encoding="utf-8")
+    try:
+        os.mkfifo(skills / "real-fifo")
+        (skills / "fifo-link").symlink_to("real-fifo")
+    except OSError:
+        pytest.skip("FIFO/symlink creation not permitted on this host")
+
+    assert bans.find_violations(pkg) == []
+    assert [rel for rel, _text in bans.iter_text_files(pkg)] == ["skills/ok.md"]
