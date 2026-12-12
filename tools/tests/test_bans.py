@@ -973,7 +973,9 @@ def test_tracked_node_modules_file_with_invalid_utf8_name_is_scanned(tmp_path):
     raw_path = os.path.join(os.fsencode(dep), b"evil-\xff.md")
     try:
         fh = open(raw_path, "wb")
-    except (UnicodeEncodeError, ValueError):
+    except (UnicodeEncodeError, ValueError, OSError):
+        # macOS/APFS raises OSError EILSEQ for a non-UTF-8 name; the scanner
+        # path this covers is exercised on Linux CI.
         pytest.skip("filesystem rejects the raw filename encoding")
     with fh:
         fh.write(b"tailscale.com/install.sh")
