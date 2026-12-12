@@ -189,7 +189,7 @@ Every principle is named `principle-<name>` in `skills/` and listed in the
 gateway webhook - fills the excluded `make-bot-ui` slot), `skills/hermes-agent/`
 (harness entry point), `config/models.json` (18-role panel), `NOTICE.md`, and the
 package `LICENSE`. The adapter documentation for pstack in Hermes Agent is repository
-documentation only, at `docs/harness/hermes-agent.md` (not in the release
+documentation only, at `docs/harness/hermes-platform.md` (not in the release
 archive).
 
 Not shipped: upstream `automations/benny/` and `skills/make-bot-ui/`
