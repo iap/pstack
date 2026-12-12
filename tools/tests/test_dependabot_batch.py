@@ -6,6 +6,8 @@ import sys
 from pathlib import Path
 from types import SimpleNamespace
 
+import pytest
+
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import dependabot_batch  # noqa: E402
 import pr_checklist  # noqa: E402
@@ -84,6 +86,13 @@ def _batch_view(body=BATCH_BODY, **extra):
 
 def _proc(returncode=0, stdout="", stderr=""):
     return subprocess.CompletedProcess([], returncode, stdout, stderr)
+
+
+_LS_TREE = "git ls-tree -r -t --full-tree --name-only -z HEAD"
+
+
+def _listing(*paths):
+    return (_LS_TREE, _proc(0, "".join(f"{p}\0" for p in paths), ""))
 
 
 class FakeRunner:
@@ -916,6 +925,7 @@ def test_prepare_aborts_squash_on_conflict(capsys):
             ("git merge --squash ", _proc(1, "", "conflict")),
             ("git diff --name-only -z --no-renames HEAD", _proc(0, "uv.lock\0", "")),
             ("git reset ", _proc(0, "", "")),
+            _listing("uv.lock"),
             ("git checkout HEAD -- uv.lock", _proc(0, "", "")),
         ]
     )
@@ -928,6 +938,126 @@ def test_prepare_aborts_squash_on_conflict(capsys):
     assert "git checkout HEAD -- uv.lock" in joined
     assert not any("--hard" in line or "--abort" in line for line in joined)
     assert "conflict applying #267" in capsys.readouterr().err
+
+
+def test_prepare_conflict_removes_paths_added_by_the_squash(capsys, tmp_path):
+    # `git reset` leaves paths the squash ADDED untracked, and
+    # `git checkout HEAD --` rejects them; the next run would refuse the
+    # dirty tree. The cleanup must unlink exactly those added paths.
+    ndjson = "\n".join(json.dumps(row) for row in RAW)
+    base = "1" * 40
+    added = tmp_path / "newer.toml"
+    added.write_text("x", encoding="utf-8")
+    runner = FakeRunner(
+        [
+            ("gh api --paginate", _proc(0, ndjson, "")),
+            ("git status --porcelain", _proc(0, "", "")),
+            ("git fetch origin --prune", _proc(0, "", "")),
+            ("git fetch --no-prune --no-prune-tags origin dependabot/", _proc(0, "", "")),
+            ("git rev-parse --verify --quiet refs/heads/", _proc(1, "", "")),
+            ("git rev-parse --verify --quiet refs/remotes/origin/", _proc(1, "", "")),
+            ("git switch -c ", _proc(0, "", "")),
+            ("git rev-parse HEAD", [_proc(0, base + "\n"), _proc(0, base + "\n")]),
+            ("git rev-parse FETCH_HEAD", _proc(0, OID_267 + "\n")),
+            ("git merge --squash ", _proc(1, "", "conflict")),
+            (
+                "git diff --name-only -z --no-renames HEAD",
+                _proc(0, "uv.lock\0newer.toml\0", ""),
+            ),
+            ("git reset ", _proc(0, "", "")),
+            _listing("uv.lock"),
+            ("git checkout HEAD -- uv.lock", _proc(0, "", "")),
+        ]
+    )
+    args = SimpleNamespace(
+        repo=REPO, root=tmp_path, date="2026-12-08", base="master",
+        branch="", push=False, create_pr=False, skip_gates=False,
+    )
+    assert dependabot_batch.cmd_prepare(args, runner) == 1
+    assert not added.exists()
+    joined = [" ".join(call) for call in runner.calls]
+    assert "git checkout HEAD -- uv.lock" in joined
+    assert not any(line.startswith("git checkout") and "newer.toml" in line for line in joined)
+    assert "conflict applying #267" in capsys.readouterr().err
+
+
+def test_conflict_cleanup_removes_additions_before_restoring_head(tmp_path):
+    # The squash replaced a tracked symlink with a directory. If HEAD were
+    # restored first, removing the former child would follow the symlink.
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    sentinel = outside / "child"
+    sentinel.write_text("keep", encoding="utf-8")
+    link = tmp_path / "link"
+    link.mkdir()
+    (link / "child").write_text("added", encoding="utf-8")
+
+    seen_child_at_checkout = []
+
+    class RestoringRunner(FakeRunner):
+        def __call__(self, cmd, cwd=None):
+            if cmd[:4] == ["git", "checkout", "HEAD", "--"] and "link" in cmd:
+                seen_child_at_checkout.append((tmp_path / "link" / "child").exists())
+                if (tmp_path / "link").is_dir():
+                    (tmp_path / "link").rmdir()
+                if not (tmp_path / "link").is_symlink():
+                    try:
+                        (tmp_path / "link").symlink_to(outside, target_is_directory=True)
+                    except OSError:
+                        pytest.skip("symlink creation not permitted on this host")
+            return super().__call__(cmd, cwd)
+
+    runner = RestoringRunner([_listing("link")])
+    dependabot_batch._discard_squash_leftovers(tmp_path, ["link", "link/child"], runner)
+
+    assert seen_child_at_checkout == [False]
+    assert sentinel.exists()
+
+
+def test_conflict_cleanup_refuses_symlinked_ancestor(tmp_path, tmp_path_factory, capsys):
+    outside = tmp_path_factory.mktemp("outside")
+    sentinel = outside / "child"
+    sentinel.write_text("keep", encoding="utf-8")
+    try:
+        (tmp_path / "link").symlink_to(outside, target_is_directory=True)
+    except OSError:
+        pytest.skip("symlink creation not permitted on this host")
+    runner = FakeRunner([_listing()])
+
+    dependabot_batch._discard_squash_leftovers(tmp_path, ["link/child"], runner)
+
+    assert sentinel.exists()
+    assert "refusing to clean link/child" in capsys.readouterr().err
+
+
+def test_conflict_cleanup_keeps_tracked_submodule(tmp_path):
+    # A submodule gitlink is in HEAD even when its commit object is absent
+    # from the superproject, so membership must come from ls-tree.
+    sub = tmp_path / "vendor" / "sub"
+    sub.mkdir(parents=True)
+    (sub / "local-only.txt").write_text("keep", encoding="utf-8")
+    runner = FakeRunner([_listing("vendor/sub")])
+
+    dependabot_batch._discard_squash_leftovers(tmp_path, ["vendor/sub"], runner)
+
+    assert (sub / "local-only.txt").exists()
+    assert "git checkout HEAD -- vendor/sub" in [" ".join(c) for c in runner.calls]
+
+
+def test_conflict_cleanup_aborts_when_head_listing_fails(tmp_path, capsys):
+    # An inherited GIT_ICASE_PATHSPECS makes a pathspec ls-tree fatal. A failed
+    # listing must never read as "added" and authorize deletion.
+    tracked = tmp_path / "kept.toml"
+    tracked.write_text("keep", encoding="utf-8")
+    runner = FakeRunner(
+        [(_LS_TREE, _proc(128, "", "fatal: ls-tree: pathspec magic not supported"))]
+    )
+
+    dependabot_batch._discard_squash_leftovers(tmp_path, ["kept.toml"], runner)
+
+    assert tracked.exists()
+    assert not any(cmd[:4] == ["git", "checkout", "HEAD", "--"] for cmd in runner.calls)
+    assert "could not list HEAD" in capsys.readouterr().err
 
 
 def test_close_rejects_unpinned_supersedes_entry():
