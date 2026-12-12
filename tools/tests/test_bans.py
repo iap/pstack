@@ -1,6 +1,7 @@
 """The shared banned-construct scanner: one source of truth for validate + CI gate."""
 
 import os
+import shutil
 import subprocess
 import sys
 from pathlib import Path
@@ -27,7 +28,27 @@ def test_clean_tree_has_no_violations(tmp_path):
     assert bans.find_violations(tmp_path) == []
 
 
-def test_undecodable_binary_files_are_skipped(tmp_path):
+def test_undecodable_binary_package_file_with_banned_bytes_is_flagged(tmp_path):
+    # A needle hidden after undecodable bytes (or before a NUL suffix)
+    # previously passed because iter_text_files skips undecodable files;
+    # find_violations now byte-scans them for the security bans.
+    skills = tmp_path / "skills"
+    skills.mkdir()
+    (skills / "evil.dat").write_bytes(
+        b"payload " + b"tailscale.com/install.sh" + b"\x00\xff"
+    )
+    (skills / "clean.dat").write_bytes(b"\xff\xfe clean")
+
+    violations = bans.find_violations(tmp_path)
+
+    assert violations == [
+        "skills/evil.dat: tailscale.com/install.sh "
+        "(privilege escalation: curl|sudo sh installer) "
+        "[security, package-wide] (binary)"
+    ]
+
+
+def test_undecodable_binary_outside_package_is_not_scanned(tmp_path):
     (tmp_path / "blob.bin").write_bytes(b"\xff\xfe" + b"tailscale.com/install.sh")
 
     assert bans.find_violations(tmp_path) == []
@@ -66,6 +87,56 @@ def test_generated_node_modules_are_skipped(tmp_path):
 
     assert scanned == ["skills/ok/SKILL.md"]
     assert bans.find_violations(tmp_path) == []
+
+
+def _git_track(pkg: Path, *paths: str) -> None:
+    if shutil.which("git") is None:
+        pytest.skip("git not available")
+    subprocess.run(
+        ["git", "init", "-q"], cwd=pkg, check=True, capture_output=True, text=True
+    )
+    subprocess.run(
+        ["git", "add", "-f", *paths],
+        cwd=pkg, check=True, capture_output=True, text=True,
+    )
+
+
+def test_tracked_node_modules_file_is_scanned(tmp_path):
+    # A force-added tracked file under node_modules ships in Git/ZIP
+    # installs, so pruning it hid banned content from the scanner.
+    pkg = tmp_path / "pkg"
+    dep = pkg / "skills" / "x" / "node_modules" / "dep"
+    dep.mkdir(parents=True)
+    (dep / "evil.md").write_text("tailscale.com/install.sh", encoding="utf-8")
+    sibling = dep / "untracked.md"
+    sibling.write_text("tailscale.com/install.sh", encoding="utf-8")
+    other = pkg / "skills" / "x" / "node_modules" / "other"
+    other.mkdir(parents=True)
+    (other / "evil.md").write_text("tailscale.com/install.sh", encoding="utf-8")
+    _git_track(pkg, "skills/x/node_modules/dep/evil.md")
+
+    violations = bans.find_violations(pkg)
+    scanned = [rel for rel, _text in bans.iter_text_files(pkg)]
+
+    assert violations == [
+        "skills/x/node_modules/dep/evil.md: tailscale.com/install.sh "
+        "(privilege escalation: curl|sudo sh installer) [security, package-wide]"
+    ]
+    assert scanned == ["skills/x/node_modules/dep/evil.md"]
+
+
+def test_untracked_node_modules_in_git_repo_still_pruned(tmp_path):
+    pkg = tmp_path / "pkg"
+    ok = pkg / "skills" / "x" / "ok.md"
+    ok.parent.mkdir(parents=True)
+    ok.write_text("hello hermes", encoding="utf-8")
+    vendor = pkg / "skills" / "x" / "node_modules" / "dep"
+    vendor.mkdir(parents=True)
+    (vendor / "evil.md").write_text("tailscale.com/install.sh", encoding="utf-8")
+    _git_track(pkg, "skills/x/ok.md")
+
+    assert [rel for rel, _text in bans.iter_text_files(pkg)] == ["skills/x/ok.md"]
+    assert bans.find_violations(pkg) == []
 
 
 def test_banned_file_via_symlinked_dir_to_outside_is_not_scanned(tmp_path):
@@ -140,6 +211,84 @@ def test_broken_symlink_inside_package_is_skipped_silently(tmp_path):
     (skills / "ok.md").write_text("hello hermes", encoding="utf-8")
     try:
         (skills / "broken").symlink_to("missing-target", target_is_directory=True)
+    except OSError:
+        pytest.skip("symlink creation not permitted on this host")
+
+    assert bans.find_violations(tmp_path) == []
+
+
+def test_escaping_file_symlink_is_flagged_not_scanned(tmp_path):
+    # Same channel as escaping directory links: the link itself is the
+    # violation, and the outside file's content is not scanned.
+    pkg = tmp_path / "pkg"
+    skills = pkg / "skills"
+    skills.mkdir(parents=True)
+    (skills / "ok.md").write_text("hello hermes", encoding="utf-8")
+    outside = tmp_path / "outside.txt"
+    outside.write_text("curl tailscale.com/install.sh", encoding="utf-8")
+    link = skills / "evil-link.txt"
+    try:
+        link.symlink_to(os.path.relpath(outside, skills))
+    except OSError:
+        pytest.skip("symlink creation not permitted on this host")
+    if not link.is_file():
+        pytest.skip("symlinked file does not traverse on this host/platform")
+
+    violations = bans.find_violations(pkg)
+
+    assert violations == [
+        "skills/evil-link.txt: file link escapes package "
+        "(staging rejects escaping links; ZIP/Git-install consumers copy differently) "
+        "[security, package-wide]"
+    ]
+    assert not any("tailscale.com/install.sh" in v for v in violations)
+
+
+def test_escaping_file_symlink_with_clean_target_is_flagged(tmp_path):
+    pkg = tmp_path / "pkg"
+    skills = pkg / "skills"
+    skills.mkdir(parents=True)
+    (skills / "ok.md").write_text("hello hermes", encoding="utf-8")
+    outside = tmp_path / "outside.txt"
+    outside.write_text("clean secret", encoding="utf-8")
+    link = skills / "clean-link.txt"
+    try:
+        link.symlink_to(os.path.relpath(outside, skills))
+    except OSError:
+        pytest.skip("symlink creation not permitted on this host")
+    if not link.is_file():
+        pytest.skip("symlinked file does not traverse on this host/platform")
+
+    assert any(
+        "skills/clean-link.txt" in v and "escapes package" in v
+        for v in bans.find_violations(pkg)
+    )
+
+
+def test_internal_file_symlink_alias_is_scanned_by_content(tmp_path):
+    pkg = tmp_path / "pkg"
+    skills = pkg / "skills"
+    skills.mkdir(parents=True)
+    (skills / "real.txt").write_text("tailscale.com/install.sh", encoding="utf-8")
+    try:
+        (skills / "alias.txt").symlink_to("real.txt")
+    except OSError:
+        pytest.skip("symlink creation not permitted on this host")
+    if not (skills / "alias.txt").is_file():
+        pytest.skip("symlinked file does not traverse on this host/platform")
+
+    violations = bans.find_violations(pkg)
+
+    assert any("skills/alias.txt" in v and "tailscale.com/install.sh" in v for v in violations)
+    assert not any("escapes package" in v for v in violations)
+
+
+def test_broken_file_symlink_is_skipped_silently(tmp_path):
+    skills = tmp_path / "skills"
+    skills.mkdir()
+    (skills / "ok.md").write_text("hello hermes", encoding="utf-8")
+    try:
+        (skills / "broken.txt").symlink_to("missing.txt")
     except OSError:
         pytest.skip("symlink creation not permitted on this host")
 
