@@ -5,7 +5,9 @@
 # them current, updating a github-actions pin's SHA and its trailing `# vN`
 # comment together. Review those bumps like any dependency change. NOTE:
 # Dependabot PRs may not trigger this repo's workflows at all (issue #271), so
-# do not assume the CI gates ran on them - verify locally before merging.
+# do not assume the CI gates ran on them - verify locally, remembering that
+# local checks cannot satisfy required hosted checks; when #271 blocks the bot
+# PR, land the bumps via CONTRIBUTING's human-authored batch procedure.
 #
 # One group per ecosystem keeps an update to ONE reviewable PR, with
 # update-types [minor, patch]: a major bump falls outside the group and arrives
