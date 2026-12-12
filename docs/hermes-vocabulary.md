@@ -8,7 +8,7 @@ Single mapping home for every Cursor-to-hermes vocabulary pair this package enfo
 > [!NOTE]
 > The hermes-vocabulary and hermes-troubleshooting skills have been consolidated into
 > the packaged `skills/hermes-agent/SKILL.md` skill, with adapter documentation in
-> `docs/harness/hermes-agent.md`. The vocabulary bans in `tools/bans.py` have been
+> `docs/harness/hermes-platform.md`. The vocabulary bans in `tools/bans.py` have been
 > reverted (empty lists); separate Phase-1 T9 checks in `tools/validate.py` still
 > reject a short Cursor-token list in shipped skill Markdown (see Enforcement).
 > This file remains the single mapping home.

@@ -1,4 +1,4 @@
-# pstack in Hermes Agent
+# pstack on the Hermes platform
 
 Adapter documentation for running pstack on Hermes Agent: the tools,
 delegation, models, and paths the ported skills assume, and where they differ
@@ -16,11 +16,11 @@ instead of copying the table. Model and preset rules live in
 Pstack skills speak these Hermes tools directly (names are the Hermes
 primitives, never Cursor equivalents):
 
-- `delegate_task` — spawn subagents (single `goal` or batched `tasks`),
-  optionally in the background. `list`/`steer`/`stop` control a running
-  child (`steer` changes its instructions); `continue` separately resumes a
-  *finished* child by ID as its next turn (same session) - it is rejected
-  for a still-running child.
+- `delegate_task` — spawn subagents (single `goal` or batched `tasks`);
+  top-level delegations run in the background. `list`/`steer`/`stop` control
+  a running child (`steer` changes its instructions); `continue` separately
+  resumes a *finished* child by ID as its next turn (same session) - it is
+  rejected for a still-running child.
 - `clarify` — ask the user a question (TUI picker; plain text in an
   interactive session without the TUI). Headless one-shot runs
   (`hermes -z`, `chat -q`) return `undelivered` with no answer: supply the
