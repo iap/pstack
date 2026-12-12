@@ -480,18 +480,24 @@ def _discard_squash_leftovers(root: Path, paths: list[str], runner) -> None:
     checkout, and any path whose parent resolves outside is refused anyway.
     """
     runner(["git", "reset"], root)
-    in_head: list[str] = []
-    added: list[str] = []
-    for p in paths:
-        # Tree membership, not object availability: a submodule gitlink is in
-        # HEAD even when its commit object lives only in the submodule's own
-        # store, and `git cat-file -e HEAD:<path>` would misreport it as
-        # added and let cleanup delete the populated submodule.
-        entry = runner(["git", "ls-tree", "HEAD", "--", p], root)
-        if entry.returncode == 0 and entry.stdout.strip():
-            in_head.append(p)
-        else:
-            added.append(p)
+    # One whole-tree listing, no pathspec: per-path `ls-tree HEAD -- <path>`
+    # interprets the path as a pathspec, which an inherited
+    # GIT_ICASE_PATHSPECS makes fatal, and any failure must never read as
+    # "added". -r -t also lists submodule gitlinks (present in HEAD even when
+    # their commit object lives only in the submodule's own store).
+    listing = runner(
+        ["git", "ls-tree", "-r", "-t", "--full-tree", "--name-only", "-z", "HEAD"], root
+    )
+    if listing.returncode != 0:
+        print(
+            "dependabot-batch: could not list HEAD; leaving the squash result in place: "
+            f"{listing.stderr.strip()[:300]}",
+            file=sys.stderr,
+        )
+        return
+    in_head_set = {p for p in listing.stdout.split("\0") if p}
+    in_head = [p for p in paths if p in in_head_set]
+    added = [p for p in paths if p not in in_head_set]
     root_real = root.resolve()
     for p in added:
         target = root / p

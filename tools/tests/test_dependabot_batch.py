@@ -88,6 +88,13 @@ def _proc(returncode=0, stdout="", stderr=""):
     return subprocess.CompletedProcess([], returncode, stdout, stderr)
 
 
+_LS_TREE = "git ls-tree -r -t --full-tree --name-only -z HEAD"
+
+
+def _listing(*paths):
+    return (_LS_TREE, _proc(0, "".join(f"{p}\0" for p in paths), ""))
+
+
 class FakeRunner:
     def __init__(self, mapping):
         self.mapping = mapping
@@ -918,7 +925,7 @@ def test_prepare_aborts_squash_on_conflict(capsys):
             ("git merge --squash ", _proc(1, "", "conflict")),
             ("git diff --name-only -z --no-renames HEAD", _proc(0, "uv.lock\0", "")),
             ("git reset ", _proc(0, "", "")),
-            ("git ls-tree HEAD -- uv.lock", _proc(0, "100644 blob abc\tuv.lock\n", "")),
+            _listing("uv.lock"),
             ("git checkout HEAD -- uv.lock", _proc(0, "", "")),
         ]
     )
@@ -958,8 +965,7 @@ def test_prepare_conflict_removes_paths_added_by_the_squash(capsys, tmp_path):
                 _proc(0, "uv.lock\0newer.toml\0", ""),
             ),
             ("git reset ", _proc(0, "", "")),
-            ("git ls-tree HEAD -- uv.lock", _proc(0, "100644 blob abc\tuv.lock\n", "")),
-            ("git ls-tree HEAD -- newer.toml", _proc(0, "", "")),
+            _listing("uv.lock"),
             ("git checkout HEAD -- uv.lock", _proc(0, "", "")),
         ]
     )
@@ -1001,12 +1007,7 @@ def test_conflict_cleanup_removes_additions_before_restoring_head(tmp_path):
                         pytest.skip("symlink creation not permitted on this host")
             return super().__call__(cmd, cwd)
 
-    runner = RestoringRunner(
-        [
-            ("git ls-tree HEAD -- link/child", _proc(0, "", "")),
-            ("git ls-tree HEAD -- link", _proc(0, "100644 blob abc\tlink\n", "")),
-        ]
-    )
+    runner = RestoringRunner([_listing("link")])
     dependabot_batch._discard_squash_leftovers(tmp_path, ["link", "link/child"], runner)
 
     assert seen_child_at_checkout == [False]
@@ -1021,7 +1022,7 @@ def test_conflict_cleanup_refuses_symlinked_ancestor(tmp_path, tmp_path_factory,
         (tmp_path / "link").symlink_to(outside, target_is_directory=True)
     except OSError:
         pytest.skip("symlink creation not permitted on this host")
-    runner = FakeRunner([("git ls-tree HEAD -- link/child", _proc(0, "", ""))])
+    runner = FakeRunner([_listing()])
 
     dependabot_batch._discard_squash_leftovers(tmp_path, ["link/child"], runner)
 
@@ -1035,14 +1036,28 @@ def test_conflict_cleanup_keeps_tracked_submodule(tmp_path):
     sub = tmp_path / "vendor" / "sub"
     sub.mkdir(parents=True)
     (sub / "local-only.txt").write_text("keep", encoding="utf-8")
-    runner = FakeRunner(
-        [("git ls-tree HEAD -- vendor/sub", _proc(0, "160000 commit abc\tvendor/sub\n", ""))]
-    )
+    runner = FakeRunner([_listing("vendor/sub")])
 
     dependabot_batch._discard_squash_leftovers(tmp_path, ["vendor/sub"], runner)
 
     assert (sub / "local-only.txt").exists()
     assert "git checkout HEAD -- vendor/sub" in [" ".join(c) for c in runner.calls]
+
+
+def test_conflict_cleanup_aborts_when_head_listing_fails(tmp_path, capsys):
+    # An inherited GIT_ICASE_PATHSPECS makes a pathspec ls-tree fatal. A failed
+    # listing must never read as "added" and authorize deletion.
+    tracked = tmp_path / "kept.toml"
+    tracked.write_text("keep", encoding="utf-8")
+    runner = FakeRunner(
+        [(_LS_TREE, _proc(128, "", "fatal: ls-tree: pathspec magic not supported"))]
+    )
+
+    dependabot_batch._discard_squash_leftovers(tmp_path, ["kept.toml"], runner)
+
+    assert tracked.exists()
+    assert not any(cmd[:4] == ["git", "checkout", "HEAD", "--"] for cmd in runner.calls)
+    assert "could not list HEAD" in capsys.readouterr().err
 
 
 def test_close_rejects_unpinned_supersedes_entry():
