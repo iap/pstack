@@ -8,7 +8,7 @@ disable-model-invocation: true
 
 Explore the codebase to answer "how does X work?" questions. Produce architectural explanations at the level of a senior engineer onboarding onto a subsystem, enough to build a working mental model, not so much that it reads like annotated source code.
 
-Each spawn below names a role line in the pstack model panel (`pstack-models.json` in the hermes config dir next to `config.yaml`). Set `model` to that line's value when the rule and the line exist. Leave `model` unset when the rule or the line is missing, or when the value is `inherit-parent`, so the subagent runs on the effective delegation model (`delegation.model` from `config.yaml` when set, otherwise the parent chat model). If delegate_task rejects a configured slug, leave `model` unset for that spawn and say so.
+Each spawn below names a role line in the pstack model panel (`pstack-models.json` in the hermes config dir next to `config.yaml`). Set `model` to that line's value when the rule and the line exist. Leave `model` unset when the rule or the line is missing, or when the value is `inherit-parent`, so the subagent runs on the effective delegation model (`delegation.model` when set, else the model the delegation route supplies if any, else the parent chat model). If delegate_task rejects a configured slug, leave `model` unset for that spawn and say so.
 
 ## Step 1. Assess Complexity
 
@@ -24,7 +24,7 @@ When in doubt, take the simple path.
 Decompose the question into 2 to 4 exploration angles, each a distinct slice of the subsystem. Spawn all explorers in a single message:
 
 - `delegate_task`: role `leaf`
-- `model`: the `how explorer` line; unset when the line is missing (the effective delegation model (`delegation.model` from `config.yaml` when set, otherwise the parent chat model))
+- `model`: the `how explorer` line; unset when the line is missing (the effective delegation model (`delegation.model` when set, else the model the delegation route supplies if any, else the parent chat model))
 - `readonly`: `true`
 
 Each explorer gets the prompt in `references/explorer-prompt.md` with its angle filled in. Then go to Step 3.
@@ -34,7 +34,7 @@ Each explorer gets the prompt in `references/explorer-prompt.md` with its angle 
 Spawn one delegate subagent that explores and explains in one pass:
 
 - `delegate_task`: role `leaf`
-- `model`: the `how explainer` line; unset when the line is missing (the effective delegation model (`delegation.model` from `config.yaml` when set, otherwise the parent chat model))
+- `model`: the `how explainer` line; unset when the line is missing (the effective delegation model (`delegation.model` when set, else the model the delegation route supplies if any, else the parent chat model))
 - `readonly`: `true`
 
 Build its prompt from `references/explainer-prompt.md` without the explorer-findings section, and instruct the explainer to inspect the code itself before answering (there are no explorer findings to rely on). Go to Step 4.
@@ -44,7 +44,7 @@ Build its prompt from `references/explainer-prompt.md` without the explorer-find
 Once all explorers have returned, spawn one delegate subagent to synthesize their findings into one explanation:
 
 - `delegate_task`: role `leaf`
-- `model`: the `how explainer` line; unset when the line is missing (the effective delegation model (`delegation.model` from `config.yaml` when set, otherwise the parent chat model))
+- `model`: the `how explainer` line; unset when the line is missing (the effective delegation model (`delegation.model` when set, else the model the delegation route supplies if any, else the parent chat model))
 - `readonly`: `true`
 
 Build its prompt from `references/explainer-prompt.md` with every explorer's findings filled in.

@@ -22,19 +22,19 @@ The parent locates the current session via `session_search` (hermes stores sessi
 
 One message, three `delegate_task` calls (role: `leaf`), with `model` set as below, agent mode (`readonly: false`). Reviewers need MCP access for context lookups (tickets, chat threads, observability traces referenced in the transcript). Readonly on hermes restricts file writes only, so MCP access is unaffected.
 
-Each reviewer and the synthesizer name a role line in the pstack model panel (`pstack-models.json` in the hermes config dir next to `config.yaml`). Set `model` to that line's value when the rule and the line exist. Leave `model` unset when the rule or the line is missing, or when the value is `inherit-parent`, so the delegate runs on the effective delegation model (`delegation.model` from `config.yaml` when set, otherwise the parent chat model). If delegate_task rejects a configured slug, leave `model` unset for that spawn and say so.
+Each reviewer and the synthesizer name a role line in the pstack model panel (`pstack-models.json` in the hermes config dir next to `config.yaml`). Set `model` to that line's value when the rule and the line exist. Leave `model` unset when the rule or the line is missing, or when the value is `inherit-parent`, so the delegate runs on the effective delegation model (`delegation.model` when set, else the model the delegation route supplies if any, else the parent chat model). If delegate_task rejects a configured slug, leave `model` unset for that spawn and say so.
 
 | Lens | Role line | Default `model` | Prompt template |
 |---|---|---|---|
-| Judgment | `reflect judgment, divergent, synthesizer` | the line's value, else the effective delegation model (`delegation.model` from `config.yaml` when set, otherwise the parent chat model) | `references/judgment-reviewer.md` |
-| Tooling | `reflect tooling` | the line's value, else the effective delegation model (`delegation.model` from `config.yaml` when set, otherwise the parent chat model) | `references/tooling-reviewer.md` |
-| Divergent | `reflect judgment, divergent, synthesizer` | the line's value, else the effective delegation model (`delegation.model` from `config.yaml` when set, otherwise the parent chat model) | `references/divergent-reviewer.md` |
+| Judgment | `reflect judgment, divergent, synthesizer` | the line's value, else the effective delegation model (`delegation.model` when set, else the model the delegation route supplies if any, else the parent chat model) | `references/judgment-reviewer.md` |
+| Tooling | `reflect tooling` | the line's value, else the effective delegation model (`delegation.model` when set, else the model the delegation route supplies if any, else the parent chat model) | `references/tooling-reviewer.md` |
+| Divergent | `reflect judgment, divergent, synthesizer` | the line's value, else the effective delegation model (`delegation.model` when set, else the model the delegation route supplies if any, else the parent chat model) | `references/divergent-reviewer.md` |
 
 Pass each template verbatim, substituting the Hermes session id or digest where marked. Reviewers return findings in the `delegate_task` response body.
 
 ### 3. Synthesize
 
-One `delegate_task` call (role: `leaf`), using the `reflect judgment, divergent, synthesizer` line from the model panel (`pstack-models.json` in the hermes config dir next to `config.yaml`) (fallback: the effective delegation model (`delegation.model` from `config.yaml` when set, otherwise the parent chat model)), agent mode (`readonly: false`). The synthesizer's quality check includes spot-verifying citations, which can require MCP access. Readonly on hermes restricts file writes only, so MCP access is unaffected. Use `references/synthesizer.md` verbatim, with each reviewer's full output inlined where marked. The synthesizer returns a structured Accepted / Rejected / Backlog list.
+One `delegate_task` call (role: `leaf`), using the `reflect judgment, divergent, synthesizer` line from the model panel (`pstack-models.json` in the hermes config dir next to `config.yaml`) (fallback: the effective delegation model (`delegation.model` when set, else the model the delegation route supplies if any, else the parent chat model)), agent mode (`readonly: false`). The synthesizer's quality check includes spot-verifying citations, which can require MCP access. Readonly on hermes restricts file writes only, so MCP access is unaffected. Use `references/synthesizer.md` verbatim, with each reviewer's full output inlined where marked. The synthesizer returns a structured Accepted / Rejected / Backlog list.
 
 ### 4. Structural enforcement check
 
