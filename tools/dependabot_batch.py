@@ -34,6 +34,7 @@ import os
 import re
 import shlex
 import shutil
+import signal
 import subprocess
 import sys
 from pathlib import Path
@@ -50,6 +51,9 @@ OWNED_REF = "refs/dependabot-batch/"
 # Bound every subprocess so a hung `gh`/`git` fails loudly instead of
 # stalling the batch forever; 124 mirrors the conventional timeout code.
 RUN_TIMEOUT_SECONDS = 120
+# `validate.py` internally runs multiple 120s checks, so the gate invocation
+# needs a larger budget than a single probe.
+VALIDATE_GATE_TIMEOUT_SECONDS = 600
 
 GATE_COMMANDS = [
     ("uv_lock", ["uv", "lock", "--check"], None),
@@ -286,32 +290,134 @@ def _subprocess_env() -> dict[str, str]:
     return env
 
 
-def run(cmd: list[str], cwd: Path | None = None) -> subprocess.CompletedProcess:
-    """Run a command without raising, capturing text output.
+class RunTimeoutError(RuntimeError):
+    """A remote mutation timed out; its server-side outcome is unknown.
 
-    A timeout is reported as returncode 124 with the timeout in stderr, so
-    the existing ``returncode != 0`` / `_expect` paths surface it loudly
-    instead of a hang or a bare ``TimeoutExpired`` traceback.
+    Carries the command and timeout so callers can tell the maintainer to
+    verify the remote state (branch/PR) before retrying, instead of
+    treating rc124 as an ordinary failure that safely skips verification.
+    """
+
+    def __init__(self, cmd: list[str], timeout: float):
+        self.cmd = list(cmd)
+        self.timeout = timeout
+        super().__init__(
+            f"timed out after {timeout}s: {' '.join(cmd)}; "
+            "outcome unknown - verify remote state before retrying"
+        )
+
+
+def _path_exists_loud(path: Path) -> bool:
+    """lexists via lstat: FileNotFoundError -> absent, other OSError raises.
+
+    Callers in the cleanup path turn a raised OSError (e.g. PermissionError)
+    into a loud failure naming the path, never a false "absent/clean".
     """
     try:
-        return subprocess.run(
-            cmd,
-            cwd=cwd,
-            env=_subprocess_env(),
-            capture_output=True,
-            text=True,
-            encoding="utf-8",
-            errors="replace",
-            check=False,
-            timeout=RUN_TIMEOUT_SECONDS,
-        )
-    except subprocess.TimeoutExpired:
+        os.lstat(path)
+    except FileNotFoundError:
+        return False
+    return True
+
+
+def run(
+    cmd: list[str],
+    cwd: Path | None = None,
+    timeout: float = RUN_TIMEOUT_SECONDS,
+    _on_timeout: str = "process",
+) -> subprocess.CompletedProcess:
+    """Run a command, capturing text output; never hangs on timeout.
+
+    Timeout policy: ``_on_timeout="process"`` (default, probes/read-only and
+    locally-recoverable callers) returns a CompletedProcess with rc124;
+    ``"raise"`` (remote mutations via `run_mutation`) raises RunTimeoutError.
+
+    POSIX uses Popen in a new session so a timeout can SIGKILL the whole
+    process group: grandchildren inheriting the capture pipes would
+    otherwise block the drain after the direct child dies. Windows has no
+    portable process-group kill, so it keeps subprocess.run's timeout (which
+    kills only the direct child) -- a grandchild holding the pipes can
+    still delay the drain there; that residual is accepted on Windows.
+    """
+    if _on_timeout not in ("process", "raise"):
+        raise ValueError(f"unknown _on_timeout policy: {_on_timeout!r}")
+
+    def _timeout_result() -> subprocess.CompletedProcess:
+        if _on_timeout == "raise":
+            raise RunTimeoutError(cmd, timeout)
         return subprocess.CompletedProcess(
             args=cmd,
             returncode=124,
             stdout="",
-            stderr=f"timed out after {RUN_TIMEOUT_SECONDS}s: {' '.join(cmd)}",
+            stderr=f"timed out after {timeout}s: {' '.join(cmd)}",
         )
+
+    if sys.platform == "win32":
+        try:
+            return subprocess.run(
+                cmd,
+                cwd=cwd,
+                env=_subprocess_env(),
+                capture_output=True,
+                text=True,
+                encoding="utf-8",
+                errors="replace",
+                check=False,
+                timeout=timeout,
+            )
+        except subprocess.TimeoutExpired:
+            return _timeout_result()
+
+    proc = subprocess.Popen(
+        cmd,
+        cwd=cwd,
+        env=_subprocess_env(),
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+        start_new_session=True,
+    )
+    try:
+        stdout, stderr = proc.communicate(timeout=timeout)
+    except subprocess.TimeoutExpired:
+        try:
+            os.killpg(proc.pid, signal.SIGKILL)
+        except OSError:
+            try:
+                proc.kill()
+            except OSError:
+                pass
+        try:
+            proc.communicate(timeout=5)
+        except subprocess.TimeoutExpired:
+            # Group kill should have closed the pipes; do not hang on drain.
+            for stream in (proc.stdout, proc.stderr):
+                try:
+                    if stream is not None:
+                        stream.close()
+                except OSError:
+                    pass
+        return _timeout_result()
+    return subprocess.CompletedProcess(
+        args=cmd, returncode=proc.returncode, stdout=stdout, stderr=stderr
+    )
+
+
+def run_mutation(
+    cmd: list[str],
+    cwd: Path | None = None,
+    timeout: float = RUN_TIMEOUT_SECONDS,
+) -> subprocess.CompletedProcess:
+    """Run a remote mutation (push / PR create / close / branch delete).
+
+    A timeout raises RunTimeoutError rather than returning rc124, because
+    the mutation may have taken effect server-side despite the client
+    timing out; callers must surface that ambiguity, not skip verification.
+    Injected test doubles receive ``_on_timeout="raise"`` via `runner(...)`.
+    """
+    return run(cmd, cwd, timeout=timeout, _on_timeout="raise")
 
 
 def _expect(proc: subprocess.CompletedProcess, what: str) -> None:
@@ -532,6 +638,7 @@ def _discard_squash_leftovers(root: Path, paths: list[str], runner) -> bool:
     # after its deletion attempt. `git status --porcelain` cannot vouch
     # for these (it ignores ignored files), so they fail honesty below.
     unremovable: list[str] = []
+    refused: list[str] = []
     for p in added:
         target = root / p
         parent_real = target.parent.resolve()
@@ -540,9 +647,16 @@ def _discard_squash_leftovers(root: Path, paths: list[str], runner) -> bool:
                 f"dependabot-batch: refusing to clean {p}: it resolves outside {root_real}",
                 file=sys.stderr,
             )
-            unremovable.append(p)
+            refused.append(p)
             continue
-        if not os.path.lexists(target):
+        try:
+            present = _path_exists_loud(target)
+        except OSError as exc:
+            return fail(
+                f"could not verify {p} added by the squash: {exc}; "
+                "inspect the tree before retrying"
+            )
+        if not present:
             continue
         if target.is_symlink() or target.is_file():
             try:
@@ -563,8 +677,14 @@ def _discard_squash_leftovers(root: Path, paths: list[str], runner) -> bool:
         else:
             unremovable.append(p)
             continue
-        if os.path.lexists(target):
-            unremovable.append(p)
+        try:
+            if _path_exists_loud(target):
+                unremovable.append(p)
+        except OSError as exc:
+            return fail(
+                f"could not verify {p} added by the squash: {exc}; "
+                "inspect the tree before retrying"
+            )
     if in_head:
         # :(literal) - paths came from a diff and may contain glob magic
         # (e.g. update[1].yml), which plain checkout would treat as a pattern
@@ -578,16 +698,63 @@ def _discard_squash_leftovers(root: Path, paths: list[str], runner) -> bool:
                 f"{(checkout.stderr or checkout.stdout).strip()[:300]}"
             )
     if unremovable:
-        # Re-check after the restore: the checkout may have replaced a
-        # refusing parent, but anything still present is a leftover the
-        # porcelain check below cannot see (ignored files) - fail closed
+        # Re-check after the restore: anything still present is a leftover
+        # the porcelain check below cannot see (ignored files) - fail closed
         # and name it so the caller does not record the tip.
-        remaining = [p for p in unremovable if os.path.lexists(root / p)]
+        remaining = []
+        for p in unremovable:
+            try:
+                present = _path_exists_loud(root / p)
+            except OSError as exc:
+                return fail(
+                    f"could not verify {p} after cleanup: {exc}; "
+                    "inspect the tree before retrying"
+                )
+            if present:
+                remaining.append(p)
         if remaining:
             return fail(
                 "squash-added path(s) still present after cleanup: "
                 f"{', '.join(remaining)}; inspect the tree before retrying"
             )
+    if refused:
+        # A refusal clears only if the restore brought the parent back
+        # inside AND the path is absent; absence alone (e.g. a checkout
+        # hook leaving an ignored symlink ancestor) is not proof of removal.
+        still_present: list[str] = []
+        still_outside: list[str] = []
+        for p in refused:
+            target = root / p
+            try:
+                parent_real = target.parent.resolve()
+            except (OSError, RuntimeError):
+                still_outside.append(p)
+                continue
+            inside = parent_real == root_real or root_real in parent_real.parents
+            try:
+                present = _path_exists_loud(target)
+            except OSError as exc:
+                return fail(
+                    f"could not verify refused path {p}: {exc}; "
+                    "inspect the tree before retrying"
+                )
+            if present:
+                still_present.append(p)
+            elif not inside:
+                still_outside.append(p)
+        if still_present or still_outside:
+            parts = []
+            if still_present:
+                parts.append(
+                    "squash-added path(s) still present after cleanup: "
+                    + ", ".join(still_present)
+                )
+            if still_outside:
+                parts.append(
+                    "refused path(s) whose parent still resolves outside "
+                    f"{root_real}: " + ", ".join(still_outside)
+                )
+            return fail("; ".join(parts) + "; inspect the tree before retrying")
     # The documented retry depends on a clean tree: verify, never assume.
     status = runner(["git", "status", "--porcelain", "--untracked-files=normal"], root)
     if status.returncode != 0:
@@ -691,8 +858,11 @@ def cmd_prepare(args, runner=run) -> int:
                         "the tree is not clean",
                         file=sys.stderr,
                     )
+                squash_detail = (merged.stderr or "").strip().splitlines()
+                detail_text = f": {squash_detail[0]}" if squash_detail else ""
                 print(
-                    f"dependabot-batch: conflict applying #{pr['number']} ({head}); "
+                    f"dependabot-batch: conflict applying #{pr['number']} ({head})"
+                    f"{detail_text}; "
                     f"branch {branch!r} keeps earlier updates - retry with "
                     f"--prs excluding #{pr['number']}",
                     file=sys.stderr,
@@ -791,7 +961,10 @@ def cmd_prepare(args, runner=run) -> int:
     if not args.skip_gates:
         for name, cmd, cwd_rel in GATE_COMMANDS:
             cwd = root / cwd_rel if cwd_rel else root
-            proc = runner(cmd, cwd)
+            if name == "validate":
+                proc = runner(cmd, cwd, timeout=VALIDATE_GATE_TIMEOUT_SECONDS)
+            else:
+                proc = runner(cmd, cwd)
             output = (proc.stdout + proc.stderr).strip()
             gates[name] = tail(output)
             if proc.returncode != 0:
@@ -841,6 +1014,7 @@ def cmd_prepare(args, runner=run) -> int:
                      f"--force-with-lease=refs/heads/{branch}:",
                      "origin", f"{gated_tip}:refs/heads/{branch}"],
                     root,
+                    _on_timeout="raise",
                 ),
                 "git push",
             )
@@ -848,6 +1022,13 @@ def cmd_prepare(args, runner=run) -> int:
                 runner(["git", "branch", "--set-upstream-to", f"origin/{branch}", branch], root),
                 "git branch --set-upstream-to",
             )
+        except RunTimeoutError as exc:
+            print(
+                f"dependabot-batch: git push timed out; remote outcome unknown - "
+                f"verify refs/heads/{branch} on origin before retrying: {exc}",
+                file=sys.stderr,
+            )
+            return 2
         except RuntimeError as exc:
             print(f"dependabot-batch: {exc}", file=sys.stderr)
             return 2
@@ -859,8 +1040,18 @@ def cmd_prepare(args, runner=run) -> int:
             "--body-file", str(body_file),
         ]
         try:
-            created = runner(create_cmd, root)
+            created = runner(create_cmd, root, _on_timeout="raise")
             _expect(created, "gh pr create")
+        except RunTimeoutError as exc:
+            print(f"dependabot-batch: {exc}", file=sys.stderr)
+            print(
+                "dependabot-batch: PR creation timed out; a PR may already "
+                f"exist for {branch!r} - check before creating a duplicate:\n"
+                f"  {' '.join(shlex.quote(part) for part in create_cmd)}\n"
+                f"  body: {body_file}",
+                file=sys.stderr,
+            )
+            return 2
         except RuntimeError as exc:
             print(f"dependabot-batch: {exc}", file=sys.stderr)
             print(
@@ -1105,11 +1296,19 @@ def cmd_close(args, runner=run) -> int:
                 continue
         closed_here = False
         if not already_closed:
-            closed = runner(
-                ["gh", "pr", "close", str(number), "--repo", args.repo,
-                 "--comment", f"Superseded by {target}."],
-                root,
-            )
+            try:
+                closed = runner(
+                    ["gh", "pr", "close", str(number), "--repo", args.repo,
+                     "--comment", f"Superseded by {target}."],
+                    root,
+                    _on_timeout="raise",
+                )
+            except RunTimeoutError as exc:
+                print(f"dependabot-batch: close #{number} timed out; outcome unknown - "
+                      f"verify PR state before retrying; branch {head} left in place: {exc}",
+                      file=sys.stderr)
+                failures += 1
+                continue
             if closed.returncode != 0:
                 print(f"dependabot-batch: close #{number} failed: "
                       f"{closed.stderr.strip()[:200]}", file=sys.stderr)
@@ -1148,10 +1347,15 @@ def cmd_close(args, runner=run) -> int:
                 failures += 1
                 continue
             if want and after_oid != want:
-                reopened = runner(
-                    ["gh", "pr", "reopen", str(number), "--repo", args.repo], root
-                )
-                outcome = "reopened" if reopened.returncode == 0 else "reopen FAILED"
+                try:
+                    reopened = runner(
+                        ["gh", "pr", "reopen", str(number), "--repo", args.repo],
+                        root,
+                        _on_timeout="raise",
+                    )
+                    outcome = "reopened" if reopened.returncode == 0 else "reopen FAILED"
+                except RunTimeoutError:
+                    outcome = "reopen outcome unknown (timed out - verify before retrying)"
                 print(
                     f"dependabot-batch: skip #{number}: head moved during close "
                     f"({after_oid[:7]} != {want[:7]}); {outcome}",
@@ -1159,24 +1363,39 @@ def cmd_close(args, runner=run) -> int:
                 )
                 failures += 1
                 continue
-        deleted = runner(
-            ["git", "push", "--no-follow-tags",
-             f"--force-with-lease=refs/heads/{head}:{want}",
-             "origin", "--delete", f"refs/heads/{head}"],
-            root,
-        )
+        try:
+            deleted = runner(
+                ["git", "push", "--no-follow-tags",
+                 f"--force-with-lease=refs/heads/{head}:{want}",
+                 "origin", "--delete", f"refs/heads/{head}"],
+                root,
+                _on_timeout="raise",
+            )
+        except RunTimeoutError as exc:
+            outcome = "already closed" if already_closed else "closed"
+            print(f"dependabot-batch: #{number} {outcome}, but git push --delete timed out; "
+                  f"branch {head} may already be deleted - verify with ls-remote "
+                  f"before retrying: {exc}",
+                  file=sys.stderr)
+            failures += 1
+            continue
         if deleted.returncode != 0:
             outcome = "already closed" if already_closed else "closed"
             if closed_here:
                 live = _head_oid(number, args.repo, root, runner)
                 if live and want and live != want:
-                    reopened = runner(
-                        ["gh", "pr", "reopen", str(number), "--repo", args.repo], root
-                    )
-                    outcome += (
-                        "; PR reopened" if reopened.returncode == 0
-                        else "; PR reopen FAILED"
-                    )
+                    try:
+                        reopened = runner(
+                            ["gh", "pr", "reopen", str(number), "--repo", args.repo],
+                            root,
+                            _on_timeout="raise",
+                        )
+                        outcome += (
+                            "; PR reopened" if reopened.returncode == 0
+                            else "; PR reopen FAILED"
+                        )
+                    except RunTimeoutError:
+                        outcome += "; PR reopen outcome unknown (timed out - verify)"
             print(
                 f"dependabot-batch: #{number} {outcome}, but {head} moved or could not "
                 f"be deleted; left the branch in place: {deleted.stderr.strip()[:200]}",
