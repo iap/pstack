@@ -26,9 +26,10 @@ contributor-facing short form and must stay consistent with this file.
 ## Bot order
 
 1. **Qodo [bot]** reviews the open PR automatically (on open / reopen /
-   ready-for-review). Do **not** trigger Qodo manually. Triage its findings
-   first. A new head can also draw an automatic re-review - observed on PR #230
-   at 18:16 UTC on `ffb8a85` after a push with no `@qodo` reply - so check every
+   ready-for-review). Do **not** trigger Qodo manually for its initial review;
+   an explicit re-review request after fixes is the bounded exception below.
+   Triage its findings first. A new head can also draw an automatic re-review -
+   observed on PR #230 at 18:16 UTC on `ffb8a85` after a push with no `@qodo` reply - so check every
    head for new findings. If such an automatic re-review is still unpublished on
    the new head, wait for it with the same bounded backoff as the initial review
    (cap ~15–20 min). Use the [Qodo polling procedure](#qodo-polling) to match
@@ -123,6 +124,33 @@ GitHub resolution (the maintainer's button / `resolveReviewThread`) closes
 that thread, satisfying the gate - until the maintainer resolves it, it stays
 an explicit open ledger item. If GitHub-side resolution is unavailable,
 escalate as an issue; do not merge around it.
+
+## Merge state and ruleset blockers
+
+`mergeStateStatus` (`gh pr view --json mergeStateStatus`) decides whether the merge button works:
+
+- `CLEAN` - mergeable; required checks and reviews are satisfied.
+- `BLOCKED` - a required rule is unmet (required check missing or pending, unresolved thread,
+  missing signature, approval rule). Read the ruleset instead of guessing.
+- `UNSTABLE` - a non-required check failed or is pending; the merge may still be allowed.
+- `DIRTY` - conflicts with the base branch; rebase and re-verify.
+- `BEHIND` - the base moved under strict required checks; update the branch, then re-run the
+  SHA-bound checks and the gate.
+
+The `Master` ruleset (22198659) requires signed commits, resolved review threads, seven required
+checks with a strict up-to-date policy, and an extra approval for unattributed changes; the admin
+role may bypass for PRs - do not use that bypass. Auto-merge is a repository capability
+(`allow_auto_merge`): when it is disabled, `--auto` fails - do not retry it, keep watching instead.
+Merge with squash: the stack patch-id model assumes one commit per PR. The squash body is the
+concatenation of the PR's commit messages (`COMMIT_MESSAGES`); the title is the single commit's
+title for a one-commit PR, otherwise the PR title (`COMMIT_OR_PR_TITLE`). Commit messages must stand alone.
+
+If a merge fails or the head moves (the API returns 405/409, or the PR flips to `BEHIND`): re-fetch
+the head, update the branch when `BEHIND`, re-verify the patch (the patch-id rule in
+`skills/poteto-mode/playbooks/shipping.md` step 3 - a changed patch voids the verdict), re-run the
+local gates and the [SHA check](#sha-check) for both bots, re-run `tools/pr_merge_gate.py <n>`, and
+retry once, pinning the head where the forge supports it (`gh pr merge --match-head-commit <sha>`).
+A second failure is diagnosed, not retried.
 
 ## SHA-bound verdicts
 
@@ -513,7 +541,9 @@ is not re-requested on a new head: when it ran, confirm its verdict is
 current for the head before trusting it; threads from its run on an older
 commit are stale (drain by reply, not by re-triggering).
 Qodo's open-PR review is recorded at its own commit and is not a
-current-head verdict. Never post a Qodo trigger in the automatic setup.
+current-head verdict. Never post a Qodo trigger for the initial review (the
+automatic setup); a post-fix re-review follows the bounded rules in
+[Bot order](#bot-order).
 To verify the standing review that posted only a check run (no new
 review object): confirm the `coderabbit` check from the `coderabbitai` app
 concluded `success` on the SHA it actually reviewed, is not a no-op or

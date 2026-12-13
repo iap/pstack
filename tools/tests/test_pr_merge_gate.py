@@ -222,6 +222,21 @@ def test_ambiguous_success_does_not_hide_pending_run():
     assert any("check not finished: CodeRabbit" in p for p in problems)
 
 
+def test_closed_or_merged_pr_blocks():
+    problems = gate.evaluate([CR_CLEAN], BODY_CLEAN, pr_state="MERGED")
+    assert any("not open" in p for p in problems), problems
+
+
+def test_draft_pr_blocks():
+    problems = gate.evaluate([CR_CLEAN], BODY_CLEAN, pr_state="OPEN", is_draft=True)
+    assert any("draft" in p for p in problems), problems
+
+
+def test_open_non_draft_pr_state_passes():
+    problems = gate.evaluate([CR_CLEAN], BODY_CLEAN, pr_state="OPEN", is_draft=False)
+    assert not any("not open" in p or "draft" in p for p in problems), problems
+
+
 def test_noop_regex_ignores_skipped_file_mentions():
     assert gate._coderabbit_noop({"output": {"title": "Review skipped"}})
     assert gate._coderabbit_noop({"output": {"summary": "Result: Skipped - rate limit"}})

@@ -39,6 +39,7 @@ import json
 import re
 import subprocess
 import sys
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 # GitHub's app slug for CodeRabbit. A matching check *name* is not proof.
@@ -310,6 +311,8 @@ def evaluate(
     qodo_commit: str | None = None,
     qodo_no_review: bool = False,
     ledger_required: bool = True,
+    pr_state: str | None = None,
+    is_draft: bool = False,
 ) -> list[str]:
     """Return the blocking problems; empty means the machine-checkable gate is clean.
 
@@ -320,6 +323,12 @@ def evaluate(
     forever, and a later SKIPPED still supersedes an earlier SUCCESS.
     """
     problems: list[str] = []
+    if pr_state is not None and pr_state.upper() != "OPEN":
+        # A merged or closed PR is not a merge candidate; a mistyped number
+        # must not look green.
+        problems.append(f"pull request is {pr_state.lower()}, not open")
+    if is_draft:
+        problems.append("pull request is a draft")
     if head_sha is not None and not check_runs:
         # No check has reported on this head. An empty rollup is not green CI;
         # it is a head nothing has verified (the round ledger can name it
@@ -595,7 +604,7 @@ def _pr_association(entry: dict, pr: int) -> bool | None:
 def fetch(
     pr: int, repo: str
 ) -> tuple[
-    list[dict], str, int, str | None, str | None, str | None, bool, bool,
+    list[dict], str, int, str | None, str | None, str | None, bool, bool, str, bool,
 ]:
     """Read the head's check runs and the PR body through `gh`."""
     view = subprocess.run(
@@ -629,10 +638,56 @@ def fetch(
             raise RuntimeError((proc.stderr or proc.stdout).strip()[:400])
         return json.loads(proc.stdout)
 
+    # The five reads below are independent: issue them together and wait once.
+    def fetch_threads() -> int:
+        owner, _, repo_name = repo.partition("/")
+        unresolved = 0
+        cursor = ""
+        seen_cursors: set[str] = set()
+        threads_query = (
+            "query($owner:String!,$repo:String!,$pr:Int!,$cursor:String){"
+            "repository(owner:$owner,name:$repo){pullRequest(number:$pr){"
+            "reviewThreads(first:100,after:$cursor){"
+            "pageInfo{hasNextPage endCursor}nodes{isResolved}}}}}"
+        )
+        for _ in range(100):
+            args = [
+                "gh", "api", "graphql", "-f", f"query={threads_query}",
+                "-F", f"owner={owner}", "-F", f"repo={repo_name}", "-F", f"pr={pr}",
+            ]
+            if cursor:
+                args += ["-F", f"cursor={cursor}"]
+            count, next_cursor = _threads_page(gh_json(args), seen_cursors)
+            unresolved += count
+            if next_cursor is None:
+                return unresolved
+            cursor = next_cursor
+        raise RuntimeError("reviewThreads pagination exceeded 100 pages")
+
+    with ThreadPoolExecutor(max_workers=4) as pool:
+        runs_future = pool.submit(
+            gh_json, ["gh", "api", "--paginate", "--slurp", _check_runs_url(repo, sha)]
+        )
+        status_future = pool.submit(
+            gh_json,
+            ["gh", "api", "--paginate", "--slurp", f"repos/{repo}/commits/{sha}/status?per_page=100"],
+        )
+        threads_future = pool.submit(fetch_threads)
+        comments_future = pool.submit(
+            gh_json,
+            ["gh", "api", "--paginate", "--slurp", f"repos/{repo}/issues/{pr}/comments?per_page=100"],
+        )
+        pages = runs_future.result()
+        status_obj = status_future.result()
+        unresolved = threads_future.result()
+        comments_obj = comments_future.result()
+
+    # Eligibility is read AFTER the batch: a PR can close, turn into a draft or
+    # move its head while the other reads are in flight, and .result() would
+    # only replay a cached response.
+    pull_obj = gh_json(["gh", "api", f"repos/{repo}/pulls/{pr}"])
+
     # Check runs paginate at 30 by default; `--slurp` keeps one array of pages.
-    pages = gh_json(
-        ["gh", "api", "--paginate", "--slurp", _check_runs_url(repo, sha)]
-    )
     if isinstance(pages, dict):
         pages = [pages]
     runs: list[dict] = []
@@ -645,57 +700,35 @@ def fetch(
             if association is False:
                 continue
             if association is None:
-                # Fork branches report no association: keep the run, but an
-                # ambiguous success must not certify a verdict.
                 entry = {**entry, "_pr_ambiguous": True}
         associated.append(entry)
     runs = associated
 
-    status_obj = gh_json(
-        ["gh", "api", "--paginate", "--slurp", f"repos/{repo}/commits/{sha}/status?per_page=100"]
-    )
-    status_pages: list[dict] = status_obj if isinstance(status_obj, list) else [status_obj]  # type: ignore[assignment]
+    status_pages: list[dict] = status_obj if isinstance(status_obj, list) else [status_obj]
 
-    owner, _, repo_name = repo.partition("/")
-    unresolved = 0
-    cursor = ""
-    seen_cursors: set[str] = set()
-    threads_query = (
-        "query($owner:String!,$repo:String!,$pr:Int!,$cursor:String){"
-        "repository(owner:$owner,name:$repo){pullRequest(number:$pr){"
-        "reviewThreads(first:100,after:$cursor){"
-        "pageInfo{hasNextPage endCursor}nodes{isResolved}}}}}"
-    )
-    for _ in range(100):
-        args = [
-            "gh", "api", "graphql", "-f", f"query={threads_query}",
-            "-F", f"owner={owner}", "-F", f"repo={repo_name}", "-F", f"pr={pr}",
-        ]
-        if cursor:
-            args += ["-F", f"cursor={cursor}"]
-        count, next_cursor = _threads_page(gh_json(args), seen_cursors)
-        unresolved += count
-        if next_cursor is None:
-            break
-        cursor = next_cursor
-    else:
-        raise RuntimeError("reviewThreads pagination exceeded 100 pages")
-
-    comments_obj = gh_json(
-        ["gh", "api", "--paginate", "--slurp", f"repos/{repo}/issues/{pr}/comments?per_page=100"]
-    )
     comment_pages: list[list[dict]] = comments_obj if isinstance(comments_obj, list) else [comments_obj]  # type: ignore[assignment]
     comments = [c for page in comment_pages for c in (page or [])]
     ledger_head = _ledger_head(comments)
     qodo_commit = _latest_qodo_commit(comments, repo)
     qodo_no_review = _ledger_no_qodo(sha, comments)
 
-    pull_obj = gh_json(["gh", "api", f"repos/{repo}/pulls/{pr}"])
+    pull: dict = pull_obj if isinstance(pull_obj, dict) else {}
     try:
-        head_repo_obj = pull_obj["head"]["repo"]  # type: ignore[index]
+        head_repo_obj = pull["head"]["repo"]
         head_repo = str(head_repo_obj["full_name"]) if isinstance(head_repo_obj, dict) else None
     except (KeyError, TypeError) as exc:
         raise RuntimeError(f"unexpected pull response: {exc}") from exc
+    # Read eligibility from the last live read, not the first: a PR can close or
+    # turn into a draft while the other reads are in flight.
+    head_obj = pull.get("head")
+    live_head = head_obj.get("sha") if isinstance(head_obj, dict) else None
+    if live_head and live_head != sha:
+        raise RuntimeError(
+            f"head moved during evaluation ({sha[:8]} -> {str(live_head)[:8]}); rerun the gate"
+        )
+    # GitHub reports a merged PR as state=closed plus a separate merged flag.
+    pr_state = "merged" if pull.get("merged") else str(pull.get("state") or "")
+    is_draft = bool(pull.get("draft"))
     ledger_required = _ledger_applies(head_repo, repo)
     if not ledger_required:
         ledger_head = None
@@ -710,6 +743,8 @@ def fetch(
         qodo_commit,
         qodo_no_review,
         ledger_required,
+        pr_state,
+        is_draft,
     )
 
 
@@ -754,6 +789,8 @@ def main(argv: list[str] | None = None) -> int:
             qodo_commit = None
             qodo_no_review = False
             ledger_required = False
+            pr_state = None
+            is_draft = False
         else:
             (
                 runs,
@@ -764,6 +801,8 @@ def main(argv: list[str] | None = None) -> int:
                 qodo_commit,
                 qodo_no_review,
                 ledger_required,
+                pr_state,
+                is_draft,
             ) = fetch(args.pr, args.repo)
     except (OSError, RuntimeError, json.JSONDecodeError) as exc:
         print(f"merge-gate: cannot read PR #{args.pr}: {exc}", file=sys.stderr)
@@ -779,6 +818,8 @@ def main(argv: list[str] | None = None) -> int:
         qodo_commit=qodo_commit,
         qodo_no_review=qodo_no_review,
         ledger_required=ledger_required,
+        pr_state=pr_state,
+        is_draft=is_draft,
     )
     if offline and not args.allow_incomplete:
         problems.append(
@@ -796,7 +837,8 @@ def main(argv: list[str] | None = None) -> int:
                 print(
                     "  CodeRabbit: no clean verdict on this head "
                     "(skipped/neutral/no-op). If a review was requested, follow "
-                    "the recovery path in docs/agent/bot-reviews.md."
+                    "the recovery path in docs/agent/bot-reviews.md.",
+                    file=sys.stderr,
                 )
         return 0
 
