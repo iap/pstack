@@ -1046,6 +1046,8 @@ function parseGithubPr(value: unknown, index: number): GithubPr {
   };
 }
 
+const GITHUB_PR_LIST_LIMIT = 300;
+
 function githubPullRequests(repo: string): readonly GithubPr[] {
   let raw: string;
   try {
@@ -1059,7 +1061,7 @@ function githubPullRequests(repo: string): readonly GithubPr[] {
         "--json",
         "number,headRefName,baseRefName,state,headRefOid,isCrossRepository,headRepository,headRepositoryOwner",
         "--limit",
-        "100",
+        String(GITHUB_PR_LIST_LIMIT),
       ],
       {
         cwd: repo,
@@ -1139,6 +1141,13 @@ function githubFrontier(
   if (rows.length === 0) {
     throw new UserError("gh pr list did not return any pull requests");
   }
+  if (pin === undefined && rows.length >= GITHUB_PR_LIST_LIMIT) {
+    // gh truncates silently at the cap: a merged history can fill it and
+    // hide the open stack, so refuse instead of resolving a wrong frontier.
+    throw new UserError(
+      `gh pr list returned ${rows.length} pull requests (the ${GITHUB_PR_LIST_LIMIT}-row cap); pin the stack with --prs`
+    );
+  }
   // Branch names alone do not identify a ref: a fork head and a same-named
   // upstream branch are different refs. Qualify heads by repository; bases
   // always live in the queried repo (`same:`), so a fork head never matches
@@ -1166,36 +1175,86 @@ function githubFrontier(
         : `github stack discovery found none of the pinned PRs: ${pin.join(",")}`
     );
   }
-  const roots = candidates.filter((row) => !byHead.has(baseKeyOf(row)));
-  if (roots.length !== 1) {
-    throw new UserError(
-      roots.length === 0
-        ? "github stack discovery found no root PR; at least one PR must target trunk"
-        : `github stack discovery found multiple root PRs: ${roots.map((row) => row.number).join(",")}`
-    );
-  }
-  const result: FrontierPr[] = [];
-  let current = roots[0];
-  while (current !== undefined) {
-    result.push({
-      pr: current.number,
-      branches: current.headRefName,
-      sha: current.headRefOid,
-      state: current.state,
+  const toFrontier = (row: GithubPr): FrontierPr => ({
+    pr: row.number,
+    branches: row.headRefName,
+    sha: row.headRefOid,
+    state: row.state,
+  });
+  // Order one connected chain: exactly one member without a parent inside the
+  // set, then follow single children. Any fork/cycle is an error, never a
+  // silently wrong order.
+  const linearize = (members: readonly GithubPr[]): FrontierPr[] => {
+    const memberNumbers = new Set(members.map((row) => row.number));
+    const roots = members.filter((row) => {
+      const parent = byHead.get(baseKeyOf(row));
+      return parent === undefined || !memberNumbers.has(parent.number);
     });
-    const currentKey = headKeyOf(current);
-    const children = candidates.filter((row) => baseKeyOf(row) === currentKey);
-    if (children.length > 1) {
+    if (roots.length !== 1) {
       throw new UserError(
-        `github stack discovery found multiple children for ${currentKey}: ${children.map((row) => row.number).join(",")}`
+        roots.length === 0
+          ? "github stack discovery found no root PR; at least one PR must target trunk"
+          : `github stack discovery found multiple root PRs: ${roots.map((row) => row.number).join(",")}`
       );
     }
-    current = children[0];
+    const ordered: FrontierPr[] = [];
+    const seen = new Set<number>();
+    let current: GithubPr | undefined = roots[0];
+    while (current !== undefined) {
+      if (seen.has(current.number)) {
+        throw new UserError(
+          `github stack discovery found a cycle through PR ${current.number}`
+        );
+      }
+      seen.add(current.number);
+      ordered.push(toFrontier(current));
+      const currentKey = headKeyOf(current);
+      const children = members.filter((row) => baseKeyOf(row) === currentKey);
+      if (children.length > 1) {
+        throw new UserError(
+          `github stack discovery found multiple children for ${currentKey}: ${children.map((row) => row.number).join(",")}`
+        );
+      }
+      current = children[0];
+    }
+    return ordered;
+  };
+  if (pin !== undefined) {
+    // An explicit pin names the exact stack: linearize those rows whatever
+    // their state (a closed or merged tip is still part of what was named).
+    return linearize(candidates);
   }
-  if (pin === undefined && result.length !== rows.length) {
-    throw new UserError("github stack discovery found disconnected pull requests");
+  const open = candidates.filter((row) => row.state === "OPEN");
+  if (open.length === 0) {
+    // No open PRs: the whole stack is history, so keep the old single-root
+    // requirement over every row.
+    return linearize(candidates);
   }
-  return result;
+  // Unpinned discovery: the active stack is the union of the ancestor paths
+  // of the open PRs. Walking through merged/closed connectors keeps an
+  // OPEN -> MERGED -> OPEN chain connected, while unrelated merged history is
+  // never on an open PR's ancestor path.
+  const chain = new Map<number, GithubPr>();
+  const pathOf = (row: GithubPr): readonly GithubPr[] => {
+    const path: GithubPr[] = [];
+    const seen = new Set<number>();
+    let current: GithubPr | undefined = row;
+    while (current !== undefined) {
+      if (seen.has(current.number)) {
+        throw new UserError(
+          `github stack discovery found a cycle through PR ${current.number}`
+        );
+      }
+      seen.add(current.number);
+      path.push(current);
+      current = byHead.get(baseKeyOf(current));
+    }
+    return path;
+  };
+  for (const row of open) {
+    for (const ancestor of pathOf(row)) chain.set(ancestor.number, ancestor);
+  }
+  return linearize([...chain.values()]);
 }
 
 export function localFrontier(repo: string): readonly FrontierPr[] {

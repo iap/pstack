@@ -141,7 +141,7 @@ async function withFakeGh<T>({
     fake,
     `import { readFileSync } from "node:fs";
 const args = process.argv.slice(2).join(" ");
-if (args === "pr list --state all --json number,headRefName,baseRefName,state,headRefOid,isCrossRepository,headRepository,headRepositoryOwner --limit 100") {
+if (args.startsWith("pr list --state all")) {
   process.stdout.write(readFileSync(${JSON.stringify(outputPath)}, "utf8"));
 } else if (args.startsWith("pr view ")) {
   const n = Number(args.split(" ")[2]);
@@ -475,6 +475,86 @@ describe("Store", () => {
       operation: async () => {
         const frontier = await store.frontier.set({ repo: stack.repo, provider: "github" });
         expect(frontier.prs.map((row) => row.pr)).toEqual([10, 32]);
+      },
+    });
+  }, 120000);
+
+  it("ignores unrelated merged history when resolving the open stack", async () => {
+    // Regression: merged PRs targeting trunk used to count as roots, so
+    // discovery failed with "multiple root PRs" on any repo with history.
+    const { directory, store } = await initializedStore();
+    const stack = await makeGitStack(directory);
+    await withFakeGh({
+      directory,
+      pullRequests: [
+        { number: 1, headRefName: "old/one", headRefOid: stack.mergedSha, baseRefName: "main", state: "MERGED" },
+        { number: 2, headRefName: "old/two", headRefOid: stack.closedSha, baseRefName: "main", state: "MERGED" },
+        { number: 10, headRefName: "stack/open", headRefOid: stack.openSha, baseRefName: "main", state: "OPEN" },
+        { number: 11, headRefName: "stack/child", headRefOid: stack.closedSha, baseRefName: "stack/open", state: "OPEN" },
+      ],
+      operation: async () => {
+        const frontier = await store.frontier.set({ repo: stack.repo, provider: "github" });
+        expect(frontier.prs.map((row) => row.pr)).toEqual([10, 11]);
+        expect(frontier.lowestUnmerged).toBe(10);
+      },
+    });
+  }, 120000);
+
+  it("refuses a truncated pull request listing", async () => {
+    // gh truncates silently at --limit; a full page may have dropped the
+    // open stack, so the frontier must not be resolved from it.
+    const { directory, store } = await initializedStore();
+    const stack = await makeGitStack(directory);
+    const rows = Array.from({ length: 300 }, (_, index) => ({
+      number: index + 1,
+      headRefName: `bulk/${index + 1}`,
+      headRefOid: stack.openSha,
+      baseRefName: "main",
+      state: index === 0 ? "OPEN" : "MERGED",
+    }));
+    await withFakeGh({
+      directory,
+      pullRequests: rows,
+      operation: async () => {
+        await expect(
+          store.frontier.set({ repo: stack.repo, provider: "github" })
+        ).rejects.toThrow("300-row cap");
+      },
+    });
+  }, 120000);
+
+  it("connects an open stack through a merged middle PR", async () => {
+    // A merged connector must not split the open rows into two roots.
+    const { directory, store } = await initializedStore();
+    const stack = await makeGitStack(directory);
+    await withFakeGh({
+      directory,
+      pullRequests: [
+        { number: 10, headRefName: "stack/base", headRefOid: stack.openSha, baseRefName: "main", state: "OPEN" },
+        { number: 11, headRefName: "stack/middle", headRefOid: stack.mergedSha, baseRefName: "stack/base", state: "MERGED" },
+        { number: 12, headRefName: "stack/tip", headRefOid: stack.closedSha, baseRefName: "stack/middle", state: "OPEN" },
+      ],
+      operation: async () => {
+        const frontier = await store.frontier.set({ repo: stack.repo, provider: "github" });
+        expect(frontier.prs.map((row) => row.pr)).toEqual([10, 11, 12]);
+        expect(frontier.lowestUnmerged).toBe(10);
+      },
+    });
+  }, 120000);
+
+  it("keeps a pinned closed tip", async () => {
+    // An explicit pin names the stack; state must not filter it.
+    const { directory, store } = await initializedStore();
+    const stack = await makeGitStack(directory);
+    await withFakeGh({
+      directory,
+      pullRequests: [
+        { number: 10, headRefName: "stack/base", headRefOid: stack.openSha, baseRefName: "main", state: "OPEN" },
+        { number: 11, headRefName: "stack/tip", headRefOid: stack.closedSha, baseRefName: "stack/base", state: "CLOSED" },
+      ],
+      operation: async () => {
+        const frontier = await store.frontier.set({ repo: stack.repo, provider: "github", prs: [10, 11] });
+        expect(frontier.prs.map((row) => row.pr)).toEqual([10, 11]);
       },
     });
   }, 120000);
