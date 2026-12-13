@@ -469,7 +469,7 @@ def _prepare_branch(branch: str, base: str, root: Path, runner) -> str:
     return _set_owned_tip(branch, root, runner)
 
 
-def _discard_squash_leftovers(root: Path, paths: list[str], runner) -> None:
+def _discard_squash_leftovers(root: Path, paths: list[str], runner) -> bool:
     """Undo a failed ``git merge --squash`` for exactly the touched paths.
 
     Squash merges write no MERGE_HEAD, so --abort cannot undo one. Paths
@@ -478,8 +478,20 @@ def _discard_squash_leftovers(root: Path, paths: list[str], runner) -> None:
     (blocking the next run's clean-tree check). Removals run BEFORE the
     restore so a restored symlink can never redirect them outside the
     checkout, and any path whose parent resolves outside is refused anyway.
+
+    Returns True only when the tree is restored AND verified clean; on False
+    the caller must not record the branch tip and must surface the state.
     """
-    runner(["git", "reset"], root)
+    def fail(message: str) -> bool:
+        print(f"dependabot-batch: {message}", file=sys.stderr)
+        return False
+
+    reset = runner(["git", "reset"], root)
+    if reset.returncode != 0:
+        return fail(
+            "could not reset the index after the conflict: "
+            f"{(reset.stderr or reset.stdout).strip()[:300]}"
+        )
     # One whole-tree listing, no pathspec: per-path `ls-tree HEAD -- <path>`
     # interprets the path as a pathspec, which an inherited
     # GIT_ICASE_PATHSPECS makes fatal, and any failure must never read as
@@ -489,12 +501,10 @@ def _discard_squash_leftovers(root: Path, paths: list[str], runner) -> None:
         ["git", "ls-tree", "-r", "-t", "--full-tree", "--name-only", "-z", "HEAD"], root
     )
     if listing.returncode != 0:
-        print(
-            "dependabot-batch: could not list HEAD; leaving the squash result in place: "
-            f"{listing.stderr.strip()[:300]}",
-            file=sys.stderr,
+        return fail(
+            "could not list HEAD; leaving the squash result in place: "
+            f"{(listing.stderr or listing.stdout).strip()[:300]}"
         )
-        return
     in_head_set = {p for p in listing.stdout.split("\0") if p}
     in_head = [p for p in paths if p in in_head_set]
     added = [p for p in paths if p not in in_head_set]
@@ -513,7 +523,30 @@ def _discard_squash_leftovers(root: Path, paths: list[str], runner) -> None:
         elif target.is_dir():
             shutil.rmtree(target)
     if in_head:
-        runner(["git", "checkout", "HEAD", "--", *in_head], root)
+        # :(literal) - paths came from a diff and may contain glob magic
+        # (e.g. update[1].yml), which plain checkout would treat as a pattern
+        # and could overwrite an unrelated file.
+        checkout = runner(
+            ["git", "checkout", "HEAD", "--", *(f":(literal){p}" for p in in_head)], root
+        )
+        if checkout.returncode != 0:
+            return fail(
+                f"could not restore {len(in_head)} path(s) from HEAD: "
+                f"{(checkout.stderr or checkout.stdout).strip()[:300]}"
+            )
+    # The documented retry depends on a clean tree: verify, never assume.
+    status = runner(["git", "status", "--porcelain", "--untracked-files=normal"], root)
+    if status.returncode != 0:
+        return fail(
+            "could not check the tree after cleanup: "
+            f"{(status.stderr or status.stdout).strip()[:300]}"
+        )
+    if status.stdout.strip():
+        return fail(
+            "the tree is still dirty after cleanup; inspect it before retrying:\n"
+            f"{status.stdout.strip()[:1000]}"
+        )
+    return True
 
 
 def cmd_prepare(args, runner=run) -> int:
@@ -587,9 +620,23 @@ def cmd_prepare(args, runner=run) -> int:
                 touched = runner(
                     ["git", "diff", "--name-only", "-z", "--no-renames", "HEAD"], root
                 )
+                if touched.returncode != 0:
+                    print(
+                        "dependabot-batch: could not read the squash result; "
+                        "inspect the tree before retrying: "
+                        f"{(touched.stderr or touched.stdout).strip()[:300]}",
+                        file=sys.stderr,
+                    )
+                    return 1
                 paths = [p for p in touched.stdout.split("\0") if p]
-                _discard_squash_leftovers(root, paths, runner)
-                _set_owned_tip(branch, root, runner)
+                if _discard_squash_leftovers(root, paths, runner):
+                    _set_owned_tip(branch, root, runner)
+                else:
+                    print(
+                        "dependabot-batch: the branch tip was not recorded; "
+                        "the tree is not clean",
+                        file=sys.stderr,
+                    )
                 print(
                     f"dependabot-batch: conflict applying #{pr['number']} ({head}); "
                     f"branch {branch!r} keeps earlier updates - retry with "
@@ -599,12 +646,30 @@ def cmd_prepare(args, runner=run) -> int:
                 return 1
             if runner(["git", "diff", "--cached", "--quiet"], root).returncode == 0:
                 continue
+            # Capture the squash's own paths BEFORE the commit: a failing
+            # commit hook may touch other files, and cleanup must never treat
+            # those as squash leftovers.
+            touched = runner(
+                ["git", "diff", "--cached", "--name-only", "-z", "--no-renames", "HEAD"], root
+            )
             committed = runner(["git", "commit", "-m", f"temp: batch #{pr['number']}"], root)
             if committed.returncode != 0:
-                # --keep (not --soft): unstage the failed squash result so
-                # the next run starts from a clean tree at the owned tip.
-                runner(["git", "reset", "--keep", "HEAD"], root)
-                _set_owned_tip(branch, root, runner)
+                # A failed commit leaves the squash staged AND in the
+                # worktree; reuse the conflict cleanup (scoped to the paths
+                # this squash touched) so the next run starts from a clean
+                # tree at the owned tip.
+                clean = False
+                if touched.returncode == 0:
+                    paths = [p for p in touched.stdout.split("\0") if p]
+                    clean = _discard_squash_leftovers(root, paths, runner)
+                if clean:
+                    _set_owned_tip(branch, root, runner)
+                else:
+                    print(
+                        "dependabot-batch: could not restore the tree after the "
+                        "failed commit; inspect git status before retrying",
+                        file=sys.stderr,
+                    )
                 detail = (committed.stderr or committed.stdout).strip()[:300]
                 print(
                     f"dependabot-batch: temp commit failed for #{pr['number']} ({detail}); "
