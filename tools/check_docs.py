@@ -150,10 +150,15 @@ BOT_REVIEW_VOCAB_RE = re.compile(
     # Bare vendor names too: the shipped playbook says "review bot". The
     # literal CLI flag --coderabbit-optional is exempt (a hyphen precedes it),
     # because it is the tool's interface name, not a bot-seat instruction;
-    # email and URL contexts (dev@qodo.ai, https://qodo.ai) are exempt too.
-    r"|(?<![\w@./-])\b(?:coderabbit|qodo)\b",
+    # email contexts (dev@qodo.ai) are exempt, and URL spans are masked before
+    # matching so "https://qodo.ai" passes while "Bugbot/Qodo" does not.
+    r"|(?<![\w@.-])\b(?:coderabbit|qodo)\b",
     re.IGNORECASE,
 )
+
+
+# URL spans masked before the shipped bot-vocabulary scan (length-preserving).
+URL_RE = re.compile(r"https?://[^\s)>\]]+|www\.[^\s)>\]]+", re.IGNORECASE)
 
 
 def _read(path: Path) -> str:
@@ -942,6 +947,10 @@ def check_shipped_bot_vocabulary(root: Path = ROOT) -> list[str]:
         if "node_modules" in path.parts:
             continue
         text = _read(path)
+        # Mask URL spans (same length, so line numbers stay exact): a vendor
+        # hostname in a link is a reference, not an instruction, but a bare
+        # "Bot/Qodo" in prose is still caught.
+        text = URL_RE.sub(lambda match: " " * len(match.group(0)), text)
         for match in BOT_REVIEW_VOCAB_RE.finditer(text):
             # Scan the whole text (a soft wrap can split a seat name) but map
             # the match start back to its source line for the diagnostic.

@@ -1242,6 +1242,12 @@ def test_shipped_bot_ignores_vendor_url(tmp_path):
     assert check_docs.check_shipped_bot_vocabulary(tmp_path) == []
 
 
+def test_shipped_bot_slash_separated_vendor_name_fails(tmp_path):
+    _write(tmp_path / "skills" / "demo" / "SKILL.md", "Use Bugbot/Qodo for review.\n")
+    problems = check_docs.check_shipped_bot_vocabulary(tmp_path)
+    assert len(problems) == 1, problems
+
+
 def test_shipped_bot_visible_vendor_name_still_fails(tmp_path):
     _write(tmp_path / "skills" / "demo" / "SKILL.md", "Ask CodeRabbit or Qodo first.\n")
     problems = check_docs.check_shipped_bot_vocabulary(tmp_path)
