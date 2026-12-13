@@ -381,8 +381,10 @@ def run(
     locally-recoverable callers) returns a CompletedProcess with rc124;
     ``"raise"`` (remote mutations via `run_mutation`) raises RunTimeoutError.
 
-    POSIX uses Popen in a new session so a timeout can SIGKILL the whole
-    process group: grandchildren inheriting the capture pipes would
+    POSIX uses Popen with `os.setpgrp` (own process group, same session):
+    a timeout can SIGKILL the group (pgid == pid) without detaching the
+    child from the controlling terminal, so interactive SSH passphrase
+    prompts still work. Grandchildren inheriting the capture pipes would
     otherwise block the drain after the direct child dies. Windows uses
     CREATE_NEW_PROCESS_GROUP plus `taskkill /T /F` tree termination on
     timeout for the same reason (direct-child kill alone leaves
@@ -406,7 +408,7 @@ def run(
     if sys.platform == "win32":
         popen_kwargs["creationflags"] = subprocess.CREATE_NEW_PROCESS_GROUP
     else:
-        popen_kwargs["start_new_session"] = True
+        popen_kwargs["preexec_fn"] = os.setpgrp
     proc = subprocess.Popen(
         cmd,
         cwd=cwd,
@@ -428,12 +430,16 @@ def run(
                 proc.communicate(timeout=5)
             except subprocess.TimeoutExpired:
                 # Kill should have closed the pipes; do not hang on drain.
-                for stream in (proc.stdout, proc.stderr):
-                    try:
-                        if stream is not None:
-                            stream.close()
-                    except OSError:
-                        pass
+                # Only close streams once the child is actually dead —
+                # closing from this thread while reader threads may still
+                # be active can deadlock on Windows.
+                if proc.poll() is not None:
+                    for stream in (proc.stdout, proc.stderr):
+                        try:
+                            if stream is not None:
+                                stream.close()
+                        except OSError:
+                            pass
             return _timeout_result()
         return subprocess.CompletedProcess(
             args=cmd, returncode=proc.returncode, stdout=stdout, stderr=stderr
