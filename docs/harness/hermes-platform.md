@@ -39,8 +39,8 @@ User-typed aliases: bare `subagent` and `agent swarm` are delegation
 requests, not commands - redirect to `delegate_task` (or the **swarm** skill
 for fan-out). The ID forms and the full mapping live in
 [`docs/hermes-vocabulary.md`](../hermes-vocabulary.md#user-typed-aliases);
-the packaged `pstack:hermes-agent` skill teaches this redirect - load it
-before translating a request.
+the packaged `hermes-agent` skill teaches this redirect - load it by its
+registered ID (see `skill_view` above) before translating a request.
 
 ## Delegation
 
