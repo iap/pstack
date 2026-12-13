@@ -16,6 +16,9 @@ const installKeyPath = join(
   nodeModulesDirectory,
   ".poteto-mode-tools-install-key"
 );
+// First-run `bun install` on a slow network can legitimately take minutes;
+// cap it so a hung install cannot wedge every entrypoint forever.
+export const INSTALL_TIMEOUT_MS = 300_000;
 
 function currentInstallKey(): string {
   return createHash("sha256")
@@ -37,8 +40,15 @@ export function ensureDependenciesInstalled(): void {
 
   const result = Bun.spawnSync(
     [process.execPath, "install", "--frozen-lockfile"],
-    { cwd: packageRoot }
+    { cwd: packageRoot, timeout: INSTALL_TIMEOUT_MS }
   );
+  // Bun spawnSync omits signalCode on success; exitCode is null only when
+  // the child was killed (timeout or signal).
+  if (result.exitCode === null) {
+    throw new Error(
+      `bun install --frozen-lockfile killed by signal ${result.signalCode ?? "unknown"} after ${INSTALL_TIMEOUT_MS}ms timeout`
+    );
+  }
   if (result.exitCode !== 0) {
     process.stdout.write(result.stdout);
     process.stderr.write(result.stderr);
