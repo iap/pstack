@@ -510,11 +510,11 @@ def test_run_still_works_without_timeout():
     assert proc.stdout.strip() == "ok"
 
 
-@pytest.mark.skipif(sys.platform == "win32", reason="setpgrp is POSIX-only")
-def test_run_posix_child_keeps_session_but_own_group():
-    # setpgrp (not setsid): child keeps our controlling terminal/session
-    # (SSH passphrase prompts work) but leads its own process group so
-    # timeout killpg(proc.pid) still targets exactly the child's tree.
+@pytest.mark.skipif(sys.platform == "win32", reason="setsid is POSIX-only")
+def test_run_posix_child_is_session_leader_with_own_group():
+    # setsid + TIOCSCTTY steal: child leads its own session/group (killpg
+    # targets exactly its tree) while retaining controlling-tty access
+    # for interactive SSH passphrase prompts.
     code = (
         "import os; "
         "print(os.getpid()); print(os.getpgrp()); print(os.getsid(0))"
@@ -522,7 +522,7 @@ def test_run_posix_child_keeps_session_but_own_group():
     proc = dependabot_batch.run([sys.executable, "-c", code], timeout=10)
     pid, pgid, sid = (int(x) for x in proc.stdout.split())
     assert pgid == pid
-    assert sid == os.getsid(0)
+    assert sid == pid
 
 
 def test_sigint_handler_terminates_active_child_tree(monkeypatch):

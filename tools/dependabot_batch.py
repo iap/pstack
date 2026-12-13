@@ -323,15 +323,17 @@ def _path_exists_loud(path: Path) -> bool:
 def _kill_process_tree(proc: subprocess.Popen) -> None:
     """Terminate *proc* and its descendants (POSIX group / Windows tree)."""
     if sys.platform == "win32":
-        try:
-            subprocess.run(
-                ["taskkill", "/PID", str(proc.pid), "/T", "/F"],
-                capture_output=True,
-                timeout=10,
-                check=False,
-            )
-        except (OSError, subprocess.TimeoutExpired):
-            pass
+        taskkill = shutil.which("taskkill")
+        if taskkill:
+            try:
+                subprocess.run(
+                    [taskkill, "/PID", str(proc.pid), "/T", "/F"],
+                    capture_output=True,
+                    timeout=10,
+                    check=False,
+                )
+            except (OSError, subprocess.TimeoutExpired):
+                pass
         try:
             proc.kill()
         except OSError:
@@ -350,9 +352,14 @@ _ACTIVE_PROC: subprocess.Popen | None = None
 
 
 def _terminate_active_child() -> bool:
-    """Kill the currently-running child tree, if any. Returns True if one ran."""
+    """Kill the currently-running child tree, if any. Returns True if one ran.
+
+    Attempts the kill even when the direct child already exited: a
+    surviving grandchild (own group on POSIX, tree on Windows) can still
+    hold pipes / complete a remote mutation after the leader dies.
+    """
     proc = _ACTIVE_PROC
-    if proc is None or proc.poll() is not None:
+    if proc is None:
         return False
     print(
         "dependabot-batch: interrupted; terminating active child "
@@ -369,6 +376,25 @@ def _handle_sigint(signum, frame) -> None:  # noqa: ANN001 - signal handler sign
     os.kill(os.getpid(), signal.SIGINT)
 
 
+def _posix_preexec() -> None:
+    """New session + controlling-tty foreground steal (best effort).
+
+    Makes the child a session leader owning the terminal's foreground
+    group when stdin is a tty, so interactive SSH passphrase reads do not
+    SIGTTIN-stop. Without a tty (CI pipes) this degrades to plain setsid.
+    """
+    os.setsid()
+    try:
+        if os.isatty(0):
+            import fcntl
+            import termios
+
+            fcntl.ioctl(0, termios.TIOCSCTTY, 0)
+            os.tcsetpgrp(0, os.getpgrp())
+    except OSError:
+        pass
+
+
 def run(
     cmd: list[str],
     cwd: Path | None = None,
@@ -381,14 +407,15 @@ def run(
     locally-recoverable callers) returns a CompletedProcess with rc124;
     ``"raise"`` (remote mutations via `run_mutation`) raises RunTimeoutError.
 
-    POSIX uses Popen with `os.setpgrp` (own process group, same session):
-    a timeout can SIGKILL the group (pgid == pid) without detaching the
-    child from the controlling terminal, so interactive SSH passphrase
-    prompts still work. Grandchildren inheriting the capture pipes would
-    otherwise block the drain after the direct child dies. Windows uses
+    POSIX uses Popen in a new session that acquires the controlling
+    terminal as foreground group when stdin is a tty (`setsid` +
+    TIOCSCTTY + tcsetpgrp in preexec; restored afterwards): a timeout can
+    SIGKILL the group (pgid == pid) AND interactive SSH passphrase prompts
+    can read from the tty (a merely background group would SIGTTIN-stop).
+    Grandchildren inheriting the capture pipes would otherwise block the
+    drain after the direct child dies. Windows uses
     CREATE_NEW_PROCESS_GROUP plus `taskkill /T /F` tree termination on
-    timeout for the same reason (direct-child kill alone leaves
-    pipe-holding grandchildren blocking communicate()).
+    timeout and file-backed capture (no pipes to drain), for the same reason.
     """
     if _on_timeout not in ("process", "raise"):
         raise ValueError(f"unknown _on_timeout policy: {_on_timeout!r}")
@@ -404,11 +431,52 @@ def run(
         )
 
     global _ACTIVE_PROC
-    popen_kwargs: dict = {}
+    prev_fg_pgid: int | None = None
     if sys.platform == "win32":
-        popen_kwargs["creationflags"] = subprocess.CREATE_NEW_PROCESS_GROUP
-    else:
-        popen_kwargs["preexec_fn"] = os.setpgrp
+        # File-backed capture: no pipes for grandchildren to hold open, so
+        # timeout drain cannot deadlock regardless of tree-kill success.
+        import tempfile
+
+        with tempfile.TemporaryFile() as out_f, tempfile.TemporaryFile() as err_f:
+            proc = subprocess.Popen(
+                cmd,
+                cwd=cwd,
+                env=_subprocess_env(),
+                stdout=out_f,
+                stderr=err_f,
+                creationflags=subprocess.CREATE_NEW_PROCESS_GROUP,
+            )
+            _ACTIVE_PROC = proc
+            timed_out = False
+            try:
+                try:
+                    proc.wait(timeout=timeout)
+                except subprocess.TimeoutExpired:
+                    timed_out = True
+                    _kill_process_tree(proc)
+                    try:
+                        proc.wait(timeout=5)
+                    except subprocess.TimeoutExpired:
+                        pass
+            finally:
+                if _ACTIVE_PROC is proc:
+                    _ACTIVE_PROC = None
+            if timed_out:
+                return _timeout_result()
+            out_f.seek(0)
+            err_f.seek(0)
+            return subprocess.CompletedProcess(
+                args=cmd,
+                returncode=proc.returncode,
+                stdout=out_f.read().decode("utf-8", "replace"),
+                stderr=err_f.read().decode("utf-8", "replace"),
+            )
+
+    try:
+        if sys.stdin is not None and sys.stdin.isatty():
+            prev_fg_pgid = os.getpgrp()
+    except OSError:
+        prev_fg_pgid = None
     proc = subprocess.Popen(
         cmd,
         cwd=cwd,
@@ -418,7 +486,7 @@ def run(
         text=True,
         encoding="utf-8",
         errors="replace",
-        **popen_kwargs,
+        preexec_fn=_posix_preexec,
     )
     _ACTIVE_PROC = proc
     try:
@@ -447,6 +515,11 @@ def run(
     finally:
         if _ACTIVE_PROC is proc:
             _ACTIVE_PROC = None
+        if prev_fg_pgid is not None:
+            try:
+                os.tcsetpgrp(0, prev_fg_pgid)
+            except OSError:
+                pass
 
 
 def run_mutation(
