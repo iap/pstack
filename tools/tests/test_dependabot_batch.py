@@ -890,7 +890,8 @@ def test_prepare_cleans_up_when_a_temp_commit_fails(capsys):
             ("git merge --squash ", _proc(0, "", "")),
             ("git diff --cached --quiet", _proc(1, "", "")),
             ("git commit -m temp: batch #267", _proc(1, "", "hook failed")),
-            ("git reset --keep HEAD", _proc(0, "", "")),
+            ("git diff --name-only -z --no-renames HEAD", _proc(0, "uv.lock\0", "")),
+            _listing("uv.lock"),
         ]
     )
     args = SimpleNamespace(
@@ -899,7 +900,9 @@ def test_prepare_cleans_up_when_a_temp_commit_fails(capsys):
     )
     assert dependabot_batch.cmd_prepare(args, runner) == 1
     joined = [" ".join(call) for call in runner.calls]
-    assert "git reset --keep HEAD" in joined
+    # The squash leftovers are restored to HEAD, then the clean tip recorded.
+    assert "git reset" in joined
+    assert "git checkout HEAD -- uv.lock" in joined
     assert f"git update-ref refs/dependabot-batch/{branch} {base}" in joined
     assert not any("git reset --hard" in line for line in joined)
     assert "temp commit failed" in capsys.readouterr().err
@@ -970,7 +973,7 @@ def test_prepare_reports_a_failed_squash_diff(capsys):
     assert "could not read the squash result" in capsys.readouterr().err
 
 
-def test_prepare_reports_a_failed_unstage(capsys):
+def test_prepare_reports_a_failed_commit_cleanup(capsys):
     ndjson = "\n".join(json.dumps(row) for row in RAW)
     base = "1" * 40
     runner = FakeRunner(
@@ -987,7 +990,7 @@ def test_prepare_reports_a_failed_unstage(capsys):
             ("git merge --squash ", _proc(0, "", "")),
             ("git diff --cached --quiet", _proc(1, "", "")),
             ("git commit -m temp: batch #267", _proc(1, "", "hook failed")),
-            ("git reset --keep HEAD", _proc(1, "", "index.lock")),
+            ("git diff --name-only -z --no-renames HEAD", _proc(1, "", "diff failed")),
         ]
     )
     args = SimpleNamespace(
@@ -996,9 +999,9 @@ def test_prepare_reports_a_failed_unstage(capsys):
     )
     assert dependabot_batch.cmd_prepare(args, runner) == 1
     joined = [" ".join(call) for call in runner.calls]
-    # One update-ref (branch creation) - the failed unstage recorded no tip.
+    # One update-ref (branch creation) - an unclean tree records no tip.
     assert sum("git update-ref" in line for line in joined) == 1
-    assert "could not unstage" in capsys.readouterr().err
+    assert "could not restore the tree" in capsys.readouterr().err
 
 
 def test_prepare_conflict_removes_paths_added_by_the_squash(capsys, tmp_path):

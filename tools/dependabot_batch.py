@@ -643,16 +643,23 @@ def cmd_prepare(args, runner=run) -> int:
                 continue
             committed = runner(["git", "commit", "-m", f"temp: batch #{pr['number']}"], root)
             if committed.returncode != 0:
-                # --keep (not --soft): unstage the failed squash result so
-                # the next run starts from a clean tree at the owned tip.
-                reset = runner(["git", "reset", "--keep", "HEAD"], root)
-                if reset.returncode == 0:
+                # A failed commit leaves the squash staged AND in the
+                # worktree; reuse the conflict cleanup (scoped to the paths
+                # this squash touched) so the next run starts from a clean
+                # tree at the owned tip.
+                touched = runner(
+                    ["git", "diff", "--name-only", "-z", "--no-renames", "HEAD"], root
+                )
+                clean = False
+                if touched.returncode == 0:
+                    paths = [p for p in touched.stdout.split("\0") if p]
+                    clean = _discard_squash_leftovers(root, paths, runner)
+                if clean:
                     _set_owned_tip(branch, root, runner)
                 else:
                     print(
-                        "dependabot-batch: could not unstage the failed commit; "
-                        "inspect the tree: "
-                        f"{(reset.stderr or reset.stdout).strip()[:300]}",
+                        "dependabot-batch: could not restore the tree after the "
+                        "failed commit; inspect git status before retrying",
                         file=sys.stderr,
                     )
                 detail = (committed.stderr or committed.stdout).strip()[:300]
