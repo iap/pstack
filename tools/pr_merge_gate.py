@@ -726,7 +726,8 @@ def fetch(
         raise RuntimeError(
             f"head moved during evaluation ({sha[:8]} -> {str(live_head)[:8]}); rerun the gate"
         )
-    pr_state = str(pull.get("state") or "")
+    # GitHub reports a merged PR as state=closed plus a separate merged flag.
+    pr_state = "merged" if pull.get("merged") else str(pull.get("state") or "")
     is_draft = bool(pull.get("draft"))
     ledger_required = _ledger_applies(head_repo, repo)
     if not ledger_required:
