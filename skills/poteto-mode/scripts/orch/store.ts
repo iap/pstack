@@ -17,6 +17,9 @@ import { basename, dirname, join, resolve } from "node:path";
 const UNIT_HEADER = "id\ttrack\tstate\tbranch\tpr\tsha\tbrief";
 const LEDGER_HEADER = "pr\tsha\tverdict\tevidence\tverifier\tts";
 const LOCK_FILE = ".orch.lock";
+// Cap every synchronous gh/git child: a hung process (dead TLS, credential
+// prompt, stale index.lock) would otherwise block the whole orch process.
+const COMMAND_TIMEOUT_MS = 120_000;
 
 export type Verdict =
   | "live-ui-verified"
@@ -1068,6 +1071,8 @@ function githubPullRequests(repo: string): readonly GithubPr[] {
         encoding: "utf8",
         env: { ...process.env, NO_COLOR: "1" },
         stdio: ["ignore", "pipe", "pipe"],
+        timeout: COMMAND_TIMEOUT_MS,
+        killSignal: "SIGKILL",
       }
     );
   } catch (error) {
@@ -1105,6 +1110,8 @@ function githubPullRequestByNumber(
         encoding: "utf8",
         env: { ...process.env, NO_COLOR: "1" },
         stdio: ["ignore", "pipe", "pipe"],
+        timeout: COMMAND_TIMEOUT_MS,
+        killSignal: "SIGKILL",
       }
     );
   } catch (error) {
@@ -1263,7 +1270,7 @@ export function localFrontier(repo: string): readonly FrontierPr[] {
     currentBranch = execFileSync(
       "git",
       ["rev-parse", "--abbrev-ref", "HEAD"],
-      { cwd: repo, encoding: "utf8", env: { ...process.env, NO_COLOR: "1" }, stdio: ["ignore", "pipe", "pipe"] }
+      { cwd: repo, encoding: "utf8", env: { ...process.env, NO_COLOR: "1" }, stdio: ["ignore", "pipe", "pipe"], timeout: COMMAND_TIMEOUT_MS, killSignal: "SIGKILL" }
     ).trim();
   } catch (error) {
     throw new UserError(`git rev-parse HEAD failed: ${errorMessage(error)}`);
@@ -1274,7 +1281,7 @@ export function localFrontier(repo: string): readonly FrontierPr[] {
     allBranches = execFileSync(
       "git",
       ["branch", "--format=%(refname:short)"],
-      { cwd: repo, encoding: "utf8", env: { ...process.env, NO_COLOR: "1" }, stdio: ["ignore", "pipe", "pipe"] }
+      { cwd: repo, encoding: "utf8", env: { ...process.env, NO_COLOR: "1" }, stdio: ["ignore", "pipe", "pipe"], timeout: COMMAND_TIMEOUT_MS, killSignal: "SIGKILL" }
     )
       .split("\n")
       .map((b) => b.trim())
@@ -1287,11 +1294,11 @@ export function localFrontier(repo: string): readonly FrontierPr[] {
   for (const branch of allBranches) {
     if (branch === currentBranch) { stackBranches.push(branch); continue; }
     try {
-      execFileSync("git", ["merge-base", "--is-ancestor", `refs/heads/${branch}`, "HEAD"], { cwd: repo, encoding: "utf8", env: { ...process.env, NO_COLOR: "1" }, stdio: ["ignore", "pipe", "pipe"] });
+      execFileSync("git", ["merge-base", "--is-ancestor", `refs/heads/${branch}`, "HEAD"], { cwd: repo, encoding: "utf8", env: { ...process.env, NO_COLOR: "1" }, stdio: ["ignore", "pipe", "pipe"], timeout: COMMAND_TIMEOUT_MS, killSignal: "SIGKILL" });
       stackBranches.push(branch);
     } catch {
       try {
-        execFileSync("git", ["merge-base", "--is-ancestor", "HEAD", `refs/heads/${branch}`], { cwd: repo, encoding: "utf8", env: { ...process.env, NO_COLOR: "1" }, stdio: ["ignore", "pipe", "pipe"] });
+        execFileSync("git", ["merge-base", "--is-ancestor", "HEAD", `refs/heads/${branch}`], { cwd: repo, encoding: "utf8", env: { ...process.env, NO_COLOR: "1" }, stdio: ["ignore", "pipe", "pipe"], timeout: COMMAND_TIMEOUT_MS, killSignal: "SIGKILL" });
         stackBranches.push(branch);
       } catch { /* unrelated */ }
     }
@@ -1309,7 +1316,7 @@ export function localFrontier(repo: string): readonly FrontierPr[] {
         execFileSync(
           "git",
           ["rev-list", "--count", `refs/heads/${branch}`],
-          { cwd: repo, encoding: "utf8", env: { ...process.env, NO_COLOR: "1" }, stdio: ["ignore", "pipe", "pipe"] }
+          { cwd: repo, encoding: "utf8", env: { ...process.env, NO_COLOR: "1" }, stdio: ["ignore", "pipe", "pipe"], timeout: COMMAND_TIMEOUT_MS, killSignal: "SIGKILL" }
         ).trim()
       );
     } catch (error) {
@@ -1330,7 +1337,7 @@ export function localFrontier(repo: string): readonly FrontierPr[] {
   const result: FrontierPr[] = [];
   for (const branch of stackBranches) {
     try {
-      const sha = execFileSync("git", ["rev-parse", `refs/heads/${branch}`], { cwd: repo, encoding: "utf8", env: { ...process.env, NO_COLOR: "1" }, stdio: ["ignore", "pipe", "pipe"] }).trim();
+      const sha = execFileSync("git", ["rev-parse", `refs/heads/${branch}`], { cwd: repo, encoding: "utf8", env: { ...process.env, NO_COLOR: "1" }, stdio: ["ignore", "pipe", "pipe"], timeout: COMMAND_TIMEOUT_MS, killSignal: "SIGKILL" }).trim();
       result.push({ pr: 0, branches: branch, sha, state: "OPEN" });
     } catch (error) { /* skip */ }
   }
