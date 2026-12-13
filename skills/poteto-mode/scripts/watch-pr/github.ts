@@ -1073,7 +1073,11 @@ export function orderStack(
     const head = branchKey(parent.headRepository, parent.headRefName);
     if ((byHead.get(head)?.length ?? 0) > 1)
       invalidStack(`Ambiguous head branch for PR #${parent.number}`);
-    for (const child of children.get(head) ?? []) {
+    const kids = children.get(head) ?? [];
+    // Symmetric with the down-direction parents check: two PRs based on one
+    // branch are a fork, not a linear stack, and their order would be a guess.
+    if (kids.length > 1) invalidStack(`Ambiguous children for PR #${parent.number}`);
+    for (const child of kids) {
       if (seen.has(child.number)) invalidStack(`Cycle in stack at PR #${child.number}`);
       seen.add(child.number);
       up.push(child);
