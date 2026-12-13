@@ -1238,3 +1238,15 @@ def test_shipped_bot_check_is_registered():
     assert any(
         fn is check_docs.check_shipped_bot_vocabulary for _, fn in check_docs.CHECKS
     )
+
+
+def test_shipped_bot_soft_wrapped_seat_name_fails(tmp_path):
+    _write(tmp_path / "skills" / "demo" / "SKILL.md", "The Bot\n2 run is attested.\n")
+    problems = check_docs.check_shipped_bot_vocabulary(tmp_path)
+    assert len(problems) == 1, problems
+    assert ":1:" in problems[0], problems
+
+
+def test_shipped_bot_does_not_join_paragraphs(tmp_path):
+    _write(tmp_path / "skills" / "demo" / "SKILL.md", "The Bot\n\n2 retries later.\n")
+    assert check_docs.check_shipped_bot_vocabulary(tmp_path) == []

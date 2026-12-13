@@ -141,7 +141,7 @@ BOT_REVIEW_VOCAB_RE = re.compile(
     # Seat names: case-sensitive so lowercase prose ("telegram bot 1") is not a
     # hit; any dash form and repeated whitespace, since rendered docs are
     # copy-pasted (U+2010..U+2015 covers hyphen through horizontal bar).
-    r"(?-i:\bBot[\s\u002d\u2010-\u2015]*[12]\b)"
+    r"(?-i:\bBot[ \t\u002d\u2010-\u2015]*(?:\n[ \t\u002d\u2010-\u2015]*)?[12]\b)"
     # The repo-only SSOT, absolute or relative, with or without .md.
     r"|(?:\.\./)*(?:docs/agent/)?bot-reviews\.md"
     # Trigger handles, but not an email address such as dev@qodo.ai.
@@ -932,16 +932,20 @@ def check_shipped_bot_vocabulary(root: Path = ROOT) -> list[str]:
         return ["skills/: missing (cannot scan shipped skills)"]
     problems: list[str] = []
     for path in sorted(skills.rglob("*.md")):
-        # node_modules is a local install artifact, never shipped source.
+        # node_modules is never tracked in this repo (git ls-files: 0), so a
+        # clean checkout - and the release zip built from it - never ships it.
         if "node_modules" in path.parts:
             continue
-        for lineno, line in enumerate(_read(path).splitlines(), 1):
-            if BOT_REVIEW_VOCAB_RE.search(line):
-                problems.append(
-                    f"{path.relative_to(root).as_posix()}:{lineno}: repo-only bot-review "
-                    "vocabulary in a shipped skill; describe the target repository's "
-                    "policy generically"
-                )
+        text = _read(path)
+        for match in BOT_REVIEW_VOCAB_RE.finditer(text):
+            # Scan the whole text (a soft wrap can split a seat name) but map
+            # the match start back to its source line for the diagnostic.
+            lineno = text.count("\n", 0, match.start()) + 1
+            problems.append(
+                f"{path.relative_to(root).as_posix()}:{lineno}: repo-only bot-review "
+                "vocabulary in a shipped skill; describe the target repository's "
+                "policy generically"
+            )
     return problems
 
 
