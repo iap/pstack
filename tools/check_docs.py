@@ -137,6 +137,8 @@ DEFAULT_BRANCH_RE = re.compile(
 # ("Bot 1"/"Bot-2"), the bots' trigger handles and a link to the bot-review SSOT
 # are broken references for every installed user. Shipped playbooks must
 # describe the target repository's policy generically.
+# Applied to the RAW Markdown: a link to the SSOT must be caught even when it is
+# an absolute URL.
 BOT_REVIEW_VOCAB_RE = re.compile(
     # Seat names: case-sensitive so lowercase prose ("telegram bot 1") is not a
     # hit; any dash form and repeated whitespace, since rendered docs are
@@ -146,18 +148,17 @@ BOT_REVIEW_VOCAB_RE = re.compile(
     r"|(?:\.\./)*(?:docs/agent/)?bot-reviews\.md"
     # Trigger handles, but not an email address such as dev@qodo.ai.
     r"|(?<![\w.])@coderabbit(?:ai)?\b"
-    r"|(?<![\w.])@qodo\b"
-    # Bare vendor names too: the shipped playbook says "review bot". The
-    # literal CLI flag --coderabbit-optional is exempt (a hyphen precedes it),
-    # because it is the tool's interface name, not a bot-seat instruction;
-    # email contexts (dev@qodo.ai) are exempt, and URL spans are masked before
-    # matching so "https://qodo.ai" passes while "Bugbot/Qodo" does not.
-    r"|(?<![\w@.-])\b(?:coderabbit|qodo)\b",
+    r"|(?<![\w.])@qodo\b",
     re.IGNORECASE,
 )
 
+# Bare vendor names, applied to text with URL spans masked: a vendor hostname in
+# a link is a reference, not an instruction, but "Bugbot/Qodo" in prose is. The
+# literal CLI flag --coderabbit-optional is exempt (a hyphen precedes it), as is
+# an email context.
+BARE_VENDOR_RE = re.compile(r"(?<![\w@.-])\b(?:coderabbit|qodo)\b", re.IGNORECASE)
 
-# URL spans masked before the shipped bot-vocabulary scan (length-preserving).
+# URL spans masked before the bare-vendor scan (length-preserving).
 URL_RE = re.compile(r"https?://[^\s)>\]]+|www\.[^\s)>\]]+", re.IGNORECASE)
 
 
@@ -947,14 +948,19 @@ def check_shipped_bot_vocabulary(root: Path = ROOT) -> list[str]:
         if "node_modules" in path.parts:
             continue
         text = _read(path)
-        # Mask URL spans (same length, so line numbers stay exact): a vendor
-        # hostname in a link is a reference, not an instruction, but a bare
-        # "Bot/Qodo" in prose is still caught.
-        text = URL_RE.sub(lambda match: " " * len(match.group(0)), text)
-        for match in BOT_REVIEW_VOCAB_RE.finditer(text):
-            # Scan the whole text (a soft wrap can split a seat name) but map
-            # the match start back to its source line for the diagnostic.
-            lineno = text.count("\n", 0, match.start()) + 1
+        # URL spans are masked only for the bare-vendor rule (same length, so
+        # line numbers stay exact): a vendor hostname in a link is a reference,
+        # not an instruction, but a link to the SSOT is still caught above.
+        masked = URL_RE.sub(lambda match: " " * len(match.group(0)), text)
+        hits = {
+            text.count("\n", 0, match.start()) + 1
+            for match in BOT_REVIEW_VOCAB_RE.finditer(text)
+        }
+        hits |= {
+            masked.count("\n", 0, match.start()) + 1
+            for match in BARE_VENDOR_RE.finditer(masked)
+        }
+        for lineno in sorted(hits):
             problems.append(
                 f"{path.relative_to(root).as_posix()}:{lineno}: repo-only bot-review "
                 "vocabulary in a shipped skill; describe the target repository's "

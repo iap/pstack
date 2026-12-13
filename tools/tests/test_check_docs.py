@@ -1251,7 +1251,16 @@ def test_shipped_bot_slash_separated_vendor_name_fails(tmp_path):
 def test_shipped_bot_visible_vendor_name_still_fails(tmp_path):
     _write(tmp_path / "skills" / "demo" / "SKILL.md", "Ask CodeRabbit or Qodo first.\n")
     problems = check_docs.check_shipped_bot_vocabulary(tmp_path)
-    assert len(problems) == 2, problems
+    assert len(problems) == 1, problems
+
+
+def test_shipped_bot_absolute_link_to_ssot_fails(tmp_path):
+    _write(
+        tmp_path / "skills" / "demo" / "SKILL.md",
+        "[policy](https://github.com/iap/pstack-hermes/blob/master/docs/agent/bot-reviews.md)\n",
+    )
+    problems = check_docs.check_shipped_bot_vocabulary(tmp_path)
+    assert len(problems) == 1, problems
 
 
 def test_shipped_bot_check_is_registered():
