@@ -664,7 +664,7 @@ def fetch(
             cursor = next_cursor
         raise RuntimeError("reviewThreads pagination exceeded 100 pages")
 
-    with ThreadPoolExecutor(max_workers=5) as pool:
+    with ThreadPoolExecutor(max_workers=4) as pool:
         runs_future = pool.submit(
             gh_json, ["gh", "api", "--paginate", "--slurp", _check_runs_url(repo, sha)]
         )
@@ -677,12 +677,15 @@ def fetch(
             gh_json,
             ["gh", "api", "--paginate", "--slurp", f"repos/{repo}/issues/{pr}/comments?per_page=100"],
         )
-        pull_future = pool.submit(gh_json, ["gh", "api", f"repos/{repo}/pulls/{pr}"])
         pages = runs_future.result()
         status_obj = status_future.result()
         unresolved = threads_future.result()
         comments_obj = comments_future.result()
-        pull_obj = pull_future.result()
+
+    # Eligibility is read AFTER the batch: a PR can close, turn into a draft or
+    # move its head while the other reads are in flight, and .result() would
+    # only replay a cached response.
+    pull_obj = gh_json(["gh", "api", f"repos/{repo}/pulls/{pr}"])
 
     # Check runs paginate at 30 by default; `--slurp` keeps one array of pages.
     if isinstance(pages, dict):
@@ -709,21 +712,22 @@ def fetch(
     qodo_commit = _latest_qodo_commit(comments, repo)
     qodo_no_review = _ledger_no_qodo(sha, comments)
 
-    pull_obj = pull_future.result()
+    pull: dict = pull_obj if isinstance(pull_obj, dict) else {}
     try:
-        head_repo_obj = pull_obj["head"]["repo"]  # type: ignore[index]
+        head_repo_obj = pull["head"]["repo"]
         head_repo = str(head_repo_obj["full_name"]) if isinstance(head_repo_obj, dict) else None
     except (KeyError, TypeError) as exc:
         raise RuntimeError(f"unexpected pull response: {exc}") from exc
     # Read eligibility from the last live read, not the first: a PR can close or
     # turn into a draft while the other reads are in flight.
-    live_head = (pull_obj.get("head") or {}).get("sha") if isinstance(pull_obj.get("head"), dict) else None
+    head_obj = pull.get("head")
+    live_head = head_obj.get("sha") if isinstance(head_obj, dict) else None
     if live_head and live_head != sha:
         raise RuntimeError(
             f"head moved during evaluation ({sha[:8]} -> {str(live_head)[:8]}); rerun the gate"
         )
-    pr_state = str(pull_obj.get("state") or "")
-    is_draft = bool(pull_obj.get("draft"))
+    pr_state = str(pull.get("state") or "")
+    is_draft = bool(pull.get("draft"))
     ledger_required = _ledger_applies(head_repo, repo)
     if not ledger_required:
         ledger_head = None
