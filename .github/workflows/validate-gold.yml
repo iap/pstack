@@ -78,3 +78,31 @@ jobs:
           HERMES_HOME: ${{ runner.temp }}
         shell: bash
         run: uv run --frozen python tools/validate.py --require-gold --package .
+
+      # The PR template requires `hermes plugins doctor <pkg> --ci` for
+      # install-relevant changes, but this job's deliberate
+      # `--no-install-project` sync creates no `hermes` console script, so the
+      # CLI is reached as a module. Doctor copies whatever tree it is pointed
+      # at, so point it at a staged package copy (never the checkout, whose
+      # .venv/.pytest-tmp would ride along). Doctor does not run the
+      # install-time scanner, so issue #399 does not apply.
+      - name: Plugin Doctor against a staged package copy
+        working-directory: ${{ runner.temp }}/hermes-agent
+        timeout-minutes: 5
+        env:
+          PKG_ROOT: ${{ github.workspace }}
+          HERMES_HOME: ${{ runner.temp }}/hermes-home
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p "$HERMES_HOME"
+          staged="$RUNNER_TEMP/pstack-staged"
+          rm -rf "$staged"
+          .venv/bin/python - "$PKG_ROOT" "$staged" <<'PY'
+          import sys
+          from pathlib import Path
+          sys.path.insert(0, str(Path(sys.argv[1]) / "tools"))
+          from bans import stage_package_copy
+          print(stage_package_copy(Path(sys.argv[1]).resolve(), Path(sys.argv[2])))
+          PY
+          .venv/bin/python -m hermes_cli.main plugins doctor "$staged" --ci
