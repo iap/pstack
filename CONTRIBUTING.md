@@ -116,8 +116,9 @@ one has already caught (or would have caught) a real defect here.
 > `tools/validate.py --require-gold`, which exits 3 rather than reporting a green
 > package when the required loader checks did not complete. It stays out of
 > `ci.yml` on purpose: the network install should not be paid for by the 2-OS
-> build matrix. Promote it to a required check in the `Master` ruleset only after
-> it has been green across unrelated PRs.
+> build matrix. `validate-gold` is already a required check in the `Master`
+> ruleset; if that is ever removed, promote it back only after it has been green
+> across unrelated PRs.
 
 - **Every action is pinned to a full commit SHA** with a trailing `# vN`
   comment. `dependabot.yml` keeps them current: the weekly `github-actions`
