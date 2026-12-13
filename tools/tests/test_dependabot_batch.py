@@ -940,6 +940,67 @@ def test_prepare_aborts_squash_on_conflict(capsys):
     assert "conflict applying #267" in capsys.readouterr().err
 
 
+def test_prepare_reports_a_failed_squash_diff(capsys):
+    ndjson = "\n".join(json.dumps(row) for row in RAW)
+    base = "1" * 40
+    runner = FakeRunner(
+        [
+            ("gh api --paginate", _proc(0, ndjson, "")),
+            ("git status --porcelain", _proc(0, "", "")),
+            ("git fetch origin --prune", _proc(0, "", "")),
+            ("git fetch --no-prune --no-prune-tags origin dependabot/", _proc(0, "", "")),
+            ("git rev-parse --verify --quiet refs/heads/", _proc(1, "", "")),
+            ("git rev-parse --verify --quiet refs/remotes/origin/", _proc(1, "", "")),
+            ("git switch -c ", _proc(0, "", "")),
+            ("git rev-parse HEAD", [_proc(0, base + "\n"), _proc(0, base + "\n")]),
+            ("git rev-parse FETCH_HEAD", _proc(0, OID_267 + "\n")),
+            ("git merge --squash ", _proc(1, "", "conflict")),
+            ("git diff --name-only -z --no-renames HEAD", _proc(1, "", "diff failed")),
+        ]
+    )
+    args = SimpleNamespace(
+        repo=REPO, root=Path("."), date="2026-12-08", base="master",
+        branch="", push=False, create_pr=False, skip_gates=False,
+    )
+    assert dependabot_batch.cmd_prepare(args, runner) == 1
+    joined = [" ".join(call) for call in runner.calls]
+    assert not any(line.startswith("git reset") for line in joined)
+    # One update-ref (branch creation) - the cleanup did not record a tip.
+    assert sum("git update-ref" in line for line in joined) == 1
+    assert "could not read the squash result" in capsys.readouterr().err
+
+
+def test_prepare_reports_a_failed_unstage(capsys):
+    ndjson = "\n".join(json.dumps(row) for row in RAW)
+    base = "1" * 40
+    runner = FakeRunner(
+        [
+            ("gh api --paginate", _proc(0, ndjson, "")),
+            ("git status --porcelain", _proc(0, "", "")),
+            ("git fetch origin --prune", _proc(0, "", "")),
+            ("git fetch --no-prune --no-prune-tags origin dependabot/", _proc(0, "", "")),
+            ("git rev-parse --verify --quiet refs/heads/", _proc(1, "", "")),
+            ("git rev-parse --verify --quiet refs/remotes/origin/", _proc(1, "", "")),
+            ("git switch -c ", _proc(0, "", "")),
+            ("git rev-parse HEAD", [_proc(0, base + "\n"), _proc(0, base + "\n")]),
+            ("git rev-parse FETCH_HEAD", _proc(0, OID_267 + "\n")),
+            ("git merge --squash ", _proc(0, "", "")),
+            ("git diff --cached --quiet", _proc(1, "", "")),
+            ("git commit -m temp: batch #267", _proc(1, "", "hook failed")),
+            ("git reset --keep HEAD", _proc(1, "", "index.lock")),
+        ]
+    )
+    args = SimpleNamespace(
+        repo=REPO, root=Path("."), date="2026-12-08", base="master",
+        branch="", push=False, create_pr=False, skip_gates=False,
+    )
+    assert dependabot_batch.cmd_prepare(args, runner) == 1
+    joined = [" ".join(call) for call in runner.calls]
+    # One update-ref (branch creation) - the failed unstage recorded no tip.
+    assert sum("git update-ref" in line for line in joined) == 1
+    assert "could not unstage" in capsys.readouterr().err
+
+
 def test_prepare_conflict_removes_paths_added_by_the_squash(capsys, tmp_path):
     # `git reset` leaves paths the squash ADDED untracked, and
     # `git checkout HEAD --` rejects them; the next run would refuse the
@@ -1042,6 +1103,36 @@ def test_conflict_cleanup_keeps_tracked_submodule(tmp_path):
 
     assert (sub / "local-only.txt").exists()
     assert "git checkout HEAD -- vendor/sub" in [" ".join(c) for c in runner.calls]
+
+
+def test_conflict_cleanup_reports_a_failed_reset(tmp_path, capsys):
+    runner = FakeRunner([("git reset", _proc(1, "", "index.lock exists"))])
+
+    assert dependabot_batch._discard_squash_leftovers(tmp_path, ["a.txt"], runner) is False
+
+    assert "could not reset the index" in capsys.readouterr().err
+    assert not any(cmd[:3] == ["git", "checkout", "HEAD"] for cmd in runner.calls)
+
+
+def test_conflict_cleanup_reports_a_failed_restore(tmp_path, capsys):
+    runner = FakeRunner(
+        [
+            _listing("a.txt"),
+            ("git checkout HEAD -- a.txt", _proc(1, "", "boom")),
+        ]
+    )
+
+    assert dependabot_batch._discard_squash_leftovers(tmp_path, ["a.txt"], runner) is False
+
+    assert "could not restore" in capsys.readouterr().err
+
+
+def test_conflict_cleanup_reports_a_dirty_tree(tmp_path, capsys):
+    runner = FakeRunner([("git status --porcelain", _proc(0, " M a.txt\n", ""))])
+
+    assert dependabot_batch._discard_squash_leftovers(tmp_path, [], runner) is False
+
+    assert "still dirty" in capsys.readouterr().err
 
 
 def test_conflict_cleanup_aborts_when_head_listing_fails(tmp_path, capsys):
