@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, spyOn, test } from "bun:test";
-import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { ensureDependenciesInstalled, INSTALL_TIMEOUT_MS } from "./bootstrap.ts";
 
@@ -20,32 +20,41 @@ function breakInstallKey(): void {
 
 afterEach(() => {
   Bun.spawnSync = originalSpawnSync;
+  // Restore original key state exactly: rewrite when it existed, remove
+  // when the test created it (mocked success must not mark install current).
   if (savedKey !== null) writeFileSync(installKeyPath, savedKey, "utf8");
+  else rmSync(installKeyPath, { force: true });
   savedKey = null;
 });
 
 describe("ensureDependenciesInstalled spawn timeout", () => {
-  test("install spawn carries the timeout cap and timeout kills surface clearly", () => {
+  test("install spawn carries timeout+SIGKILL and signal kills surface clearly", () => {
     breakInstallKey();
     const calls: unknown[] = [];
     Bun.spawnSync = ((...args: unknown[]) => {
       calls.push(args);
       return {
         exitCode: null,
-        signalCode: "SIGTERM",
+        signalCode: "SIGKILL",
         success: false,
-        stdout: Buffer.alloc(0),
-        stderr: Buffer.alloc(0),
+        stdout: Buffer.from("partial install output\n"),
+        stderr: Buffer.from("registry error\n"),
       };
     }) as typeof Bun.spawnSync;
 
     expect(() => ensureDependenciesInstalled()).toThrow(
-      new RegExp(`killed by signal SIGTERM after ${INSTALL_TIMEOUT_MS}ms timeout`)
+      new RegExp(
+        `terminated by signal SIGKILL \\(timeout cap ${INSTALL_TIMEOUT_MS}ms\\)`
+      )
     );
     expect(calls).toHaveLength(1);
     expect(calls[0]).toEqual([
       [process.execPath, "install", "--frozen-lockfile"],
-      { cwd: import.meta.dir, timeout: INSTALL_TIMEOUT_MS },
+      {
+        cwd: import.meta.dir,
+        timeout: INSTALL_TIMEOUT_MS,
+        killSignal: "SIGKILL",
+      },
     ]);
   });
 

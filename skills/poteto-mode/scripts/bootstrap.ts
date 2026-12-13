@@ -40,13 +40,16 @@ export function ensureDependenciesInstalled(): void {
 
   const result = Bun.spawnSync(
     [process.execPath, "install", "--frozen-lockfile"],
-    { cwd: packageRoot, timeout: INSTALL_TIMEOUT_MS }
+    { cwd: packageRoot, timeout: INSTALL_TIMEOUT_MS, killSignal: "SIGKILL" }
   );
   // Bun spawnSync omits signalCode on success; exitCode is null only when
-  // the child was killed (timeout or signal).
+  // the child was killed (timeout cap or external signal — indistinguishable,
+  // so report the signal without asserting the deadline elapsed).
   if (result.exitCode === null) {
+    process.stdout.write(result.stdout);
+    process.stderr.write(result.stderr);
     throw new Error(
-      `bun install --frozen-lockfile killed by signal ${result.signalCode ?? "unknown"} after ${INSTALL_TIMEOUT_MS}ms timeout`
+      `bun install --frozen-lockfile terminated by signal ${result.signalCode ?? "unknown"} (timeout cap ${INSTALL_TIMEOUT_MS}ms)`
     );
   }
   if (result.exitCode !== 0) {
