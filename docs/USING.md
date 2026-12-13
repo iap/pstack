@@ -77,7 +77,10 @@ substitute.
 ## Hermes troubleshooting
 
 If Hermes itself misbehaves (gateway down, TUI slow, MCP not loading, or a
-diagnostic points at the host, not at this plugin), load `hermes-agent`.
+diagnostic points at the host, not at this plugin), load `pstack:hermes-agent`
+(a bare `hermes-agent` lookup can resolve to the host's essential bundled skill
+of the same name; on `skills.external_dirs`-only installs, load the checkout's
+`skills/hermes-agent/SKILL.md` instead).
 When `hermes-guide` is installed it routes — via `hermes-guide:start` and
 `hermes guide` — to the matching `diagnosing-*` skill (`diagnosing-path`,
 `diagnosing-gateway`, `diagnosing-runtime`, …). When `hermes-guide` is not
