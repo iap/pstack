@@ -58,6 +58,12 @@ export function run(
     });
     let stdout = "";
     let stderr = "";
+    let settled = false;
+    const settle = (code: number | null): void => {
+      if (settled) return;
+      settled = true;
+      resolve({ code: code ?? -1, stdout, stderr });
+    };
     child.stdout.setEncoding("utf8");
     child.stderr.setEncoding("utf8");
     child.stdout.on("data", (chunk: string) => {
@@ -66,8 +72,21 @@ export function run(
     child.stderr.on("data", (chunk: string) => {
       stderr += chunk;
     });
-    child.on("error", reject);
-    child.on("close", (code) => resolve({ code: code ?? -1, stdout, stderr }));
+    child.on("error", (error) => {
+      if (settled) return;
+      settled = true;
+      reject(error);
+    });
+    // A killed child can leave descendants (e.g. a git credential helper it
+    // spawned) holding its pipes, so `close` may never fire after the
+    // timeout. Settle on `exit` in that case and drop our read ends.
+    child.on("exit", (code, signal) => {
+      if (signal === null && !child.killed) return;
+      child.stdout.destroy();
+      child.stderr.destroy();
+      settle(code);
+    });
+    child.on("close", (code) => settle(code));
   });
 }
 function parseJson(text: string, label: string): unknown {

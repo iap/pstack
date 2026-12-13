@@ -1249,7 +1249,10 @@ describe("command execution", () => {
       // must be capped: a gh that never returns would wedge the watcher.
       const bin = join(tmpdir(), `fake-gh-${process.pid}-${Date.now()}`);
       await mkdir(bin, { recursive: true });
-      await writeFile(join(bin, "gh"), "#!/bin/sh\nsleep 5\n", { mode: 0o755 });
+      // A background child keeps the stdio pipes open after the shell is
+      // killed, which is exactly the credential-helper shape: settle must not
+      // wait for `close`.
+      await writeFile(join(bin, "gh"), "#!/bin/sh\nsleep 5 &\nwait\n", { mode: 0o755 });
       const originalPath = process.env.PATH;
       process.env.PATH = `${bin}${delimiter}${originalPath ?? ""}`;
       try {
