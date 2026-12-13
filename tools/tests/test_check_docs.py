@@ -1161,3 +1161,45 @@ def test_model_map_reports_nested_role_entry_and_keeps_other_diagnostics(tmp_pat
     problems = check_docs.check_model_map(tmp_path)
     assert any("entries must be strings" in p and "'bad'" in p for p in problems), problems
     assert any("role 'other'" in p for p in problems), problems
+
+
+def test_shipped_bot_vocabulary_is_generic(tmp_path):
+    _write(
+        tmp_path / "skills" / "demo" / "SKILL.md",
+        "Apply the target repository's bot-review gate before merging.\n",
+    )
+    assert check_docs.check_shipped_bot_vocabulary(tmp_path) == []
+
+
+def test_shipped_bot_seat_name_fails(tmp_path):
+    _write(tmp_path / "skills" / "demo" / "SKILL.md", "The Bot-2 run is attested.\n")
+    problems = check_docs.check_shipped_bot_vocabulary(tmp_path)
+    assert any("repo-only bot-review vocabulary" in p for p in problems), problems
+
+
+def test_shipped_bot_ssot_link_fails(tmp_path):
+    _write(
+        tmp_path / "skills" / "demo" / "SKILL.md",
+        "See docs/agent/bot-reviews.md for the trigger rules.\n",
+    )
+    problems = check_docs.check_shipped_bot_vocabulary(tmp_path)
+    assert any("repo-only bot-review vocabulary" in p for p in problems), problems
+
+
+def test_shipped_bot_trigger_handle_fails(tmp_path):
+    _write(tmp_path / "skills" / "demo" / "SKILL.md", "Post @coderabbitai review once.\n")
+    problems = check_docs.check_shipped_bot_vocabulary(tmp_path)
+    assert any("repo-only bot-review vocabulary" in p for p in problems), problems
+
+
+def test_shipped_bot_vocabulary_ignores_node_modules(tmp_path):
+    _write(
+        tmp_path / "skills" / "demo" / "node_modules" / "pkg" / "README.md",
+        "Bot 1 and Bot 2 are local artifacts here.\n",
+    )
+    assert check_docs.check_shipped_bot_vocabulary(tmp_path) == []
+
+
+def test_shipped_bot_vocabulary_reports_missing_skills_on_empty_root(tmp_path):
+    problems = check_docs.check_shipped_bot_vocabulary(tmp_path)
+    assert any("skills/" in p and "missing" in p for p in problems), problems

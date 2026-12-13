@@ -129,6 +129,20 @@ DEFAULT_BRANCH_RE = re.compile(
 )
 
 
+# Bot-review vocabulary that only resolves in this repository. The release zip
+# ships skills/ but not docs/agent/, AGENTS.md or CONTRIBUTING.md, so seat names
+# ("Bot 1"/"Bot-2"), the bots' trigger handles and a link to the bot-review SSOT
+# are broken references for every installed user. Shipped playbooks must
+# describe the target repository's policy generically.
+BOT_REVIEW_VOCAB_RE = re.compile(
+    r"\bBot[ -]?[12]\b"
+    r"|docs/agent/bot-reviews\.md"
+    r"|@coderabbitai\b"
+    r"|@qodo\b",
+    re.IGNORECASE,
+)
+
+
 def _read(path: Path) -> str:
     return path.read_text(encoding="utf-8")
 
@@ -897,6 +911,32 @@ def check_default_branch_refs(root: Path = ROOT) -> list[str]:
     return problems
 
 
+def check_shipped_bot_vocabulary(root: Path = ROOT) -> list[str]:
+    """Bot-review seat names, trigger handles and the repo-only SSOT stay out of shipped skills.
+
+    The release zip ships skills/ but not docs/agent/, AGENTS.md or CONTRIBUTING.md
+    (.github/workflows/release.yml), so an installed user cannot resolve "Bot 1/2",
+    "@coderabbitai", "@qodo" or a link to the bot-review SSOT. Shipped playbooks
+    describe the target repository's policy generically instead.
+    """
+    skills = root / "skills"
+    if not skills.is_dir():
+        return ["skills/: missing (cannot scan shipped skills)"]
+    problems: list[str] = []
+    for path in sorted(skills.rglob("*.md")):
+        # node_modules is a local install artifact, never shipped source.
+        if "node_modules" in path.parts:
+            continue
+        for lineno, line in enumerate(_read(path).splitlines(), 1):
+            if BOT_REVIEW_VOCAB_RE.search(line):
+                problems.append(
+                    f"{path.relative_to(root).as_posix()}:{lineno}: repo-only bot-review "
+                    "vocabulary in a shipped skill; describe the target repository's "
+                    "policy generically"
+                )
+    return problems
+
+
 CHECKS = (
     ("router links resolve", check_router_links),
     ("layout matches .gitattributes", check_layout_manifest),
@@ -909,6 +949,7 @@ CHECKS = (
     ("validate stage order matches code", check_validate_stage_order),
     ("PR template gate claims match its boxes", check_pr_template_claims),
     ("shipped skills avoid hardcoded trunk branches", check_default_branch_refs),
+    ("shipped skills keep bot-review vocabulary generic", check_shipped_bot_vocabulary),
     ("README skill catalog matches skills on disk", check_readme_skill_catalog),
 )
 
