@@ -320,6 +320,55 @@ def _path_exists_loud(path: Path) -> bool:
     return True
 
 
+def _kill_process_tree(proc: subprocess.Popen) -> None:
+    """Terminate *proc* and its descendants (POSIX group / Windows tree)."""
+    if sys.platform == "win32":
+        try:
+            subprocess.run(
+                ["taskkill", "/PID", str(proc.pid), "/T", "/F"],
+                capture_output=True,
+                timeout=10,
+                check=False,
+            )
+        except (OSError, subprocess.TimeoutExpired):
+            pass
+        try:
+            proc.kill()
+        except OSError:
+            pass
+    else:
+        try:
+            os.killpg(proc.pid, signal.SIGKILL)
+        except OSError:
+            try:
+                proc.kill()
+            except OSError:
+                pass
+
+
+_ACTIVE_PROC: subprocess.Popen | None = None
+
+
+def _terminate_active_child() -> bool:
+    """Kill the currently-running child tree, if any. Returns True if one ran."""
+    proc = _ACTIVE_PROC
+    if proc is None or proc.poll() is not None:
+        return False
+    print(
+        "dependabot-batch: interrupted; terminating active child "
+        "(remote outcome may be unknown - verify before retrying)",
+        file=sys.stderr,
+    )
+    _kill_process_tree(proc)
+    return True
+
+
+def _handle_sigint(signum, frame) -> None:  # noqa: ANN001 - signal handler signature
+    _terminate_active_child()
+    signal.signal(signal.SIGINT, signal.SIG_DFL)
+    os.kill(os.getpid(), signal.SIGINT)
+
+
 def run(
     cmd: list[str],
     cwd: Path | None = None,
@@ -352,6 +401,7 @@ def run(
             stderr=f"timed out after {timeout}s: {' '.join(cmd)}",
         )
 
+    global _ACTIVE_PROC
     popen_kwargs: dict = {}
     if sys.platform == "win32":
         popen_kwargs["creationflags"] = subprocess.CREATE_NEW_PROCESS_GROUP
@@ -368,46 +418,29 @@ def run(
         errors="replace",
         **popen_kwargs,
     )
+    _ACTIVE_PROC = proc
     try:
-        stdout, stderr = proc.communicate(timeout=timeout)
-    except subprocess.TimeoutExpired:
-        if sys.platform == "win32":
-            # Tree termination: taskkill /T walks descendants; /F forces.
-            try:
-                subprocess.run(
-                    ["taskkill", "/PID", str(proc.pid), "/T", "/F"],
-                    capture_output=True,
-                    timeout=10,
-                    check=False,
-                )
-            except (OSError, subprocess.TimeoutExpired):
-                pass
-            try:
-                proc.kill()
-            except OSError:
-                pass
-        else:
-            try:
-                os.killpg(proc.pid, signal.SIGKILL)
-            except OSError:
-                try:
-                    proc.kill()
-                except OSError:
-                    pass
         try:
-            proc.communicate(timeout=5)
+            stdout, stderr = proc.communicate(timeout=timeout)
         except subprocess.TimeoutExpired:
-            # Group kill should have closed the pipes; do not hang on drain.
-            for stream in (proc.stdout, proc.stderr):
-                try:
-                    if stream is not None:
-                        stream.close()
-                except OSError:
-                    pass
-        return _timeout_result()
-    return subprocess.CompletedProcess(
-        args=cmd, returncode=proc.returncode, stdout=stdout, stderr=stderr
-    )
+            _kill_process_tree(proc)
+            try:
+                proc.communicate(timeout=5)
+            except subprocess.TimeoutExpired:
+                # Kill should have closed the pipes; do not hang on drain.
+                for stream in (proc.stdout, proc.stderr):
+                    try:
+                        if stream is not None:
+                            stream.close()
+                    except OSError:
+                        pass
+            return _timeout_result()
+        return subprocess.CompletedProcess(
+            args=cmd, returncode=proc.returncode, stdout=stdout, stderr=stderr
+        )
+    finally:
+        if _ACTIVE_PROC is proc:
+            _ACTIVE_PROC = None
 
 
 def run_mutation(
@@ -1419,6 +1452,10 @@ def cmd_close(args, runner=run) -> int:
 
 def main(argv: list[str] | None = None) -> int:
     """CLI entry point."""
+    try:
+        signal.signal(signal.SIGINT, _handle_sigint)
+    except (ValueError, OSError):
+        pass  # not main thread / unsupported: Ctrl-C then has default behavior
     common = argparse.ArgumentParser(add_help=False)
     common.add_argument("--repo", default="iap/pstack-hermes", help="owner/name")
     common.add_argument("--root", type=Path, default=ROOT, help="repository root")

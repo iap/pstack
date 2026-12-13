@@ -3,6 +3,7 @@
 import json
 import os
 import shutil
+import signal
 import subprocess
 import sys
 import time
@@ -507,6 +508,58 @@ def test_run_still_works_without_timeout():
 
     assert proc.returncode == 0
     assert proc.stdout.strip() == "ok"
+
+
+def test_sigint_handler_terminates_active_child_tree(monkeypatch):
+    killed = []
+
+    class FakeProc:
+        pid = 424242
+
+        def poll(self):
+            return None
+
+    monkeypatch.setattr(dependabot_batch, "_ACTIVE_PROC", FakeProc())
+    monkeypatch.setattr(
+        dependabot_batch, "_kill_process_tree", lambda p: killed.append(p.pid)
+    )
+    kills = []
+    monkeypatch.setattr(
+        dependabot_batch.os, "kill", lambda pid, sig: kills.append((pid, sig))
+    )
+    restored = []
+    monkeypatch.setattr(
+        dependabot_batch.signal,
+        "signal",
+        lambda sig, handler: restored.append((sig, handler)),
+    )
+
+    dependabot_batch._handle_sigint(signal.SIGINT, None)
+
+    assert killed == [424242]
+    assert restored == [(signal.SIGINT, signal.SIG_DFL)]
+    assert kills == [(os.getpid(), signal.SIGINT)]
+
+
+def test_run_registers_and_clears_active_proc():
+    import threading
+
+    seen = []
+
+    def probe():
+        for _ in range(100):
+            if dependabot_batch._ACTIVE_PROC is not None:
+                seen.append(dependabot_batch._ACTIVE_PROC)
+                return
+            time.sleep(0.02)
+
+    t = threading.Thread(target=probe)
+    t.start()
+    dependabot_batch.run([sys.executable, "-c", "import time; time.sleep(1)"], timeout=5)
+    t.join(timeout=5)
+
+    assert seen, "active proc was never registered during run()"
+    assert dependabot_batch._ACTIVE_PROC is None
 
 
 def test_close_refuses_unmerged_batch_before_any_action():
