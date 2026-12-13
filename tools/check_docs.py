@@ -53,8 +53,9 @@ HAND_WRITTEN_DOCS = (
     ".github/PULL_REQUEST_TEMPLATE.md",
 )
 HAND_WRITTEN_DOC_GLOBS = ("docs/*.md", "docs/agent/*.md")
-# README.md is generated, but its install prose is user-facing and drifted once
-# with the root-layout migration; scan it for the same stale package paths.
+# README.md is hand-written (see docs/agent/layout.md), but its install prose
+# is user-facing and drifted once with the root-layout migration; scan it as
+# an extra doc for the same stale package paths.
 SCAN_EXTRA_DOCS = ("README.md",)
 INSTALL_ROUTE_DOCS = ("README.md", "docs/USING.md")
 
