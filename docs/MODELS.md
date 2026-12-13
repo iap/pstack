@@ -19,11 +19,11 @@ pstack picks a model per role. Three layers, highest precedence first:
 2. **The shipped panel** — `config/models.json` inside the package. A documented
    reference of the defaults, re-verified against the provider catalog by
    `model-drift-watch`; skills do not read it at runtime. A role uses your panel
-   when it exists, otherwise the effective delegation model (`delegation.model` from `config.yaml` when set, otherwise the parent chat model) (layer 3).
+   when it exists, otherwise the effective delegation model (`delegation.model` when set, else the model the delegation route supplies if any, else the parent chat model) (layer 3).
 3. **The method text** — skills name a panel role line, not a concrete
    model. With no panel or role line they omit `model` and run on the
-   effective delegation model (`delegation.model` from `config.yaml` when set,
-   otherwise the parent chat model). The upstream Cursor-family names (`claude-opus-5-5-xhigh-fast`,
+   effective delegation model (`delegation.model` when set, else the
+   `delegation.provider` default, else the parent chat model). The upstream Cursor-family names (`claude-opus-5-5-xhigh-fast`,
    `claude-fable-5-2-high`, `gemini-4-neon-xhigh`) survive only as effort-tier
    examples in `setup-pstack`; the mapping below is the shipped panel's provenance.
 
@@ -35,7 +35,7 @@ pstack picks a model per role. Three layers, highest precedence first:
 | `claude-fable-5-2-high` | `architect runners`, `arena runners`, `interrogate reviewers` | `anthropic/claude-fable-5.2` |
 | `gemini-4-neon-xhigh` | `how critics`, `arena runners`, `arena cross-judge pool`, `interrogate reviewers` | `google/gemini-4-neon` |
 | (no upstream role) | `reflect tooling` | `anthropic/claude-haiku-5.5` (cheap fast worker) |
-| `auto` / `inherit-parent` | `how explorer`, `why investigators`, any role set to it | omit `model`; the effective delegation model (`delegation.model` from `config.yaml` when set, otherwise the parent chat model) |
+| `auto` / `inherit-parent` | `how explorer`, `why investigators`, any role set to `inherit-parent` | omit `model`; the effective delegation model (`delegation.model` when set, else the model the delegation route supplies if any, else the parent chat model) |
 
 The `vendor/model` values are ids from the provider catalog the tooling checks
 against (OpenRouter); the weekly `model-drift-watch` workflow re-verifies every

@@ -77,12 +77,13 @@ skill teaches this redirect; load it before translating a request.
   in a named-profile session).
 - `inherit-parent` is always valid: it leaves the per-task model unset, so
   the active delegation route selects the model. On the stock backend that
-  route is the target profile's `delegation.model` when set; otherwise, when
-  `delegation.provider` is set, that provider's default model; otherwise the
-  parent chat model. Opt-in delegation backends may choose their own route.
+  route is the target profile's `delegation.model` when set; otherwise a model
+  the resolved route supplies, if any; otherwise the parent chat model. Naming
+  a provider does not guarantee a compatible model, so set `delegation.model`
+  to an ID the provider or endpoint serves. Opt-in delegation backends may
+  choose their own route.
   It never forces the parent model over a configured delegation model.
-  Without a panel or role entry, skills omit `model` the same way. (Hermes
-  has no Cursor-style `auto` selector.)
+  Without a panel or role entry, skills omit `model` the same way.
 - The package ships `config/models.json` as the reference panel (18 roles).
   `setup-pstack` presets (`frontier`, `stealth/free`, `custom`) and budgets
   (`large`/`medium`/`small`; retired `unlimited` reads as `large`) are
@@ -103,14 +104,11 @@ skill teaches this redirect; load it before translating a request.
   8 hex chars of the sha256 of the plugin key).
 - **External skills**: `skills.external_dirs` in `config.yaml` adds skill
   trees without a plugin namespace.
-- **Panel**: `<profile-home>/pstack-models.json`, next to `config.yaml`.
 
 ## Hermes-only surfaces
 
 - **Gateway** (`hermes gateway`, per-profile; `hermes profile show` reports
   its state) — messaging surfaces the babysit/autopilot playbooks drive.
-- **`hermes cron`** — scheduled wake-ups armed by playbooks (hourly PR
-  watches).
 - **`hermesbot`** — the packaged bot-control skill for gateway bots.
 - **Kanban / peer** (`hermes kanban`, `hermes peer`) — board and
   peer-to-peer surfaces available to playbooks that opt in; not required by

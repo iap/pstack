@@ -45,8 +45,8 @@ convenience route when you want `/poteto-mode` style commands.
    beside hermes `config.yaml`) so plugin updates do not discard your choices.
    Roles map code, prose, judgment, tooling, cross-judge, and panel roles to
    models available to you. `inherit-parent` leaves the model to Hermes'
-   delegation route (an explicit `delegation.model`, a configured
-   provider's default, or the parent chat model).
+   delegation route (an explicit `delegation.model`, a model the route
+   supplies, or the parent chat model).
    The upstream-name → hermes-default mapping (for now) is in
    [MODELS.md](MODELS.md).
    Workflow skills consume those roles; a bad slug shows up later at delegation
@@ -77,7 +77,12 @@ substitute.
 ## Hermes troubleshooting
 
 If Hermes itself misbehaves (gateway down, TUI slow, MCP not loading, or a
-diagnostic points at the host, not at this plugin), load `hermes-agent`.
+diagnostic points at the host, not at this plugin), load the `hermes-agent`
+skill by its registered ID (see Invocation model above; `pstack:hermes-agent`
+on a standard current install, and a bare `hermes-agent` lookup can resolve to
+the host's essential bundled skill of the same name). On
+`skills.external_dirs`-only installs, load the checkout's
+`skills/hermes-agent/SKILL.md` instead.
 When `hermes-guide` is installed it routes — via `hermes-guide:start` and
 `hermes guide` — to the matching `diagnosing-*` skill (`diagnosing-path`,
 `diagnosing-gateway`, `diagnosing-runtime`, …). When `hermes-guide` is not
