@@ -29,8 +29,8 @@ broke:
     (they drifted when `correct` and `create-formal-verification-skill`
     landed without a table update).
 11. Shipped skills keep bot-review vocabulary generic: no Bot 1/2 seat
-    names, trigger handles or links to the repo-only bot-review SSOT, which
-    the release zip does not ship.
+    names, trigger handles, vendor bot names or links to the repo-only
+    bot-review SSOT, which the release zip does not ship.
 
 Exit codes: 0 clean; 1 drift found; 2 unreadable input.
 """
@@ -146,7 +146,11 @@ BOT_REVIEW_VOCAB_RE = re.compile(
     r"|(?:\.\./)*(?:docs/agent/)?bot-reviews\.md"
     # Trigger handles, but not an email address such as dev@qodo.ai.
     r"|(?<![\w.])@coderabbit(?:ai)?\b"
-    r"|(?<![\w.])@qodo\b",
+    r"|(?<![\w.])@qodo\b"
+    # Bare vendor names too: the shipped playbook says "review bot". The
+    # literal CLI flag --coderabbit-optional is exempt (a hyphen precedes it),
+    # because it is the tool's interface name, not a bot-seat instruction.
+    r"|(?<![\w@.-])\b(?:coderabbit|qodo)\b",
     re.IGNORECASE,
 )
 
