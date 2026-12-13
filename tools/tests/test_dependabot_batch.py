@@ -890,7 +890,7 @@ def test_prepare_cleans_up_when_a_temp_commit_fails(capsys):
             ("git merge --squash ", _proc(0, "", "")),
             ("git diff --cached --quiet", _proc(1, "", "")),
             ("git commit -m temp: batch #267", _proc(1, "", "hook failed")),
-            ("git diff --name-only -z --no-renames HEAD", _proc(0, "uv.lock\0", "")),
+            ("git diff --cached --name-only -z --no-renames HEAD", _proc(0, "uv.lock\0", "")),
             _listing("uv.lock"),
         ]
     )
@@ -990,7 +990,7 @@ def test_prepare_reports_a_failed_commit_cleanup(capsys):
             ("git merge --squash ", _proc(0, "", "")),
             ("git diff --cached --quiet", _proc(1, "", "")),
             ("git commit -m temp: batch #267", _proc(1, "", "hook failed")),
-            ("git diff --name-only -z --no-renames HEAD", _proc(1, "", "diff failed")),
+            ("git diff --cached --name-only -z --no-renames HEAD", _proc(1, "", "diff failed")),
         ]
     )
     args = SimpleNamespace(

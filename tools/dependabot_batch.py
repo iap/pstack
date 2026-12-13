@@ -641,15 +641,18 @@ def cmd_prepare(args, runner=run) -> int:
                 return 1
             if runner(["git", "diff", "--cached", "--quiet"], root).returncode == 0:
                 continue
+            # Capture the squash's own paths BEFORE the commit: a failing
+            # commit hook may touch other files, and cleanup must never treat
+            # those as squash leftovers.
+            touched = runner(
+                ["git", "diff", "--cached", "--name-only", "-z", "--no-renames", "HEAD"], root
+            )
             committed = runner(["git", "commit", "-m", f"temp: batch #{pr['number']}"], root)
             if committed.returncode != 0:
                 # A failed commit leaves the squash staged AND in the
                 # worktree; reuse the conflict cleanup (scoped to the paths
                 # this squash touched) so the next run starts from a clean
                 # tree at the owned tip.
-                touched = runner(
-                    ["git", "diff", "--name-only", "-z", "--no-renames", "HEAD"], root
-                )
                 clean = False
                 if touched.returncode == 0:
                     paths = [p for p in touched.stdout.split("\0") if p]
