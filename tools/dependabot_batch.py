@@ -523,7 +523,12 @@ def _discard_squash_leftovers(root: Path, paths: list[str], runner) -> bool:
         elif target.is_dir():
             shutil.rmtree(target)
     if in_head:
-        checkout = runner(["git", "checkout", "HEAD", "--", *in_head], root)
+        # :(literal) - paths came from a diff and may contain glob magic
+        # (e.g. update[1].yml), which plain checkout would treat as a pattern
+        # and could overwrite an unrelated file.
+        checkout = runner(
+            ["git", "checkout", "HEAD", "--", *(f":(literal){p}" for p in in_head)], root
+        )
         if checkout.returncode != 0:
             return fail(
                 f"could not restore {len(in_head)} path(s) from HEAD: "

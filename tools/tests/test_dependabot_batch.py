@@ -902,7 +902,7 @@ def test_prepare_cleans_up_when_a_temp_commit_fails(capsys):
     joined = [" ".join(call) for call in runner.calls]
     # The squash leftovers are restored to HEAD, then the clean tip recorded.
     assert "git reset" in joined
-    assert "git checkout HEAD -- uv.lock" in joined
+    assert "git checkout HEAD -- :(literal)uv.lock" in joined
     assert f"git update-ref refs/dependabot-batch/{branch} {base}" in joined
     assert not any("git reset --hard" in line for line in joined)
     assert "temp commit failed" in capsys.readouterr().err
@@ -929,7 +929,7 @@ def test_prepare_aborts_squash_on_conflict(capsys):
             ("git diff --name-only -z --no-renames HEAD", _proc(0, "uv.lock\0", "")),
             ("git reset ", _proc(0, "", "")),
             _listing("uv.lock"),
-            ("git checkout HEAD -- uv.lock", _proc(0, "", "")),
+            ("git checkout HEAD -- :(literal)uv.lock", _proc(0, "", "")),
         ]
     )
     args = SimpleNamespace(
@@ -938,7 +938,7 @@ def test_prepare_aborts_squash_on_conflict(capsys):
     )
     assert dependabot_batch.cmd_prepare(args, runner) == 1
     joined = [" ".join(call) for call in runner.calls]
-    assert "git checkout HEAD -- uv.lock" in joined
+    assert "git checkout HEAD -- :(literal)uv.lock" in joined
     assert not any("--hard" in line or "--abort" in line for line in joined)
     assert "conflict applying #267" in capsys.readouterr().err
 
@@ -1030,7 +1030,7 @@ def test_prepare_conflict_removes_paths_added_by_the_squash(capsys, tmp_path):
             ),
             ("git reset ", _proc(0, "", "")),
             _listing("uv.lock"),
-            ("git checkout HEAD -- uv.lock", _proc(0, "", "")),
+            ("git checkout HEAD -- :(literal)uv.lock", _proc(0, "", "")),
         ]
     )
     args = SimpleNamespace(
@@ -1040,7 +1040,7 @@ def test_prepare_conflict_removes_paths_added_by_the_squash(capsys, tmp_path):
     assert dependabot_batch.cmd_prepare(args, runner) == 1
     assert not added.exists()
     joined = [" ".join(call) for call in runner.calls]
-    assert "git checkout HEAD -- uv.lock" in joined
+    assert "git checkout HEAD -- :(literal)uv.lock" in joined
     assert not any(line.startswith("git checkout") and "newer.toml" in line for line in joined)
     assert "conflict applying #267" in capsys.readouterr().err
 
@@ -1060,7 +1060,7 @@ def test_conflict_cleanup_removes_additions_before_restoring_head(tmp_path):
 
     class RestoringRunner(FakeRunner):
         def __call__(self, cmd, cwd=None):
-            if cmd[:4] == ["git", "checkout", "HEAD", "--"] and "link" in cmd:
+            if cmd[:4] == ["git", "checkout", "HEAD", "--"] and any("link" in arg for arg in cmd):
                 seen_child_at_checkout.append((tmp_path / "link" / "child").exists())
                 if (tmp_path / "link").is_dir():
                     (tmp_path / "link").rmdir()
@@ -1105,7 +1105,7 @@ def test_conflict_cleanup_keeps_tracked_submodule(tmp_path):
     dependabot_batch._discard_squash_leftovers(tmp_path, ["vendor/sub"], runner)
 
     assert (sub / "local-only.txt").exists()
-    assert "git checkout HEAD -- vendor/sub" in [" ".join(c) for c in runner.calls]
+    assert "git checkout HEAD -- :(literal)vendor/sub" in [" ".join(c) for c in runner.calls]
 
 
 def test_conflict_cleanup_reports_a_failed_reset(tmp_path, capsys):
@@ -1121,7 +1121,7 @@ def test_conflict_cleanup_reports_a_failed_restore(tmp_path, capsys):
     runner = FakeRunner(
         [
             _listing("a.txt"),
-            ("git checkout HEAD -- a.txt", _proc(1, "", "boom")),
+            ("git checkout HEAD -- :(literal)a.txt", _proc(1, "", "boom")),
         ]
     )
 
