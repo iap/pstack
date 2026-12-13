@@ -141,7 +141,7 @@ BOT_REVIEW_VOCAB_RE = re.compile(
     # Seat names: case-sensitive so lowercase prose ("telegram bot 1") is not a
     # hit; any dash form and repeated whitespace, since rendered docs are
     # copy-pasted (U+2010..U+2015 covers hyphen through horizontal bar).
-    r"(?-i:\bBot[ \t\u002d\u2010-\u2015]*(?:\n[ \t\u002d\u2010-\u2015]*)?[12]\b)"
+    r"(?-i:\bBot[ \t\u002d\u2010-\u2015]*(?:\n[ \t]*)?[12]\b)"
     # The repo-only SSOT, absolute or relative, with or without .md.
     r"|(?:\.\./)*(?:docs/agent/)?bot-reviews\.md"
     # Trigger handles, but not an email address such as dev@qodo.ai.
