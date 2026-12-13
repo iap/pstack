@@ -141,12 +141,16 @@ The `Master` ruleset (22198659) requires signed commits, resolved review threads
 checks with a strict up-to-date policy, and an extra approval for unattributed changes; the admin
 role may bypass for PRs - do not use that bypass. Auto-merge is a repository capability
 (`allow_auto_merge`): when it is disabled, `--auto` fails - do not retry it, keep watching instead.
-Merge with squash: the stack patch-id model assumes one commit per PR, and the squash title/body
-come from the commits (`COMMIT_OR_PR_TITLE` / `COMMIT_MESSAGES`), so commit messages must stand alone.
+Merge with squash: the stack patch-id model assumes one commit per PR. The squash body is the
+concatenation of the PR's commit messages (`COMMIT_MESSAGES`); the title is the single commit's
+title for a one-commit PR, otherwise the PR title (`COMMIT_OR_PR_TITLE`). Commit messages must stand alone.
 
 If a merge fails or the head moves (the API returns 405/409, or the PR flips to `BEHIND`): re-fetch
-the head, update the branch when `BEHIND`, re-run the [SHA check](#sha-check) for both bots, re-run
-`tools/pr_merge_gate.py <n>`, and retry once. A second failure is diagnosed, not retried.
+the head, update the branch when `BEHIND`, re-verify the patch (the patch-id rule in
+`skills/poteto-mode/playbooks/shipping.md` step 3 - a changed patch voids the verdict), re-run the
+local gates and the [SHA check](#sha-check) for both bots, re-run `tools/pr_merge_gate.py <n>`, and
+retry once, pinning the head where the forge supports it (`gh pr merge --match-head-commit <sha>`).
+A second failure is diagnosed, not retried.
 
 ## SHA-bound verdicts
 

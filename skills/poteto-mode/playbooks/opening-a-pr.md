@@ -10,7 +10,7 @@ Invoked at the end of every other playbook.
 
 **Titles.** Use Conventional Commits in the form `type(scope): subject`. Use `feat`, `fix`, `docs`, `refactor`, `test`, `chore`, or `perf` as the type. Use the changed area, such as `pstack` or `poteto-mode`, as the scope. Keep the subject short and imperative. Name a real symbol when one carries the change. For example, `fix(pstack): retarget opening-a-pr babysit trigger`. Do not add a trailing period.
 
-**Descriptions.** The PR body is a briefing, not the lab notebook. A reviewer who has the diff should learn why the change exists, what is out of scope, and how you proved the change works. The squash commit message is built from the PR's commit messages, not the PR body (this repo's setting: squash title `COMMIT_OR_PR_TITLE`, body `COMMIT_MESSAGES`), so each commit message must stand alone. If the body would make the squash commit longer than about 40 lines, cut the body.
+**Descriptions.** The PR body is a briefing, not the lab notebook. A reviewer who has the diff should learn why the change exists, what is out of scope, and how you proved the change works. The squash commit is built from the PR's commit messages, not the PR body (this repo's setting: body `COMMIT_MESSAGES`; title `COMMIT_OR_PR_TITLE`, which is the single commit's title for a one-commit PR and the PR title otherwise), so each commit message must stand alone. If the body would make the squash commit longer than about 40 lines, cut the body.
 
 Use these sections in order. Drop a section when it has nothing to say.
 

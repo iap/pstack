@@ -608,7 +608,7 @@ def fetch(
 ]:
     """Read the head's check runs and the PR body through `gh`."""
     view = subprocess.run(
-        ["gh", "pr", "view", str(pr), "--repo", repo, "--json", "headRefOid,body,state,isDraft"],
+        ["gh", "pr", "view", str(pr), "--repo", repo, "--json", "headRefOid,body"],
         capture_output=True,
         text=True,
         encoding="utf-8",
@@ -715,6 +715,15 @@ def fetch(
         head_repo = str(head_repo_obj["full_name"]) if isinstance(head_repo_obj, dict) else None
     except (KeyError, TypeError) as exc:
         raise RuntimeError(f"unexpected pull response: {exc}") from exc
+    # Read eligibility from the last live read, not the first: a PR can close or
+    # turn into a draft while the other reads are in flight.
+    live_head = (pull_obj.get("head") or {}).get("sha") if isinstance(pull_obj.get("head"), dict) else None
+    if live_head and live_head != sha:
+        raise RuntimeError(
+            f"head moved during evaluation ({sha[:8]} -> {str(live_head)[:8]}); rerun the gate"
+        )
+    pr_state = str(pull_obj.get("state") or "")
+    is_draft = bool(pull_obj.get("draft"))
     ledger_required = _ledger_applies(head_repo, repo)
     if not ledger_required:
         ledger_head = None
@@ -729,8 +738,8 @@ def fetch(
         qodo_commit,
         qodo_no_review,
         ledger_required,
-        str(meta.get("state") or ""),
-        bool(meta.get("isDraft")),
+        pr_state,
+        is_draft,
     )
 
 
