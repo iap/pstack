@@ -141,7 +141,7 @@ async function withFakeGh<T>({
     fake,
     `import { readFileSync } from "node:fs";
 const args = process.argv.slice(2).join(" ");
-if (args === "pr list --state all --json number,headRefName,baseRefName,state,headRefOid,isCrossRepository,headRepository,headRepositoryOwner --limit 100") {
+if (args.startsWith("pr list --state all")) {
   process.stdout.write(readFileSync(${JSON.stringify(outputPath)}, "utf8"));
 } else if (args.startsWith("pr view ")) {
   const n = Number(args.split(" ")[2]);
@@ -475,6 +475,50 @@ describe("Store", () => {
       operation: async () => {
         const frontier = await store.frontier.set({ repo: stack.repo, provider: "github" });
         expect(frontier.prs.map((row) => row.pr)).toEqual([10, 32]);
+      },
+    });
+  }, 120000);
+
+  it("ignores unrelated merged history when resolving the open stack", async () => {
+    // Regression: merged PRs targeting trunk used to count as roots, so
+    // discovery failed with "multiple root PRs" on any repo with history.
+    const { directory, store } = await initializedStore();
+    const stack = await makeGitStack(directory);
+    await withFakeGh({
+      directory,
+      pullRequests: [
+        { number: 1, headRefName: "old/one", headRefOid: stack.mergedSha, baseRefName: "main", state: "MERGED" },
+        { number: 2, headRefName: "old/two", headRefOid: stack.closedSha, baseRefName: "main", state: "MERGED" },
+        { number: 10, headRefName: "stack/open", headRefOid: stack.openSha, baseRefName: "main", state: "OPEN" },
+        { number: 11, headRefName: "stack/child", headRefOid: stack.closedSha, baseRefName: "stack/open", state: "OPEN" },
+      ],
+      operation: async () => {
+        const frontier = await store.frontier.set({ repo: stack.repo, provider: "github" });
+        expect(frontier.prs.map((row) => row.pr)).toEqual([10, 11]);
+        expect(frontier.lowestUnmerged).toBe(10);
+      },
+    });
+  }, 120000);
+
+  it("refuses a truncated pull request listing", async () => {
+    // gh truncates silently at --limit; a full page may have dropped the
+    // open stack, so the frontier must not be resolved from it.
+    const { directory, store } = await initializedStore();
+    const stack = await makeGitStack(directory);
+    const rows = Array.from({ length: 300 }, (_, index) => ({
+      number: index + 1,
+      headRefName: `bulk/${index + 1}`,
+      headRefOid: stack.openSha,
+      baseRefName: "main",
+      state: index === 0 ? "OPEN" : "MERGED",
+    }));
+    await withFakeGh({
+      directory,
+      pullRequests: rows,
+      operation: async () => {
+        await expect(
+          store.frontier.set({ repo: stack.repo, provider: "github" })
+        ).rejects.toThrow("300-row cap");
       },
     });
   }, 120000);
