@@ -486,6 +486,22 @@ def test_run_kills_grandchild_holding_stdout():
     assert proc.returncode == 124
 
 
+@pytest.mark.skipif(sys.platform != "win32", reason="taskkill tree termination is Windows-only")
+def test_run_kills_windows_tree_holding_stdout():
+    # Grandchild inherits the capture pipe; taskkill /T must end the whole
+    # tree so run() returns rc124 instead of blocking on drain.
+    code = (
+        "import subprocess, sys, time; "
+        "subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(10)']); "
+        "time.sleep(10)"
+    )
+    start = time.monotonic()
+    proc = dependabot_batch.run([sys.executable, "-c", code], timeout=2)
+
+    assert time.monotonic() - start < 12
+    assert proc.returncode == 124
+
+
 def test_run_still_works_without_timeout():
     proc = dependabot_batch.run([sys.executable, "-c", "print('ok')"])
 

@@ -334,10 +334,10 @@ def run(
 
     POSIX uses Popen in a new session so a timeout can SIGKILL the whole
     process group: grandchildren inheriting the capture pipes would
-    otherwise block the drain after the direct child dies. Windows has no
-    portable process-group kill, so it keeps subprocess.run's timeout (which
-    kills only the direct child) -- a grandchild holding the pipes can
-    still delay the drain there; that residual is accepted on Windows.
+    otherwise block the drain after the direct child dies. Windows uses
+    CREATE_NEW_PROCESS_GROUP plus `taskkill /T /F` tree termination on
+    timeout for the same reason (direct-child kill alone leaves
+    pipe-holding grandchildren blocking communicate()).
     """
     if _on_timeout not in ("process", "raise"):
         raise ValueError(f"unknown _on_timeout policy: {_on_timeout!r}")
@@ -352,22 +352,11 @@ def run(
             stderr=f"timed out after {timeout}s: {' '.join(cmd)}",
         )
 
+    popen_kwargs: dict = {}
     if sys.platform == "win32":
-        try:
-            return subprocess.run(
-                cmd,
-                cwd=cwd,
-                env=_subprocess_env(),
-                capture_output=True,
-                text=True,
-                encoding="utf-8",
-                errors="replace",
-                check=False,
-                timeout=timeout,
-            )
-        except subprocess.TimeoutExpired:
-            return _timeout_result()
-
+        popen_kwargs["creationflags"] = subprocess.CREATE_NEW_PROCESS_GROUP
+    else:
+        popen_kwargs["start_new_session"] = True
     proc = subprocess.Popen(
         cmd,
         cwd=cwd,
@@ -377,18 +366,34 @@ def run(
         text=True,
         encoding="utf-8",
         errors="replace",
-        start_new_session=True,
+        **popen_kwargs,
     )
     try:
         stdout, stderr = proc.communicate(timeout=timeout)
     except subprocess.TimeoutExpired:
-        try:
-            os.killpg(proc.pid, signal.SIGKILL)
-        except OSError:
+        if sys.platform == "win32":
+            # Tree termination: taskkill /T walks descendants; /F forces.
+            try:
+                subprocess.run(
+                    ["taskkill", "/PID", str(proc.pid), "/T", "/F"],
+                    capture_output=True,
+                    timeout=10,
+                    check=False,
+                )
+            except (OSError, subprocess.TimeoutExpired):
+                pass
             try:
                 proc.kill()
             except OSError:
                 pass
+        else:
+            try:
+                os.killpg(proc.pid, signal.SIGKILL)
+            except OSError:
+                try:
+                    proc.kill()
+                except OSError:
+                    pass
         try:
             proc.communicate(timeout=5)
         except subprocess.TimeoutExpired:
