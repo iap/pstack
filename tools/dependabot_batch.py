@@ -37,6 +37,7 @@ import shutil
 import signal
 import subprocess
 import sys
+import time
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -452,10 +453,19 @@ def run(
             _ACTIVE_PROC = proc
             timed_out = False
             try:
-                try:
-                    proc.wait(timeout=timeout)
-                except subprocess.TimeoutExpired:
-                    timed_out = True
+                # Poll in short slices: a single long wait() blocks Windows
+                # signal delivery, delaying the Ctrl-C handler past the
+                # point where the child could still be stopped.
+                deadline = time.monotonic() + timeout
+                while True:
+                    try:
+                        proc.wait(timeout=0.1)
+                        break
+                    except subprocess.TimeoutExpired:
+                        if time.monotonic() >= deadline:
+                            timed_out = True
+                            break
+                if timed_out:
                     _kill_process_tree(proc)
                     try:
                         proc.wait(timeout=5)

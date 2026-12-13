@@ -6,6 +6,7 @@ import shutil
 import signal
 import subprocess
 import sys
+import threading
 import time
 from pathlib import Path
 from types import SimpleNamespace
@@ -608,7 +609,6 @@ def test_sigint_handler_terminates_active_child_tree(monkeypatch):
 
 
 def test_run_registers_and_clears_active_proc():
-    import threading
 
     seen = []
 
@@ -626,6 +626,7 @@ def test_run_registers_and_clears_active_proc():
 
     assert seen, "active proc was never registered during run()"
     assert dependabot_batch._ACTIVE_PROC is None
+
 
 
 def test_close_refuses_unmerged_batch_before_any_action():
