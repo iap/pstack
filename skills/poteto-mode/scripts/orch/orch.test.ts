@@ -523,6 +523,42 @@ describe("Store", () => {
     });
   }, 120000);
 
+  it("connects an open stack through a merged middle PR", async () => {
+    // A merged connector must not split the open rows into two roots.
+    const { directory, store } = await initializedStore();
+    const stack = await makeGitStack(directory);
+    await withFakeGh({
+      directory,
+      pullRequests: [
+        { number: 10, headRefName: "stack/base", headRefOid: stack.openSha, baseRefName: "main", state: "OPEN" },
+        { number: 11, headRefName: "stack/middle", headRefOid: stack.mergedSha, baseRefName: "stack/base", state: "MERGED" },
+        { number: 12, headRefName: "stack/tip", headRefOid: stack.closedSha, baseRefName: "stack/middle", state: "OPEN" },
+      ],
+      operation: async () => {
+        const frontier = await store.frontier.set({ repo: stack.repo, provider: "github" });
+        expect(frontier.prs.map((row) => row.pr)).toEqual([10, 11, 12]);
+        expect(frontier.lowestUnmerged).toBe(10);
+      },
+    });
+  }, 120000);
+
+  it("keeps a pinned closed tip", async () => {
+    // An explicit pin names the stack; state must not filter it.
+    const { directory, store } = await initializedStore();
+    const stack = await makeGitStack(directory);
+    await withFakeGh({
+      directory,
+      pullRequests: [
+        { number: 10, headRefName: "stack/base", headRefOid: stack.openSha, baseRefName: "main", state: "OPEN" },
+        { number: 11, headRefName: "stack/tip", headRefOid: stack.closedSha, baseRefName: "stack/base", state: "CLOSED" },
+      ],
+      operation: async () => {
+        const frontier = await store.frontier.set({ repo: stack.repo, provider: "github", prs: [10, 11] });
+        expect(frontier.prs.map((row) => row.pr)).toEqual([10, 11]);
+      },
+    });
+  }, 120000);
+
   it("clears a seeded frontier to no active PRs", async () => {
     const { directory, store } = await initializedStore();
     const stack = await makeGitStack(directory);
