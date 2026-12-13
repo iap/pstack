@@ -149,8 +149,9 @@ BOT_REVIEW_VOCAB_RE = re.compile(
     r"|(?<![\w.])@qodo\b"
     # Bare vendor names too: the shipped playbook says "review bot". The
     # literal CLI flag --coderabbit-optional is exempt (a hyphen precedes it),
-    # because it is the tool's interface name, not a bot-seat instruction.
-    r"|(?<![\w@.-])\b(?:coderabbit|qodo)\b",
+    # because it is the tool's interface name, not a bot-seat instruction;
+    # email and URL contexts (dev@qodo.ai, https://qodo.ai) are exempt too.
+    r"|(?<![\w@./-])\b(?:coderabbit|qodo)\b",
     re.IGNORECASE,
 )
 

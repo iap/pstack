@@ -1234,6 +1234,20 @@ def test_shipped_bot_ignores_lowercase_bot_and_email(tmp_path):
     assert check_docs.check_shipped_bot_vocabulary(tmp_path) == []
 
 
+def test_shipped_bot_ignores_vendor_url(tmp_path):
+    _write(
+        tmp_path / "skills" / "demo" / "SKILL.md",
+        "[Help](https://qodo.ai) and [docs](https://docs.coderabbit.ai).\n",
+    )
+    assert check_docs.check_shipped_bot_vocabulary(tmp_path) == []
+
+
+def test_shipped_bot_visible_vendor_name_still_fails(tmp_path):
+    _write(tmp_path / "skills" / "demo" / "SKILL.md", "Ask CodeRabbit or Qodo first.\n")
+    problems = check_docs.check_shipped_bot_vocabulary(tmp_path)
+    assert len(problems) == 2, problems
+
+
 def test_shipped_bot_check_is_registered():
     assert any(
         fn is check_docs.check_shipped_bot_vocabulary for _, fn in check_docs.CHECKS
