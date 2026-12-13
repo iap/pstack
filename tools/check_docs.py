@@ -28,6 +28,9 @@ broke:
 10. The README skill counts and catalog match the `skills/` tree on disk
     (they drifted when `correct` and `create-formal-verification-skill`
     landed without a table update).
+11. Shipped skills keep bot-review vocabulary generic: no Bot 1/2 seat
+    names, trigger handles, vendor bot names or links to the repo-only
+    bot-review SSOT, which the release zip does not ship.
 
 Exit codes: 0 clean; 1 drift found; 2 unreadable input.
 """
@@ -127,6 +130,36 @@ DEFAULT_BRANCH_RE = re.compile(
     r"(?!\s+(?:thread|point|character|context|drive|focus|functionality)\b)",
     re.IGNORECASE,
 )
+
+
+# Bot-review vocabulary that only resolves in this repository. The release zip
+# ships skills/ but not docs/agent/, AGENTS.md or CONTRIBUTING.md, so seat names
+# ("Bot 1"/"Bot-2"), the bots' trigger handles and a link to the bot-review SSOT
+# are broken references for every installed user. Shipped playbooks must
+# describe the target repository's policy generically.
+# Applied to the RAW Markdown: a link to the SSOT must be caught even when it is
+# an absolute URL.
+BOT_REVIEW_VOCAB_RE = re.compile(
+    # Seat names: case-sensitive so lowercase prose ("telegram bot 1") is not a
+    # hit; any dash form and repeated whitespace, since rendered docs are
+    # copy-pasted (U+2010..U+2015 covers hyphen through horizontal bar).
+    r"(?-i:\bBot[ \t\u002d\u2010-\u2015]*(?:\n[ \t]*(?=[12](?![.)])))?[12]\b)"
+    # The repo-only SSOT, absolute or relative, with or without .md.
+    r"|(?:\.\./)*(?:docs/agent/)?bot-reviews\.md"
+    # Trigger handles, but not an email address such as dev@qodo.ai.
+    r"|(?<![\w.])@coderabbit(?:ai)?\b"
+    r"|(?<![\w.])@qodo\b",
+    re.IGNORECASE,
+)
+
+# Bare vendor names, applied to text with URL spans masked: a vendor hostname in
+# a link is a reference, not an instruction, but "Bugbot/Qodo" in prose is. The
+# literal CLI flag --coderabbit-optional is exempt (a hyphen precedes it), as is
+# an email context.
+BARE_VENDOR_RE = re.compile(r"(?<![\w@.-])\b(?:coderabbit|qodo)\b", re.IGNORECASE)
+
+# URL spans masked before the bare-vendor scan (length-preserving).
+URL_RE = re.compile(r"https?://[^\s)>\]]+|www\.[^\s)>\]]+", re.IGNORECASE)
 
 
 def _read(path: Path) -> str:
@@ -897,6 +930,45 @@ def check_default_branch_refs(root: Path = ROOT) -> list[str]:
     return problems
 
 
+def check_shipped_bot_vocabulary(root: Path = ROOT) -> list[str]:
+    """Bot-review seat names, trigger handles and the repo-only SSOT stay out of shipped skills.
+
+    The release zip ships skills/ but not docs/agent/, AGENTS.md or CONTRIBUTING.md
+    (.github/workflows/release.yml), so an installed user cannot resolve "Bot 1/2",
+    "@coderabbitai", "@qodo" or a link to the bot-review SSOT. Shipped playbooks
+    describe the target repository's policy generically instead.
+    """
+    skills = root / "skills"
+    if not skills.is_dir():
+        return ["skills/: missing (cannot scan shipped skills)"]
+    problems: list[str] = []
+    for path in sorted(skills.rglob("*.md")):
+        # node_modules is never tracked in this repo (git ls-files: 0), so a
+        # clean checkout - and the release zip built from it - never ships it.
+        if "node_modules" in path.parts:
+            continue
+        text = _read(path)
+        # URL spans are masked only for the bare-vendor rule (same length, so
+        # line numbers stay exact): a vendor hostname in a link is a reference,
+        # not an instruction, but a link to the SSOT is still caught above.
+        masked = URL_RE.sub(lambda match: " " * len(match.group(0)), text)
+        hits = {
+            text.count("\n", 0, match.start()) + 1
+            for match in BOT_REVIEW_VOCAB_RE.finditer(text)
+        }
+        hits |= {
+            masked.count("\n", 0, match.start()) + 1
+            for match in BARE_VENDOR_RE.finditer(masked)
+        }
+        for lineno in sorted(hits):
+            problems.append(
+                f"{path.relative_to(root).as_posix()}:{lineno}: repo-only bot-review "
+                "vocabulary in a shipped skill; describe the target repository's "
+                "policy generically"
+            )
+    return problems
+
+
 CHECKS = (
     ("router links resolve", check_router_links),
     ("layout matches .gitattributes", check_layout_manifest),
@@ -909,6 +981,7 @@ CHECKS = (
     ("validate stage order matches code", check_validate_stage_order),
     ("PR template gate claims match its boxes", check_pr_template_claims),
     ("shipped skills avoid hardcoded trunk branches", check_default_branch_refs),
+    ("shipped skills keep bot-review vocabulary generic", check_shipped_bot_vocabulary),
     ("README skill catalog matches skills on disk", check_readme_skill_catalog),
 )
 

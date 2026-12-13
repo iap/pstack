@@ -1161,3 +1161,131 @@ def test_model_map_reports_nested_role_entry_and_keeps_other_diagnostics(tmp_pat
     problems = check_docs.check_model_map(tmp_path)
     assert any("entries must be strings" in p and "'bad'" in p for p in problems), problems
     assert any("role 'other'" in p for p in problems), problems
+
+
+def test_shipped_bot_vocabulary_is_generic(tmp_path):
+    _write(
+        tmp_path / "skills" / "demo" / "SKILL.md",
+        "Apply the target repository's bot-review gate before merging.\n",
+    )
+    assert check_docs.check_shipped_bot_vocabulary(tmp_path) == []
+
+
+def test_shipped_bot_seat_name_fails(tmp_path):
+    _write(tmp_path / "skills" / "demo" / "SKILL.md", "The Bot-2 run is attested.\n")
+    problems = check_docs.check_shipped_bot_vocabulary(tmp_path)
+    assert any("repo-only bot-review vocabulary" in p for p in problems), problems
+
+
+def test_shipped_bot_ssot_link_fails(tmp_path):
+    _write(
+        tmp_path / "skills" / "demo" / "SKILL.md",
+        "See docs/agent/bot-reviews.md for the trigger rules.\n",
+    )
+    problems = check_docs.check_shipped_bot_vocabulary(tmp_path)
+    assert any("repo-only bot-review vocabulary" in p for p in problems), problems
+
+
+def test_shipped_bot_trigger_handle_fails(tmp_path):
+    _write(tmp_path / "skills" / "demo" / "SKILL.md", "Post @coderabbitai review once.\n")
+    problems = check_docs.check_shipped_bot_vocabulary(tmp_path)
+    assert any("repo-only bot-review vocabulary" in p for p in problems), problems
+
+
+def test_shipped_bot_vocabulary_ignores_node_modules(tmp_path):
+    _write(
+        tmp_path / "skills" / "demo" / "node_modules" / "pkg" / "README.md",
+        "Bot 1 and Bot 2 are local artifacts here.\n",
+    )
+    assert check_docs.check_shipped_bot_vocabulary(tmp_path) == []
+
+
+def test_shipped_bot_vocabulary_reports_missing_skills_on_empty_root(tmp_path):
+    problems = check_docs.check_shipped_bot_vocabulary(tmp_path)
+    assert any("skills/" in p and "missing" in p for p in problems), problems
+
+
+def test_shipped_bot_space_form_and_unicode_dash_fail(tmp_path):
+    _write(
+        tmp_path / "skills" / "demo" / "SKILL.md",
+        "Bot 1 reviewed it.\nBot\u20112 is attested.\nBot\t2 ran.\n",
+    )
+    problems = check_docs.check_shipped_bot_vocabulary(tmp_path)
+    assert len(problems) == 3, problems
+
+
+def test_shipped_bot_qodo_handle_fails(tmp_path):
+    _write(tmp_path / "skills" / "demo" / "SKILL.md", "@qodo false positive: intentional.\n")
+    problems = check_docs.check_shipped_bot_vocabulary(tmp_path)
+    assert any("repo-only bot-review vocabulary" in p for p in problems), problems
+
+
+def test_shipped_bot_bare_ssot_reference_fails(tmp_path):
+    _write(tmp_path / "skills" / "demo" / "SKILL.md", "See ../bot-reviews.md for details.\n")
+    problems = check_docs.check_shipped_bot_vocabulary(tmp_path)
+    assert any("repo-only bot-review vocabulary" in p for p in problems), problems
+
+
+def test_shipped_bot_ignores_lowercase_bot_and_email(tmp_path):
+    _write(
+        tmp_path / "skills" / "demo" / "SKILL.md",
+        "telegram bot 1 replied; write to dev@qodo.ai.\n",
+    )
+    assert check_docs.check_shipped_bot_vocabulary(tmp_path) == []
+
+
+def test_shipped_bot_ignores_vendor_url(tmp_path):
+    _write(
+        tmp_path / "skills" / "demo" / "SKILL.md",
+        "[Help](https://qodo.ai) and [docs](https://docs.coderabbit.ai).\n",
+    )
+    assert check_docs.check_shipped_bot_vocabulary(tmp_path) == []
+
+
+def test_shipped_bot_slash_separated_vendor_name_fails(tmp_path):
+    _write(tmp_path / "skills" / "demo" / "SKILL.md", "Use Bugbot/Qodo for review.\n")
+    problems = check_docs.check_shipped_bot_vocabulary(tmp_path)
+    assert len(problems) == 1, problems
+
+
+def test_shipped_bot_visible_vendor_name_still_fails(tmp_path):
+    _write(tmp_path / "skills" / "demo" / "SKILL.md", "Ask CodeRabbit or Qodo first.\n")
+    problems = check_docs.check_shipped_bot_vocabulary(tmp_path)
+    assert len(problems) == 1, problems
+
+
+def test_shipped_bot_absolute_link_to_ssot_fails(tmp_path):
+    _write(
+        tmp_path / "skills" / "demo" / "SKILL.md",
+        "[policy](https://github.com/iap/pstack-hermes/blob/master/docs/agent/bot-reviews.md)\n",
+    )
+    problems = check_docs.check_shipped_bot_vocabulary(tmp_path)
+    assert len(problems) == 1, problems
+
+
+def test_shipped_bot_check_is_registered():
+    assert any(
+        fn is check_docs.check_shipped_bot_vocabulary for _, fn in check_docs.CHECKS
+    )
+
+
+def test_shipped_bot_soft_wrapped_seat_name_fails(tmp_path):
+    _write(tmp_path / "skills" / "demo" / "SKILL.md", "The Bot\n2 run is attested.\n")
+    problems = check_docs.check_shipped_bot_vocabulary(tmp_path)
+    assert len(problems) == 1, problems
+    assert ":1:" in problems[0], problems
+
+
+def test_shipped_bot_does_not_join_paragraphs(tmp_path):
+    _write(tmp_path / "skills" / "demo" / "SKILL.md", "The Bot\n\n2 retries later.\n")
+    assert check_docs.check_shipped_bot_vocabulary(tmp_path) == []
+
+
+def test_shipped_bot_does_not_join_a_list_item(tmp_path):
+    _write(tmp_path / "skills" / "demo" / "SKILL.md", "Ask the Bot\n- 2 retries are allowed\n")
+    assert check_docs.check_shipped_bot_vocabulary(tmp_path) == []
+
+
+def test_shipped_bot_does_not_join_an_ordered_list_item(tmp_path):
+    _write(tmp_path / "skills" / "demo" / "SKILL.md", "Ask the Bot\n1. Check the result.\n")
+    assert check_docs.check_shipped_bot_vocabulary(tmp_path) == []
