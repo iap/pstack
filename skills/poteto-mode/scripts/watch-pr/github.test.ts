@@ -1,4 +1,7 @@
 import { describe, expect, it } from "bun:test";
+import { mkdir, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { delimiter, join } from "node:path";
 import {
   ChecksUnavailable,
   GhGitHubReader,
@@ -12,6 +15,7 @@ import {
   parseReviewThreads,
   resolveChecks,
   resolveContext,
+  run,
 } from "./github.ts";
 import {
   fakeReader,
@@ -1234,5 +1238,36 @@ describe("review thread pagination", () => {
       endCursor: null,
     }));
     expect(nodes).toHaveLength(1);
+  });
+});
+
+describe("command execution", () => {
+  it.skipIf(process.platform === "win32")(
+    "kills a hung child at the timeout",
+    async () => {
+      // --timeout is only checked between poll steps, so the child itself
+      // must be capped: a gh that never returns would wedge the watcher.
+      const bin = join(tmpdir(), `fake-gh-${process.pid}-${Date.now()}`);
+      await mkdir(bin, { recursive: true });
+      await writeFile(join(bin, "gh"), "#!/bin/sh\nsleep 5\n", { mode: 0o755 });
+      const originalPath = process.env.PATH;
+      process.env.PATH = `${bin}${delimiter}${originalPath ?? ""}`;
+      try {
+        const started = Date.now();
+        const result = await run(["gh", "pr", "list"], 200);
+        expect(result.code).not.toBe(0);
+        expect(Date.now() - started).toBeLessThan(2000);
+      } finally {
+        process.env.PATH = originalPath;
+        await rm(bin, { recursive: true, force: true });
+      }
+    },
+    10_000
+  );
+
+  it("does not disturb a fast child", async () => {
+    const result = await run(["git", "--version"], 60_000);
+    expect(result.code).toBe(0);
+    expect(result.stdout).toContain("git version");
   });
 });

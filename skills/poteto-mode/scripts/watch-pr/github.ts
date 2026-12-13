@@ -42,10 +42,19 @@ export class ChecksUnavailable extends WatcherQueryError {
 }
 const firstLine = (value: string): string =>
   value.trim().split(/\r?\n/, 1)[0]?.slice(0, 240) ?? "";
-function run(argv: readonly [string, ...string[]]): Promise<CommandResult> {
+const COMMAND_TIMEOUT_MS = 120_000;
+export function run(
+  argv: readonly [string, ...string[]],
+  timeoutMs: number = COMMAND_TIMEOUT_MS
+): Promise<CommandResult> {
   return new Promise((resolve, reject) => {
     const child = spawn(argv[0], argv.slice(1), {
       stdio: ["ignore", "pipe", "pipe"],
+      // A hung gh (dead TLS connection, credential prompt) must not wedge the
+      // watcher: --timeout is only evaluated between poll steps, never while a
+      // child runs, so the child itself is capped and killed.
+      timeout: timeoutMs,
+      killSignal: "SIGKILL",
     });
     let stdout = "";
     let stderr = "";
