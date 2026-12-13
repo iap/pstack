@@ -323,11 +323,14 @@ def _path_exists_loud(path: Path) -> bool:
 def _kill_process_tree(proc: subprocess.Popen) -> None:
     """Terminate *proc* and its descendants (POSIX group / Windows tree)."""
     if sys.platform == "win32":
-        taskkill = shutil.which("taskkill")
-        if taskkill:
+        # Absolute system path only: shutil.which() searches the CWD first
+        # on Windows, so a checkout-supplied taskkill.exe would execute.
+        system_root = os.environ.get("SystemRoot", r"C:\Windows")
+        taskkill = Path(system_root) / "System32" / "taskkill.exe"
+        if taskkill.is_file():
             try:
                 subprocess.run(
-                    [taskkill, "/PID", str(proc.pid), "/T", "/F"],
+                    [str(taskkill), "/PID", str(proc.pid), "/T", "/F"],
                     capture_output=True,
                     timeout=10,
                     check=False,

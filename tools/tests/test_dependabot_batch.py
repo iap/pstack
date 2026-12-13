@@ -510,6 +510,57 @@ def test_run_still_works_without_timeout():
     assert proc.stdout.strip() == "ok"
 
 
+@pytest.mark.skipif(sys.platform != "win32", reason="taskkill path is Windows-only")
+def test_kill_process_tree_uses_absolute_system_taskkill(tmp_path, monkeypatch):
+    # A checkout-supplied taskkill.exe must never be picked up via PATH/CWD:
+    # only %SystemRoot%\System32\taskkill.exe is invoked.
+    system32 = tmp_path / "System32"
+    system32.mkdir()
+    fake = system32 / "taskkill.exe"
+    fake.write_bytes(b"")
+    monkeypatch.setenv("SystemRoot", str(tmp_path))
+    calls = []
+    monkeypatch.setattr(
+        dependabot_batch.subprocess,
+        "run",
+        lambda cmd, **kw: calls.append(cmd),
+    )
+
+    class FakeProc:
+        pid = 424242
+
+        def kill(self):
+            raise AssertionError("direct kill must be fallback-only")
+
+    dependabot_batch._kill_process_tree(FakeProc())
+
+    assert calls and calls[0][0] == str(fake)
+    assert calls[0][1:] == ["/PID", "424242", "/T", "/F"]
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="taskkill path is Windows-only")
+def test_kill_process_tree_skips_taskkill_when_system_binary_missing(tmp_path, monkeypatch):
+    monkeypatch.setenv("SystemRoot", str(tmp_path))  # no System32\taskkill.exe
+    calls = []
+    monkeypatch.setattr(
+        dependabot_batch.subprocess,
+        "run",
+        lambda cmd, **kw: calls.append(cmd),
+    )
+    killed = []
+
+    class FakeProc:
+        pid = 424242
+
+        def kill(self):
+            killed.append(self.pid)
+
+    dependabot_batch._kill_process_tree(FakeProc())
+
+    assert calls == []
+    assert killed == [424242]
+
+
 @pytest.mark.skipif(sys.platform == "win32", reason="setsid is POSIX-only")
 def test_run_posix_child_is_session_leader_with_own_group():
     # setsid + TIOCSCTTY steal: child leads its own session/group (killpg
