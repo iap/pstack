@@ -1138,6 +1138,15 @@ def test_conflict_cleanup_reports_a_dirty_tree(tmp_path, capsys):
     assert "still dirty" in capsys.readouterr().err
 
 
+def test_conflict_cleanup_reports_a_failed_status(tmp_path, capsys):
+    # A status that cannot run is not a clean tree: fail closed.
+    runner = FakeRunner([("git status --porcelain", _proc(1, "", "boom"))])
+
+    assert dependabot_batch._discard_squash_leftovers(tmp_path, [], runner) is False
+
+    assert "could not check the tree" in capsys.readouterr().err
+
+
 def test_conflict_cleanup_aborts_when_head_listing_fails(tmp_path, capsys):
     # An inherited GIT_ICASE_PATHSPECS makes a pathspec ls-tree fatal. A failed
     # listing must never read as "added" and authorize deletion.
