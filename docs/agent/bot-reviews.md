@@ -191,7 +191,8 @@ once threads are resolved and pre-merge checks pass.
 ## Standing trigger: one review after Bot-1
 
 This section is the CODEOWNER's standing request: exactly one Bot-2 review
-trigger per PR, posted only after Bot 1 is clean (resolved or ledger-waived)
+trigger per PR, posted only after Bot 1 is clean (no open findings, each fixed
+or answered with evidence - see step 1 - or ledger-waived)
 on the current head. A **release PR** is defined mechanically by its diff:
 a `plugin.json` version bump plus a matching new `## [X.Y.Z]` section in
 `CHANGELOG.md`. On a release PR the single trigger is
@@ -277,8 +278,9 @@ Known limits of the machine check (the rest stays human):
    lands after CodeRabbit is already resolved - triage it here, in the same
    closure round, instead of restarting the sequence. Fixes are not
    re-reviewed by Bot 2 (its one trigger is spent), so drain them by fix or
-   evidence reply plus resolve triggers; Bot 1 auto-reviews every head, so
-   no head is unreviewed. A
+   evidence reply plus resolve triggers; Bot 1 can re-review a new head
+   automatically, so check every head for a published review before treating it
+   as clean (step 1's bounded wait covers the rest). A
    new head starts the bounded Qodo wait again (step 2) but never a second
    Bot-2 trigger; a late finding on the same head never re-opens step 3.
 5. Merge only when all gate conditions hold.
@@ -393,8 +395,9 @@ evidence. Common failure modes:
    bot never acted; thread still open. Fix by re-posting the trigger correctly.
 3. **Stale verdict** - bot's reviewed commit != `headRefOid`; a stale
    verdict cannot certify the new head, but its findings still need triage
-   and resolution. A fresh CodeRabbit review requires a new CODEOWNER
-   request; never re-request routinely.
+   and resolution. A stale CodeRabbit verdict is drained by reply, never
+     re-requested; a proven coverage gap escalates to the CODEOWNER for a
+     documented full review.
 4. **Outdated but unresolved** - thread marked outdated; resolve via the button
    (above) so it stops blocking the gate.
 
@@ -610,7 +613,8 @@ The recorded head is the head of the CI run that triggered a `workflow_run`
 refresh, not the live PR head: after a new push, wait for that head's CI before
 merging. A manual dispatch records the live PR head, so dispatch only after
 that head's checks have completed; the gate rejects a head with no check runs.
-Bots post issue comments rather than reviews, so after bot verdicts land a
+Qodo posts issue comments rather than reviews (CodeRabbit posts review
+objects), so after Bot-1 verdicts land a
 manual refresh is `gh workflow run round-ledger.yml -f pr=<N>`. The triage
 verdicts (fix / reply / dismiss) stay agent/maintainer-written - the workflow
 never adjudicates findings. Its output is informational for humans, but
