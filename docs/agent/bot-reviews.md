@@ -274,7 +274,7 @@ Known limits of the machine check (the rest stays human):
    stale for a new head (drain per the Standing trigger head-change rule),
    never current-head clean.
 4. Closure: drain both bots' remaining findings on the current head. Qodo
-   re-reviews automatically on every new head, so a late Qodo review usually
+   can re-review a new head automatically, so a late Qodo review usually
    lands after CodeRabbit is already resolved - triage it here, in the same
    closure round, instead of restarting the sequence. Fixes are not
    re-reviewed by Bot 2 (its one trigger is spent), so drain them by fix or
@@ -396,8 +396,8 @@ evidence. Common failure modes:
 3. **Stale verdict** - bot's reviewed commit != `headRefOid`; a stale
    verdict cannot certify the new head, but its findings still need triage
    and resolution. A stale CodeRabbit verdict is drained by reply, never
-     re-requested; a proven coverage gap escalates to the CODEOWNER for a
-     documented full review.
+   re-requested; a proven coverage gap escalates to the CODEOWNER for a
+   documented disposition, never a second trigger.
 4. **Outdated but unresolved** - thread marked outdated; resolve via the button
    (above) so it stops blocking the gate.
 
