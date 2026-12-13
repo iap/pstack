@@ -186,6 +186,12 @@ describe("repository-aware stack topology", () => {
     expect(() => orderStack(context, [pr(40, "base", "trunk"), pr(41, "base", "master"), pr(42, "feature", "base")])).toThrow(WatcherQueryError);
   });
 
+  it("rejects ambiguous children in the same repository", () => {
+    // A fork above the start PR: two open PRs based on one branch. Without
+    // the guard they are returned as a linear stack in an arbitrary order.
+    expect(() => orderStack(context, [pr(42, "base", "trunk"), pr(43, "a", "base"), pr(44, "b", "base")])).toThrow(WatcherQueryError);
+  });
+
   it("reports topology errors as structured CLI blockers", async () => {
     const output: string[] = [];
     const code = await main(["--owner", "owner", "--repo", "repo", "--pr", "42", "--stack"], {
