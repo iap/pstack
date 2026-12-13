@@ -1284,3 +1284,8 @@ def test_shipped_bot_does_not_join_paragraphs(tmp_path):
 def test_shipped_bot_does_not_join_a_list_item(tmp_path):
     _write(tmp_path / "skills" / "demo" / "SKILL.md", "Ask the Bot\n- 2 retries are allowed\n")
     assert check_docs.check_shipped_bot_vocabulary(tmp_path) == []
+
+
+def test_shipped_bot_does_not_join_an_ordered_list_item(tmp_path):
+    _write(tmp_path / "skills" / "demo" / "SKILL.md", "Ask the Bot\n1. Check the result.\n")
+    assert check_docs.check_shipped_bot_vocabulary(tmp_path) == []
