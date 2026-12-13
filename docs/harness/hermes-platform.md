@@ -77,9 +77,11 @@ skill teaches this redirect; load it before translating a request.
   in a named-profile session).
 - `inherit-parent` is always valid: it leaves the per-task model unset, so
   the active delegation route selects the model. On the stock backend that
-  route is the target profile's `delegation.model` when set; otherwise, when
-  `delegation.provider` is set, that provider's default model; otherwise the
-  parent chat model. Opt-in delegation backends may choose their own route.
+  route is the target profile's `delegation.model` when set; otherwise a model
+  the resolved route supplies, if any; otherwise the parent chat model. Naming
+  a provider does not guarantee a compatible model, so set `delegation.model`
+  to an ID the provider or endpoint serves. Opt-in delegation backends may
+  choose their own route.
   It never forces the parent model over a configured delegation model.
   Without a panel or role entry, skills omit `model` the same way.
 - The package ships `config/models.json` as the reference panel (18 roles).

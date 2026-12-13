@@ -45,8 +45,8 @@ convenience route when you want `/poteto-mode` style commands.
    beside hermes `config.yaml`) so plugin updates do not discard your choices.
    Roles map code, prose, judgment, tooling, cross-judge, and panel roles to
    models available to you. `inherit-parent` leaves the model to Hermes'
-   delegation route (an explicit `delegation.model`, a configured
-   provider's default, or the parent chat model).
+   delegation route (an explicit `delegation.model`, a model the route
+   supplies, or the parent chat model).
    The upstream-name → hermes-default mapping (for now) is in
    [MODELS.md](MODELS.md).
    Workflow skills consume those roles; a bad slug shows up later at delegation
