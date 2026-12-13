@@ -1203,3 +1203,38 @@ def test_shipped_bot_vocabulary_ignores_node_modules(tmp_path):
 def test_shipped_bot_vocabulary_reports_missing_skills_on_empty_root(tmp_path):
     problems = check_docs.check_shipped_bot_vocabulary(tmp_path)
     assert any("skills/" in p and "missing" in p for p in problems), problems
+
+
+def test_shipped_bot_space_form_and_unicode_dash_fail(tmp_path):
+    _write(
+        tmp_path / "skills" / "demo" / "SKILL.md",
+        "Bot 1 reviewed it.\nBot\u20112 is attested.\nBot\t2 ran.\n",
+    )
+    problems = check_docs.check_shipped_bot_vocabulary(tmp_path)
+    assert len(problems) == 3, problems
+
+
+def test_shipped_bot_qodo_handle_fails(tmp_path):
+    _write(tmp_path / "skills" / "demo" / "SKILL.md", "@qodo false positive: intentional.\n")
+    problems = check_docs.check_shipped_bot_vocabulary(tmp_path)
+    assert any("repo-only bot-review vocabulary" in p for p in problems), problems
+
+
+def test_shipped_bot_bare_ssot_reference_fails(tmp_path):
+    _write(tmp_path / "skills" / "demo" / "SKILL.md", "See ../bot-reviews.md for details.\n")
+    problems = check_docs.check_shipped_bot_vocabulary(tmp_path)
+    assert any("repo-only bot-review vocabulary" in p for p in problems), problems
+
+
+def test_shipped_bot_ignores_lowercase_bot_and_email(tmp_path):
+    _write(
+        tmp_path / "skills" / "demo" / "SKILL.md",
+        "telegram bot 1 replied; write to dev@qodo.ai.\n",
+    )
+    assert check_docs.check_shipped_bot_vocabulary(tmp_path) == []
+
+
+def test_shipped_bot_check_is_registered():
+    assert any(
+        fn is check_docs.check_shipped_bot_vocabulary for _, fn in check_docs.CHECKS
+    )

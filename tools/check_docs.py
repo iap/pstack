@@ -28,6 +28,9 @@ broke:
 10. The README skill counts and catalog match the `skills/` tree on disk
     (they drifted when `correct` and `create-formal-verification-skill`
     landed without a table update).
+11. Shipped skills keep bot-review vocabulary generic: no Bot 1/2 seat
+    names, trigger handles or links to the repo-only bot-review SSOT, which
+    the release zip does not ship.
 
 Exit codes: 0 clean; 1 drift found; 2 unreadable input.
 """
@@ -135,10 +138,15 @@ DEFAULT_BRANCH_RE = re.compile(
 # are broken references for every installed user. Shipped playbooks must
 # describe the target repository's policy generically.
 BOT_REVIEW_VOCAB_RE = re.compile(
-    r"\bBot[ -]?[12]\b"
-    r"|docs/agent/bot-reviews\.md"
-    r"|@coderabbitai\b"
-    r"|@qodo\b",
+    # Seat names: case-sensitive so lowercase prose ("telegram bot 1") is not a
+    # hit; any dash form and repeated whitespace, since rendered docs are
+    # copy-pasted (U+2010..U+2015 covers hyphen through horizontal bar).
+    r"(?-i:\bBot[\s\u002d\u2010-\u2015]*[12]\b)"
+    # The repo-only SSOT, absolute or relative, with or without .md.
+    r"|(?:\.\./)*(?:docs/agent/)?bot-reviews\.md"
+    # Trigger handles, but not an email address such as dev@qodo.ai.
+    r"|(?<![\w.])@coderabbit(?:ai)?\b"
+    r"|(?<![\w.])@qodo\b",
     re.IGNORECASE,
 )
 
