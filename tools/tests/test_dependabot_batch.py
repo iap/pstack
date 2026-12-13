@@ -1,6 +1,7 @@
 """dependabot_batch: the maintainer-run Dependabot no-waiver remedy."""
 
 import json
+import shutil
 import subprocess
 import sys
 from pathlib import Path
@@ -419,6 +420,32 @@ def test_subprocess_env_strips_terminal_overrides(monkeypatch):
         assert var not in env
     assert env["NO_COLOR"] == "1"
     assert env["GH_PAGER"] == ""
+
+
+def test_run_returns_124_on_timeout(monkeypatch):
+    seen = {}
+
+    def boom(cmd, **kwargs):
+        seen.update(kwargs)
+        raise subprocess.TimeoutExpired(cmd, kwargs.get("timeout"))
+
+    monkeypatch.setattr(dependabot_batch.subprocess, "run", boom)
+
+    proc = dependabot_batch.run(["git", "status"], Path("."))
+
+    assert seen["timeout"] == dependabot_batch.RUN_TIMEOUT_SECONDS == 120
+    assert proc.returncode == 124
+    assert proc.args == ["git", "status"]
+    assert proc.stdout == ""
+    assert f"timed out after {dependabot_batch.RUN_TIMEOUT_SECONDS}s" in proc.stderr
+    assert "git" in proc.stderr
+
+
+def test_run_still_works_without_timeout():
+    proc = dependabot_batch.run([sys.executable, "-c", "print('ok')"])
+
+    assert proc.returncode == 0
+    assert proc.stdout.strip() == "ok"
 
 
 def test_close_refuses_unmerged_batch_before_any_action():
@@ -1004,6 +1031,90 @@ def test_prepare_reports_a_failed_commit_cleanup(capsys):
     assert "could not restore the tree" in capsys.readouterr().err
 
 
+def test_prepare_conflict_cleanup_failure_does_not_record_tip(capsys):
+    # Conflict path (cmd_prepare ~632): the squash fails and the cleanup
+    # itself fails (dirty tree), so _discard returns False and the owned
+    # tip must NOT be recorded a second time.
+    ndjson = "\n".join(json.dumps(row) for row in RAW)
+    base = "1" * 40
+    runner = FakeRunner(
+        [
+            ("gh api --paginate", _proc(0, ndjson, "")),
+            (
+                "git status --porcelain",
+                [_proc(0, "", ""), _proc(0, " M uv.lock\n", "")],
+            ),
+            ("git fetch origin --prune", _proc(0, "", "")),
+            ("git fetch --no-prune --no-prune-tags origin dependabot/", _proc(0, "", "")),
+            ("git rev-parse --verify --quiet refs/heads/", _proc(1, "", "")),
+            ("git rev-parse --verify --quiet refs/remotes/origin/", _proc(1, "", "")),
+            ("git switch -c ", _proc(0, "", "")),
+            ("git rev-parse HEAD", [_proc(0, base + "\n"), _proc(0, base + "\n")]),
+            ("git rev-parse FETCH_HEAD", _proc(0, OID_267 + "\n")),
+            ("git merge --squash ", _proc(1, "", "conflict")),
+            ("git diff --name-only -z --no-renames HEAD", _proc(0, "uv.lock\0", "")),
+            ("git reset", _proc(0, "", "")),
+            _listing("uv.lock"),
+            ("git checkout HEAD -- :(literal)uv.lock", _proc(0, "", "")),
+        ]
+    )
+    args = SimpleNamespace(
+        repo=REPO, root=Path("."), date="2026-12-08", base="master",
+        branch="", push=False, create_pr=False, skip_gates=False,
+    )
+    assert dependabot_batch.cmd_prepare(args, runner) == 1
+    joined = [" ".join(call) for call in runner.calls]
+    # One update-ref (branch creation) - the failed cleanup records no tip.
+    assert sum("git update-ref" in line for line in joined) == 1
+    err = capsys.readouterr().err
+    assert "still dirty" in err
+    assert "branch tip was not recorded" in err
+    assert "conflict applying #267" in err
+
+
+def test_prepare_failed_commit_cleanup_failure_does_not_record_tip(capsys):
+    # Commit-failure path (cmd_prepare ~664): the temp commit fails and the
+    # cleanup itself fails (dirty tree), so _discard returns False and the
+    # owned tip must NOT be recorded a second time.
+    ndjson = "\n".join(json.dumps(row) for row in RAW)
+    base = "1" * 40
+    runner = FakeRunner(
+        [
+            ("gh api --paginate", _proc(0, ndjson, "")),
+            (
+                "git status --porcelain",
+                [_proc(0, "", ""), _proc(0, " M uv.lock\n", "")],
+            ),
+            ("git fetch origin --prune", _proc(0, "", "")),
+            ("git fetch --no-prune --no-prune-tags origin dependabot/", _proc(0, "", "")),
+            ("git rev-parse --verify --quiet refs/heads/", _proc(1, "", "")),
+            ("git rev-parse --verify --quiet refs/remotes/origin/", _proc(1, "", "")),
+            ("git switch -c ", _proc(0, "", "")),
+            ("git rev-parse HEAD", [_proc(0, base + "\n"), _proc(0, base + "\n")]),
+            ("git rev-parse FETCH_HEAD", _proc(0, OID_267 + "\n")),
+            ("git merge --squash ", _proc(0, "", "")),
+            ("git diff --cached --quiet", _proc(1, "", "")),
+            ("git commit -m temp: batch #267", _proc(1, "", "hook failed")),
+            ("git diff --cached --name-only -z --no-renames HEAD", _proc(0, "uv.lock\0", "")),
+            ("git reset", _proc(0, "", "")),
+            _listing("uv.lock"),
+            ("git checkout HEAD -- :(literal)uv.lock", _proc(0, "", "")),
+        ]
+    )
+    args = SimpleNamespace(
+        repo=REPO, root=Path("."), date="2026-12-08", base="master",
+        branch="", push=False, create_pr=False, skip_gates=False,
+    )
+    assert dependabot_batch.cmd_prepare(args, runner) == 1
+    joined = [" ".join(call) for call in runner.calls]
+    # One update-ref (branch creation) - the failed cleanup records no tip.
+    assert sum("git update-ref" in line for line in joined) == 1
+    err = capsys.readouterr().err
+    assert "still dirty" in err
+    assert "could not restore the tree after the failed commit" in err
+    assert "temp commit failed" in err
+
+
 def test_prepare_conflict_removes_paths_added_by_the_squash(capsys, tmp_path):
     # `git reset` leaves paths the squash ADDED untracked, and
     # `git checkout HEAD --` rejects them; the next run would refuse the
@@ -1088,10 +1199,53 @@ def test_conflict_cleanup_refuses_symlinked_ancestor(tmp_path, tmp_path_factory,
         pytest.skip("symlink creation not permitted on this host")
     runner = FakeRunner([_listing()])
 
-    dependabot_batch._discard_squash_leftovers(tmp_path, ["link/child"], runner)
+    assert dependabot_batch._discard_squash_leftovers(tmp_path, ["link/child"], runner) is False
 
     assert sentinel.exists()
     assert "refusing to clean link/child" in capsys.readouterr().err
+
+
+def test_conflict_cleanup_ignored_symlink_child_real_git(tmp_path, capsys):
+    # Real-git regression: a squash-added symlink is git-ignored, so
+    # `git status --porcelain` reports a clean tree even though the child
+    # path through the symlink was refused and still exists outside.
+    # _discard must fail closed (False) and name the path, never delete
+    # the outside sentinel.
+    if shutil.which("git") is None:
+        pytest.skip("git not available on this host")
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    sentinel = outside / "child"
+    sentinel.write_text("keep", encoding="utf-8")
+
+    def git(*args):
+        subprocess.run(
+            ["git", *args], cwd=repo, check=True, capture_output=True, text=True
+        )
+
+    git("init", "--quiet")
+    git("config", "user.email", "test@example.com")
+    git("config", "user.name", "Test")
+    (repo / ".gitignore").write_text("link\n", encoding="utf-8")
+    git("add", ".gitignore")
+    git("commit", "--quiet", "-m", "init")
+    try:
+        (repo / "link").symlink_to(outside, target_is_directory=True)
+    except OSError:
+        pytest.skip("symlink creation not permitted on this host")
+
+    assert (
+        dependabot_batch._discard_squash_leftovers(repo, ["link/child"], dependabot_batch.run)
+        is False
+    )
+
+    assert sentinel.exists()
+    assert sentinel.read_text(encoding="utf-8") == "keep"
+    err = capsys.readouterr().err
+    assert "link/child" in err
+    assert "still present after cleanup" in err
 
 
 def test_conflict_cleanup_keeps_tracked_submodule(tmp_path):
@@ -1156,7 +1310,7 @@ def test_conflict_cleanup_aborts_when_head_listing_fails(tmp_path, capsys):
         [(_LS_TREE, _proc(128, "", "fatal: ls-tree: pathspec magic not supported"))]
     )
 
-    dependabot_batch._discard_squash_leftovers(tmp_path, ["kept.toml"], runner)
+    assert dependabot_batch._discard_squash_leftovers(tmp_path, ["kept.toml"], runner) is False
 
     assert tracked.exists()
     assert not any(cmd[:4] == ["git", "checkout", "HEAD", "--"] for cmd in runner.calls)

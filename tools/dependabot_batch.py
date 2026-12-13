@@ -47,6 +47,9 @@ DEPENDABOT_AUTHORS = frozenset({"dependabot[bot]", "dependabot"})
 POTETO_DIR = "skills/poteto-mode/scripts"
 # Custom ref recording the tip this tool last generated on a batch branch.
 OWNED_REF = "refs/dependabot-batch/"
+# Bound every subprocess so a hung `gh`/`git` fails loudly instead of
+# stalling the batch forever; 124 mirrors the conventional timeout code.
+RUN_TIMEOUT_SECONDS = 120
 
 GATE_COMMANDS = [
     ("uv_lock", ["uv", "lock", "--check"], None),
@@ -284,17 +287,31 @@ def _subprocess_env() -> dict[str, str]:
 
 
 def run(cmd: list[str], cwd: Path | None = None) -> subprocess.CompletedProcess:
-    """Run a command without raising, capturing text output."""
-    return subprocess.run(
-        cmd,
-        cwd=cwd,
-        env=_subprocess_env(),
-        capture_output=True,
-        text=True,
-        encoding="utf-8",
-        errors="replace",
-        check=False,
-    )
+    """Run a command without raising, capturing text output.
+
+    A timeout is reported as returncode 124 with the timeout in stderr, so
+    the existing ``returncode != 0`` / `_expect` paths surface it loudly
+    instead of a hang or a bare ``TimeoutExpired`` traceback.
+    """
+    try:
+        return subprocess.run(
+            cmd,
+            cwd=cwd,
+            env=_subprocess_env(),
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            check=False,
+            timeout=RUN_TIMEOUT_SECONDS,
+        )
+    except subprocess.TimeoutExpired:
+        return subprocess.CompletedProcess(
+            args=cmd,
+            returncode=124,
+            stdout="",
+            stderr=f"timed out after {RUN_TIMEOUT_SECONDS}s: {' '.join(cmd)}",
+        )
 
 
 def _expect(proc: subprocess.CompletedProcess, what: str) -> None:
@@ -509,6 +526,12 @@ def _discard_squash_leftovers(root: Path, paths: list[str], runner) -> bool:
     in_head = [p for p in paths if p in in_head_set]
     added = [p for p in paths if p not in in_head_set]
     root_real = root.resolve()
+    # Track every added path we could not prove removed: a refused path
+    # (parent outside the tree), a non-removable entry (exists but is
+    # neither symlink, file, nor dir - e.g. a FIFO), or one still present
+    # after its deletion attempt. `git status --porcelain` cannot vouch
+    # for these (it ignores ignored files), so they fail honesty below.
+    unremovable: list[str] = []
     for p in added:
         target = root / p
         parent_real = target.parent.resolve()
@@ -517,11 +540,31 @@ def _discard_squash_leftovers(root: Path, paths: list[str], runner) -> bool:
                 f"dependabot-batch: refusing to clean {p}: it resolves outside {root_real}",
                 file=sys.stderr,
             )
+            unremovable.append(p)
+            continue
+        if not os.path.lexists(target):
             continue
         if target.is_symlink() or target.is_file():
-            target.unlink()
+            try:
+                target.unlink()
+            except OSError as exc:
+                return fail(
+                    f"could not remove {p} added by the squash: {exc}; "
+                    "partial deletion may have occurred - inspect the tree before retrying"
+                )
         elif target.is_dir():
-            shutil.rmtree(target)
+            try:
+                shutil.rmtree(target)
+            except OSError as exc:
+                return fail(
+                    f"could not remove {p} added by the squash: {exc}; "
+                    "partial deletion may have occurred - inspect the tree before retrying"
+                )
+        else:
+            unremovable.append(p)
+            continue
+        if os.path.lexists(target):
+            unremovable.append(p)
     if in_head:
         # :(literal) - paths came from a diff and may contain glob magic
         # (e.g. update[1].yml), which plain checkout would treat as a pattern
@@ -533,6 +576,17 @@ def _discard_squash_leftovers(root: Path, paths: list[str], runner) -> bool:
             return fail(
                 f"could not restore {len(in_head)} path(s) from HEAD: "
                 f"{(checkout.stderr or checkout.stdout).strip()[:300]}"
+            )
+    if unremovable:
+        # Re-check after the restore: the checkout may have replaced a
+        # refusing parent, but anything still present is a leftover the
+        # porcelain check below cannot see (ignored files) - fail closed
+        # and name it so the caller does not record the tip.
+        remaining = [p for p in unremovable if os.path.lexists(root / p)]
+        if remaining:
+            return fail(
+                "squash-added path(s) still present after cleanup: "
+                f"{', '.join(remaining)}; inspect the tree before retrying"
             )
     # The documented retry depends on a clean tree: verify, never assume.
     status = runner(["git", "status", "--porcelain", "--untracked-files=normal"], root)
