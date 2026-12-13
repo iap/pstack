@@ -541,7 +541,9 @@ is not re-requested on a new head: when it ran, confirm its verdict is
 current for the head before trusting it; threads from its run on an older
 commit are stale (drain by reply, not by re-triggering).
 Qodo's open-PR review is recorded at its own commit and is not a
-current-head verdict. Never post a Qodo trigger in the automatic setup.
+current-head verdict. Never post a Qodo trigger for the initial review (the
+automatic setup); a post-fix re-review follows the bounded rules in
+[Bot order](#bot-order).
 To verify the standing review that posted only a check run (no new
 review object): confirm the `coderabbit` check from the `coderabbitai` app
 concluded `success` on the SHA it actually reviewed, is not a no-op or
