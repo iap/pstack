@@ -270,6 +270,118 @@ describe("Store", () => {
     ).rejects.toBeInstanceOf(NotFoundError);
   });
 
+  it("parses a BOM-prefixed units.tsv", async () => {
+    const { directory, store } = await initializedStore();
+    await store.units.add({ id: "u1", track: "build", brief: "briefs/u1.md" });
+
+    const headerAndRow =
+      "id\ttrack\tstate\tbranch\tpr\tsha\tbrief\n" +
+      "u2\tbuild\tdone\tpoteto/u2\t42\tabc123\tbriefs/u2.md\n";
+    await writeFile(
+      join(directory, "units.tsv"),
+      Buffer.concat([
+        Buffer.from([0xef, 0xbb, 0xbf]),
+        Buffer.from(headerAndRow, "utf8"),
+      ])
+    );
+
+    expect(await store.units.list()).toEqual([
+      {
+        id: "u2",
+        track: "build",
+        state: "done",
+        branch: "poteto/u2",
+        pr: "42",
+        sha: "abc123",
+        brief: "briefs/u2.md",
+      },
+    ]);
+    expect(await store.units.get("u2")).toMatchObject({ id: "u2" });
+  });
+
+  it("counts prototype-named states as numbers", async () => {
+    const { store } = await initializedStore();
+    for (const id of ["p1", "p2", "p3", "p4", "p5"]) {
+      await store.units.add({ id, track: "build" });
+    }
+    await store.units.set({ id: "p1", state: "__proto__" });
+    await store.units.set({ id: "p2", state: "__proto__" });
+    await store.units.set({ id: "p3", state: "constructor" });
+    await store.units.set({ id: "p4", state: "toString" });
+    // p5 stays "pending".
+
+    const counts = await store.units.counts();
+    expect(counts["__proto__"]).toBe(2);
+    expect(typeof counts["__proto__"]).toBe("number");
+    expect(counts["constructor"]).toBe(1);
+    expect(typeof counts["constructor"]).toBe("number");
+    expect(counts["toString"]).toBe(1);
+    expect(typeof counts["toString"]).toBe("number");
+    expect(counts["pending"]).toBe(1);
+    expect(Object.hasOwn(counts, "__proto__")).toBe(true);
+    expect(Object.hasOwn(counts, "constructor")).toBe(true);
+    expect(Object.hasOwn(counts, "toString")).toBe(true);
+    // No prototype pollution: a fresh object still has the stock prototype.
+    const probe: Record<string, unknown> = {};
+    expect(probe["polluted"]).toBeUndefined();
+    expect(Object.getPrototypeOf(probe)).toBe(Object.prototype);
+    expect(Object.getPrototypeOf(counts)).toBe(Object.prototype);
+  });
+
+  it("reports no derived changes on re-render for prototype-named states and zeroes removed states", async () => {
+    const { store } = await initializedStore();
+    for (const id of ["p1", "p2", "p3", "p4", "p5"]) {
+      await store.units.add({ id, track: "build" });
+    }
+    await store.units.set({ id: "p1", state: "__proto__" });
+    await store.units.set({ id: "p2", state: "__proto__" });
+    await store.units.set({ id: "p3", state: "constructor" });
+    await store.units.set({ id: "p4", state: "toString" });
+    // p5 stays "pending".
+
+    const first = await store.status.render();
+    expect(first.changed).toBe("first render");
+    expect(first.summary.unitStates["__proto__"]).toBe(2);
+    expect(typeof first.summary.unitStates["__proto__"]).toBe("number");
+    expect(first.summary.unitStates["constructor"]).toBe(1);
+    expect(typeof first.summary.unitStates["constructor"]).toBe("number");
+    expect(first.summary.unitStates["toString"]).toBe(1);
+    expect(typeof first.summary.unitStates["toString"]).toBe("number");
+    expect(first.summary.unitStates["pending"]).toBe(1);
+    expect(Object.hasOwn(first.summary.unitStates, "__proto__")).toBe(true);
+    expect(Object.hasOwn(first.summary.unitStates, "constructor")).toBe(true);
+    expect(Object.hasOwn(first.summary.unitStates, "toString")).toBe(true);
+
+    // Re-rendering the unchanged state must parse the previous summary
+    // back (countRecord) and diff it (changed) without inventing deltas
+    // from Object.prototype members such as "toString"/"constructor".
+    const second = await store.status.render();
+    expect(second.changed).toBe("no derived changes");
+
+    for (const id of ["p1", "p2", "p3", "p4"]) {
+      await store.units.set({ id, state: "pending" });
+    }
+
+    const third = await store.status.render();
+    expect(third.changed).toContain("units __proto__ 2->0");
+    expect(third.changed).toContain("units constructor 1->0");
+    expect(third.changed).toContain("units toString 1->0");
+    expect(third.changed).toContain("units pending 1->5");
+    expect(third.changed).not.toContain("function");
+    expect(third.changed).not.toContain("[object");
+    expect(Object.hasOwn(third.summary.unitStates, "__proto__")).toBe(false);
+    expect(Object.hasOwn(third.summary.unitStates, "constructor")).toBe(false);
+    expect(Object.hasOwn(third.summary.unitStates, "toString")).toBe(false);
+    expect(third.summary.unitStates["pending"]).toBe(5);
+    expect(typeof third.summary.unitStates["pending"]).toBe("number");
+
+    const counts = await store.units.counts();
+    expect(counts["pending"]).toBe(5);
+    expect(Object.hasOwn(counts, "__proto__")).toBe(false);
+    expect(Object.hasOwn(counts, "constructor")).toBe(false);
+    expect(Object.hasOwn(counts, "toString")).toBe(false);
+  });
+
   it("records, replaces, checks, and summarizes typed ledger verdicts", async () => {
     const { store } = await initializedStore();
 
@@ -344,6 +456,49 @@ describe("Store", () => {
         name.startsWith(".inbox-drain-")
       )
     ).toEqual([]);
+  });
+
+  it("strips a UTF-8 BOM from an inbox pointer on peek and drain", async () => {
+    const { directory, store } = await initializedStore();
+
+    const first = await store.inbox.push({
+      agent: "worker-1",
+      unit: "u1",
+      status: "done",
+      report: "reports/u1.md",
+    });
+    expect(first.pointer).toMatchObject({ unit: "u1", status: "done" });
+    expect(first.filename).toEndWith(".tsv");
+    await store.inbox.push({
+      agent: "worker-2",
+      unit: "u2",
+      status: "failed",
+    });
+
+    const pointerPath = join(directory, "inbox", first.filename);
+    const original = await readFile(pointerPath);
+    await writeFile(
+      pointerPath,
+      Buffer.concat([Buffer.from([0xef, 0xbb, 0xbf]), original])
+    );
+
+    expect(await store.inbox.count()).toBe(2);
+    const peeked = await store.inbox.peek();
+    expect(peeked).toHaveLength(2);
+    expect(await store.inbox.count()).toBe(2);
+    const peekedFirst = peeked.find((row) => row.unit === "u1");
+    expect(peekedFirst?.ts).toBe(first.pointer.ts);
+    expect(peekedFirst?.ts.startsWith("\uFEFF")).toBe(false);
+    expect(peekedFirst).toEqual(first.pointer);
+
+    const drained = await store.inbox.drain();
+    expect(drained).toHaveLength(2);
+    const drainedFirst = drained.find((row) => row.unit === "u1");
+    expect(drainedFirst?.ts).toBe(first.pointer.ts);
+    expect(drainedFirst?.ts.startsWith("\uFEFF")).toBe(false);
+    expect(drainedFirst).toEqual(first.pointer);
+    expect(await store.inbox.count()).toBe(0);
+    expect(await readdir(join(directory, "inbox"))).toEqual([]);
   });
 
   it("replaces a stale lock whose holder pid is dead", async () => {

@@ -361,7 +361,10 @@ async function writeIfMissing(path: string, contents: string): Promise<void> {
 
 async function requiredFile(path: string): Promise<string> {
   try {
-    return await readFile(path, "utf8");
+    const text = await readFile(path, "utf8");
+    // Editors on Windows may save a leading BOM; it would corrupt the first
+    // TSV header cell (and gates/frontier/preferences parsing) if kept.
+    return text.startsWith("\uFEFF") ? text.slice(1) : text;
   } catch (error) {
     if (errorCode(error) === "ENOENT") {
       throw new UserError(
@@ -581,10 +584,9 @@ async function readPointers(
     .filter((entry) => entry.isFile() && entry.name.endsWith(".tsv"))
     .sort((left, right) => left.name.localeCompare(right.name));
   for (const entry of files) {
-    const raw = (await readFile(join(directory, entry.name), "utf8")).replace(
-      /\r?\n$/,
-      ""
-    );
+    const raw = (await readFile(join(directory, entry.name), "utf8"))
+      .replace(/^\uFEFF/, "")
+      .replace(/\r?\n$/, "");
     const row = raw.split("\t");
     if (/[\r\n]/.test(raw) || row.length !== 5) {
       throw new UserError(`inbox pointer ${entry.name} is malformed`);
@@ -757,15 +759,15 @@ async function readStanding(
 }
 
 function countValues(values: readonly string[]): Counts {
-  const result: Record<string, number> = {};
+  // Map, not a plain {}: states like "__proto__", "constructor", and
+  // "toString" must count as ordinary keys, not hit Object.prototype.
+  const result = new Map<string, number>();
   for (const value of values) {
-    result[value] = (result[value] ?? 0) + 1;
+    result.set(value, (result.get(value) ?? 0) + 1);
   }
   return Object.fromEntries(
-    Object.entries(result).sort(([left], [right]) =>
-      left.localeCompare(right)
-    )
-  );
+    [...result.entries()].sort(([left], [right]) => left.localeCompare(right))
+  ) as Counts;
 }
 
 function summarize(
@@ -789,7 +791,9 @@ function countRecord(value: unknown): Record<string, number> | null {
   if (!isRecord(value)) {
     return null;
   }
-  const result: Record<string, number> = {};
+  // Same prototype-safety rule as countValues: a parsed "__proto__" count
+  // must survive the status.md summary round-trip as an own number.
+  const result = new Map<string, number>();
   for (const [name, count] of Object.entries(value)) {
     if (
       typeof count !== "number" ||
@@ -798,9 +802,9 @@ function countRecord(value: unknown): Record<string, number> | null {
     ) {
       return null;
     }
-    result[name] = count;
+    result.set(name, count);
   }
-  return result;
+  return Object.fromEntries(result) as Record<string, number>;
 }
 
 function previousSummary(raw: string): StatusSummary | null {
@@ -867,8 +871,10 @@ function changed(before: StatusSummary | null, after: StatusSummary): string {
       ...new Set([...Object.keys(oldCounts), ...Object.keys(newCounts)]),
     ].sort();
     for (const name of names) {
-      const oldCount = oldCounts[name] ?? 0;
-      const newCount = newCounts[name] ?? 0;
+      // Own-property lookups only: a "__proto__"/"constructor" name absent
+      // on one side must read as 0, not inherit from Object.prototype.
+      const oldCount = Object.hasOwn(oldCounts, name) ? oldCounts[name] : 0;
+      const newCount = Object.hasOwn(newCounts, name) ? newCounts[name] : 0;
       if (oldCount !== newCount) {
         result.push(`${label} ${name} ${oldCount}->${newCount}`);
       }
