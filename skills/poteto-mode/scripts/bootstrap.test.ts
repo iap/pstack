@@ -28,7 +28,7 @@ afterEach(() => {
 });
 
 describe("ensureDependenciesInstalled spawn timeout", () => {
-  test("install spawn carries timeout+SIGKILL and signal kills surface clearly", () => {
+  test("install spawn carries timeout+SIGKILL and forwards output on kill", () => {
     breakInstallKey();
     const calls: unknown[] = [];
     Bun.spawnSync = ((...args: unknown[]) => {
@@ -41,12 +41,19 @@ describe("ensureDependenciesInstalled spawn timeout", () => {
         stderr: Buffer.from("registry error\n"),
       };
     }) as typeof Bun.spawnSync;
+    const outSpy = spyOn(process.stdout, "write").mockImplementation((() => true) as never);
+    const errSpy = spyOn(process.stderr, "write").mockImplementation((() => true) as never);
 
     expect(() => ensureDependenciesInstalled()).toThrow(
       new RegExp(
         `terminated by signal SIGKILL \\(timeout cap ${INSTALL_TIMEOUT_MS}ms\\)`
       )
     );
+    // Captured child output is relayed before the throw, not swallowed.
+    expect(outSpy).toHaveBeenCalledWith(Buffer.from("partial install output\n"));
+    expect(errSpy).toHaveBeenCalledWith(Buffer.from("registry error\n"));
+    outSpy.mockRestore();
+    errSpy.mockRestore();
     expect(calls).toHaveLength(1);
     expect(calls[0]).toEqual([
       [process.execPath, "install", "--frozen-lockfile"],
@@ -81,5 +88,25 @@ describe("ensureDependenciesInstalled spawn timeout", () => {
     expect(calls).toHaveLength(2);
     expect(calls[0][1]).toMatchObject({ timeout: INSTALL_TIMEOUT_MS });
     exitSpy.mockRestore();
+  });
+
+  test("real SIGTERM-ignoring child does not outlive timeout+SIGKILL", async () => {
+    if (process.platform === "win32") return; // POSIX signal semantics
+    const { mkdtempSync, writeFileSync } = await import("node:fs");
+    const { tmpdir } = await import("node:os");
+    const dir = mkdtempSync(join(tmpdir(), "bootstrap-sigterm-"));
+    const child = join(dir, "ignore-sigterm.ts");
+    writeFileSync(
+      child,
+      'process.on("SIGTERM", () => {});\nsetTimeout(() => {}, 30000);\n'
+    );
+    const start = Date.now();
+    const result = Bun.spawnSync([process.execPath, child], {
+      timeout: 300,
+      killSignal: "SIGKILL",
+    });
+    expect(Date.now() - start).toBeLessThan(3000);
+    expect(result.exitCode).toBeNull();
+    expect(result.signalCode).toBe("SIGKILL");
   });
 });
