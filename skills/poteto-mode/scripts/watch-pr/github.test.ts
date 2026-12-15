@@ -775,6 +775,18 @@ describe("rollup commit identity pinning (mixed-commit)", () => {
     ).rejects.toBeInstanceOf(WatcherQueryError);
   });
 
+  it("resolveChecks rejects a fallback rollup pinned to a different head than expected", async () => {
+    const reader = fakeReader({
+      fastPath: { kind: "unusable", exitCode: 8, stderr: "" },
+      rollupPages: [
+        { checks: [passingCheck("ci")], endCursor: null, headOid: "new-head" },
+      ],
+    });
+    await expect(
+      resolveChecks(reader, context, "expected-head")
+    ).rejects.toBeInstanceOf(WatcherQueryError);
+  });
+
   it("resolveChecks rejects when rollup pages disagree on head oid", async () => {
     const reader = fakeReader({
       fastPath: { kind: "unusable", exitCode: 8, stderr: "" },

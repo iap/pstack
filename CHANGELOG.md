@@ -2,6 +2,14 @@
 
 All notable changes to the pstack-hermes port tooling will be documented in this file.
 
+## [1.0.1] - 2026-12-15
+
+### Fixed
+- watch-pr fallback GraphQL rollup now pins to the expected PR head:
+  `resolveChecks` passes `expectedHeadOid` on the fallback path too, so a
+  push between the facts read and the checks read surfaces as a retryable
+  mismatch instead of mixing stale facts with new-head checks (#440).
+
 ## [1.0.0] - 2026-12-12
 
 ### Removed
