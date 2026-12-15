@@ -991,7 +991,7 @@ export async function resolveChecks(
       });
     }
   }
-  const checks = await fetchRollupChecks(reader, context);
+  const checks = await fetchRollupChecks(reader, context, expectedHeadOid);
   const fallback = nonEmpty(markProvenanceAttemptedAll(checks));
   if (fallback !== null) return { source: "graphql-rollup", checks: fallback };
   const suffix =
