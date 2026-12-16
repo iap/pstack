@@ -3,7 +3,7 @@
 ## Claude Code notes
 
 - Before editing any file, check the "Where to edit" table in AGENTS.md.
-  The package surfaces (`plugin.json`, `skills/`, `config/`, `assets/`,
+  The package surfaces (`plugin.json`, `skills/`, `config/`,,
   `README.md`, `LICENSE`) are hand-written source — edit them directly.
   There is no converter, rebuild, or upstream pin (#156).
 - Run the full Verify block from AGENTS.md before saying a task is done.

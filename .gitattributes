@@ -1,8 +1,8 @@
 # The package enforces LF-only text (validate.py fails on any CRLF/BOM).
 * text=auto eol=lf
 
-# Binaries stay byte-identical on checkout (assets/logo.png): pin the intent
-# so a future text rule cannot start rewriting them.
+# Binaries stay byte-identical on checkout: pin the intent so a
+# future text rule cannot start rewriting them.
 *.png binary
 
 # Derived copy of tools/assets/model-panel.json (see docs/agent/layout.md):

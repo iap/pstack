@@ -101,12 +101,18 @@ else:
 def expected_count(pkg: Path) -> int:
     """Expected skill count per the converter's discovery rule:
     immediate children of <pkg>/skills/ containing a SKILL.md."""
-    return sum(1 for d in (pkg / "skills").iterdir()
+    skills = pkg / "skills"
+    if not skills.is_dir():
+        return 0
+    return sum(1 for d in skills.iterdir()
                if d.is_dir() and (d / "SKILL.md").is_file())
 
 
 def expected_principles(pkg: Path) -> int:
-    return sum(1 for d in (pkg / "skills").iterdir()
+    skills = pkg / "skills"
+    if not skills.is_dir():
+        return 0
+    return sum(1 for d in skills.iterdir()
                if d.is_dir() and d.name.startswith("principle-")
                and (d / "SKILL.md").is_file())
 
@@ -137,7 +143,7 @@ MAX_DIR_PATH = 77
 # Release ZIP roots (.github/workflows/release.yml packages these
 # recursively from disk): on-disk entries here are gated even when untracked.
 ZIP_PACKAGE_ROOTS = frozenset({
-    "skills", "config", "assets", "plugin.json", "README.md", "LICENSE", "NOTICE.md",
+    "skills", "config", "plugin.json", "README.md", "LICENSE", "NOTICE.md",
 })
 
 # Repo-owned text surfaces that are not installed package content. The package
@@ -442,7 +448,8 @@ def check_encoding(pkg: Path, rep: Report, tracked: set[str] | None = None) -> N
             # Unknown or extensionless suffix (.tla/.mmd/.dot/.out, the
             # watch-pr/statechart launchers, ...): sniff as
             # dist_checkout_check.is_text_file does -- a NUL byte means
-            # binary (assets/logo.png), anything else is text the gate
+            # binary (e.g. a future .png asset), anything else is
+            # text the gate
             # must judge. A suffix allowlist silently exempted shipped
             # text files from the encoding contract.
             data = p.read_bytes()

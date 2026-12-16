@@ -31,6 +31,19 @@ def test_router_links_resolve(tmp_path):
     assert check_docs.check_router_links(root) == []
 
 
+def test_broken_readme_link_fails(tmp_path):
+    # README.md links were outside every link gate (router docs only).
+    _write(tmp_path / "README.md", "[gone](docs/nope.md) [ext](https://example.com) [anchor](#x)\n")
+    problems = check_docs.check_readme_links(tmp_path)
+    assert any("docs/nope.md" in item for item in problems)
+
+
+def test_readme_link_to_existing_file_passes(tmp_path):
+    _write(tmp_path / "docs" / "page.md", "# page\n")
+    _write(tmp_path / "README.md", "[ok](docs/page.md#section)\n")
+    assert check_docs.check_readme_links(tmp_path) == []
+
+
 def test_broken_router_link_fails(tmp_path):
     root = _router_tree(tmp_path, "[gone](docs/agent/nope.md)\n")
     problems = check_docs.check_router_links(root)
@@ -82,6 +95,39 @@ def test_stale_path_in_readme_fails(tmp_path):
     _write(tmp_path / "README.md", "git show origin/main:pstack/skills/x\n")
     problems = check_docs.check_stale_paths(tmp_path)
     assert any("README.md" in item and "pstack/skills" in item for item in problems)
+
+
+def test_stale_subdirectory_path_with_relative_prefixes_fails(tmp_path):
+    # The lookbehind excluded / and . so ./pstack/, ../pstack/ and
+    # backslash forms slipped the stale-path gate.
+    for text in (
+        "cd ./pstack/skills/x\n",
+        "cd ../pstack/skills/x\n",
+        "open pstack\\skills\\x\n",
+        "cd ..\\pstack\\skills\\x\n",
+    ):
+        _write(tmp_path / "AGENTS.md", text)
+        problems = check_docs.check_stale_paths(tmp_path)
+        assert any("pstack" in item for item in problems), text
+
+
+def test_stale_path_install_location_paths_not_flagged(tmp_path):
+    # Installed-package locations legitimately contain pstack/skills/ as
+    # a later path component; the relative-prefix widening must not
+    # regress into flagging them (the base lookbehind excluded / and \).
+    for text in (
+        "plugins live under $HERMES_HOME/plugins/pstack/skills/example/\n",
+        "plugins live under %LOCALAPPDATA%\\hermes\\plugins\\pstack\\skills\\example\\\n",
+    ):
+        _write(tmp_path / "AGENTS.md", text)
+        problems = check_docs.check_stale_paths(tmp_path)
+        assert not any("pstack/skills" in item or "pstack\\skills" in item for item in problems), text
+
+
+def test_readme_link_angle_bracket_destination(tmp_path):
+    _write(tmp_path / "LICENSE", "MIT\n")
+    _write(tmp_path / "README.md", "[license](<LICENSE>)\n")
+    assert check_docs.check_readme_links(tmp_path) == []
 
 
 def test_stale_subdirectory_install_route_in_readme_fails(tmp_path):
@@ -419,13 +465,17 @@ def test_release_packaging_without_zip_line_fails(tmp_path):
     assert any("no zip invocation" in item for item in problems)
 
 
-def test_release_packaging_allows_optional_assets(tmp_path):
+def test_release_packaging_flags_missing_source_path(tmp_path):
+    # The zip sources list is unconditional now (no optional assets/):
+    # every packaged token must exist, and capture stops at end-of-line.
     _write(tmp_path / "plugin.json", "{}\n")
     _write(
         tmp_path / ".github" / "workflows" / "release.yml",
-        'run: |\n  zip -r pstack-"${TAG_NAME}".zip plugin.json assets/\n',
+        'run: |\n  zip -r pstack-"${TAG_NAME}".zip plugin.json assets/\n  sha256sum pstack.zip > SHA256SUMS\n',
     )
-    assert check_docs.check_release_sources(tmp_path) == []
+    problems = check_docs.check_release_sources(tmp_path)
+    assert any("assets" in item for item in problems)
+    assert not any("sha256sum" in item for item in problems)
 
 
 def test_bare_package_path_in_agent_contract_fails(tmp_path):

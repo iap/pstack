@@ -10,7 +10,6 @@ pstack-core:
   - changed-files:
       - any-glob-to-any-file: "plugin.json"
       - any-glob-to-any-file: "config/**"
-      - any-glob-to-any-file: "assets/**"
 
 skills:
   - changed-files:

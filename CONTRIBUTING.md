@@ -61,7 +61,7 @@ The `check-plan` regressions in `pytest` call `node skills/poteto-mode/scripts/c
 ## The pipeline
 
 1. **Edit** — change the package surfaces (`plugin.json`, `skills/`,
-   `config/`, `assets/`, `README.md`, `LICENSE`) directly at the repository
+   `config/`, `README.md`, `LICENSE`) directly at the repository
    root. The final upstream SHA `c47b1284` survives as historical context in
    `CHANGELOG.md`; git history preserves the retired converter.
 2. **Validate** — `tools/validate.py` runs the five-stage ladder (static →
@@ -93,7 +93,7 @@ The `check-plan` regressions in `pytest` call `node skills/poteto-mode/scripts/c
   resolve the user's trunk and environment at runtime
   ([portable defaults](docs/agent/portable-defaults.md)).
 
-- `plugin.json`, `skills/`, `config/`, `assets/`, `README.md` and
+- `plugin.json`, `skills/`, `config/`, `README.md` and
   `LICENSE` are **hand-written source** at the repository root — edit them
   directly, then validate.
 - **Banned constructs** are defined once in `tools/bans.py` (3 security needles: `tailscale.com/install.sh`, `FOR_AGENTS.md`, `http://127.0.0.1:4173`) and the narrower adaptation-pattern list `HERMES_ADAPTATION_BANS` in `tools/validate.py`. The security needles are enforced by `tools/validate.py` and the CI scanner gate (`tools/scanner_gate.py`); `HERMES_ADAPTATION_BANS` and the Phase-1 T9 checks run in `tools/validate.py`. The delegation/transcript vocabulary lists in `tools/bans.py` are intentionally empty (reverted): `scanner_gate.py --vocab-only` is a no-op, so aliases such as `Task` and `AskQuestion` are documented redirects, not gate-blocked tokens. Inline legacy model slugs in skill prose (e.g. a superseded default kept as fallback documentation) are intentional fallback documentation, not banned.
@@ -181,7 +181,7 @@ one has already caught (or would have caught) a real defect here.
 
 ### Add or change a package surface
 
-1. Edit the surface directly (`plugin.json`, `skills/`, `config/`, `assets/`,
+1. Edit the surface directly (`plugin.json`, `skills/`, `config/`,
    `README.md`, `LICENSE`).
 2. Create a tracking issue recording the scope and **reviewer check**.
 3. If the change has a checkable scope, add a unit test
@@ -318,7 +318,7 @@ Install-relevant changes run doctor locally from the repo root or the
 installed package (see [AGENTS.md](AGENTS.md)); no hosted runner has hermes,
 so CI runs validate, the scanner, the Bun suite, unit tests, and lint
 instead. A PR that changes a package surface (`skills/`, `config/`,
-`assets/`, `README.md`, `LICENSE`, `plugin.json`) describes the change in
+`README.md`, `LICENSE`, `plugin.json`) describes the change in
 its body like any other source change. A weekly
 [model-drift-watch](.github/workflows/model-drift-watch.yml) re-verifies
 every configured model slug against the provider catalog
@@ -364,7 +364,7 @@ template, issue bodies). They carry more weight than a plain `> Note.` block.
   commit messages — they stay plain text. Say it in the subject line or the
   body as normal prose. The `type(scope): summary` convention already carries
   the what/why; add a second line for the why if it doesn't fit.
-- **The package surfaces.** `skills/`, `config/`, `assets/`, `README.md`,
+- **The package surfaces.** `skills/`, `config/`, `README.md`,
   `LICENSE` and `plugin.json` are hand-written source. Follow the same
   callout convention in package prose as in hand-written docs.
 

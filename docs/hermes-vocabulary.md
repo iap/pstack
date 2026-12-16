@@ -78,6 +78,6 @@ This block is the canonical list of enforced tokens. Change it here first; the d
 ```
 <!-- VOCAB-MAP-END -->
 
-Security bans (`tailscale.com/install.sh`, `FOR_AGENTS.md`, `http://127.0.0.1:4173`) are defined in `tools/bans.py` and are not vocabulary; they are not listed here.
+Security bans (`tailscale.com/install.sh`, `FOR_AGENTS.md`, and the loopback endpoint `127.0.0.1:4173` over http/https/ws/wss) are defined in `tools/bans.py` and are not vocabulary; they are not listed here. The scanner also catches whitespace-split and UTF-16-encoded needle forms, and a shipped file named `FOR_AGENTS.md`.
 
 Skill prose that mentions a superseded slug as fallback documentation is intentional and not a violation; the mapping above is guidance for hermes usage, and the gate-enforced parts are the security bans, `HERMES_ADAPTATION_BANS`, and the Phase-1 T9 token checks.

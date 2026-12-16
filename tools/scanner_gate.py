@@ -40,7 +40,7 @@ def main() -> int:
     ap.add_argument(
         "--vocab-only",
         action="store_true",
-        help="run only the delegation-vocabulary regression gate (issue #157)",
+        help="run only the delegation-vocabulary regression gate (issue #157); a documented no-op while both vocab lists are empty",
     )
     args = ap.parse_args()
     return run(Path(args.package).resolve(), vocab_only=args.vocab_only)

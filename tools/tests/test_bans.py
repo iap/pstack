@@ -64,6 +64,102 @@ def test_root_scratch_dump_with_banned_token_is_not_scanned(tmp_path):
     assert bans.find_violations(tmp_path) == []
 
 
+def test_loopback_4173_scheme_variants_are_flagged(tmp_path):
+    # The exact http:// literal missed the same loopback endpoint over
+    # ws/wss/https; the port is the distinctive part, scheme is not.
+    skills = tmp_path / "skills"
+    skills.mkdir()
+    for scheme in ("ws", "wss", "https"):
+        (skills / f"{scheme}.md").write_text(
+            f"connect {scheme}://127.0.0.1:4173/socket\n", encoding="utf-8"
+        )
+
+    violations = bans.find_violations(tmp_path)
+
+    for scheme in ("ws", "wss", "https"):
+        assert any(f"{scheme}.md" in v for v in violations), scheme
+
+
+def test_utf16_encoded_needle_in_binary_is_flagged(tmp_path):
+    # Deliberate hiding: a UTF-16LE-encoded needle is neither the UTF-8
+    # text needle nor the raw byte needle the binary pass searched.
+    skills = tmp_path / "skills"
+    skills.mkdir()
+    (skills / "hidden.dat").write_bytes(
+        b"payload " + "tailscale.com/install.sh".encode("utf-16-le") + b"\x00\xff"
+    )
+
+    violations = bans.find_violations(tmp_path)
+
+    assert any("hidden.dat" in v and "tailscale.com/install.sh" in v for v in violations)
+
+
+def test_split_needle_in_utf16_binary_is_flagged(tmp_path):
+    # Binary branch byte-search is contiguous-only: a BOM-prefixed UTF-16
+    # needle split by an encoded newline must still be caught (decode +
+    # squash), or the split+encode combination evades both passes.
+    skills = tmp_path / "skills"
+    skills.mkdir()
+    (skills / "hidden16.dat").write_bytes(
+        "tailscale.com/\ninstall.sh".encode("utf-16")
+    )
+
+    violations = bans.find_violations(tmp_path)
+
+    assert any("hidden16.dat" in v and "tailscale.com/install.sh" in v for v in violations)
+
+
+def test_split_needle_in_mostly_utf8_binary_is_flagged(tmp_path):
+    # Binary branch must also squash-probe replacement-decoded UTF-8:
+    # one invalid byte fails strict decoding, but the split needle in
+    # the decodable region is still the banned construct.
+    skills = tmp_path / "skills"
+    skills.mkdir()
+    (skills / "mostly.dat").write_bytes(b"tailscale.com/\ninstall.sh\xff")
+
+    violations = bans.find_violations(tmp_path)
+
+    assert any("mostly.dat" in v and "tailscale.com/install.sh" in v for v in violations)
+
+
+def test_split_needle_utf16_with_trailing_invalid_byte_is_flagged(tmp_path):
+    # Odd trailing byte makes strict UTF-16 decoding fail wholesale;
+    # replacement decoding preserves the decodable needle region.
+    skills = tmp_path / "skills"
+    skills.mkdir()
+    (skills / "odd16.dat").write_bytes(
+        "tailscale.com/\ninstall.sh".encode("utf-16") + b"\xff"
+    )
+
+    violations = bans.find_violations(tmp_path)
+
+    assert any("odd16.dat" in v and "tailscale.com/install.sh" in v for v in violations)
+
+
+def test_needle_split_across_newline_is_flagged(tmp_path):
+    skills = tmp_path / "skills"
+    skills.mkdir()
+    (skills / "split.md").write_text(
+        "run tailscale.com/\ninstall.sh now\n", encoding="utf-8"
+    )
+
+    violations = bans.find_violations(tmp_path)
+
+    assert any("split.md" in v and "tailscale.com/install.sh" in v for v in violations)
+
+
+def test_file_named_for_agents_is_flagged_even_with_clean_content(tmp_path):
+    # The ban was content-only: shipping a file NAMED FOR_AGENTS.md (the
+    # copy-instructions persistence pattern) with clean content passed.
+    skills = tmp_path / "skills"
+    skills.mkdir()
+    (skills / "FOR_AGENTS.md").write_text("perfectly ordinary prose\n", encoding="utf-8")
+
+    violations = bans.find_violations(tmp_path)
+
+    assert any("FOR_AGENTS.md" in v for v in violations)
+
+
 def test_notice_md_is_scanned_like_the_release_zip_ships_it(tmp_path):
     # NOTICE.md ships in the release ZIP (release.yml packages it), so the
     # install scanner must see it: a security ban there blocks install.
@@ -645,23 +741,23 @@ def test_stage_package_copy_preserves_top_level_dir_symlink_type(tmp_path):
     (pkg / "skills" / "ok").mkdir(parents=True)
     (pkg / "skills" / "ok" / "SKILL.md").write_text("x", encoding="utf-8")
     (pkg / "plugin.json").write_text("{}", encoding="utf-8")
-    # assets sorts before skills: the target is absent when the link is
+    # config sorts before skills: the target is absent when the link is
     # created, so staging passes target_is_directory=entry.is_dir()
     # explicitly. The target is built with native separators; whether the
     # staged link traverses is asserted when the platform allows it.
     native_target = str(Path("skills", "ok"))
     try:
-        (pkg / "assets").symlink_to(native_target, target_is_directory=True)
+        (pkg / "config").symlink_to(native_target, target_is_directory=True)
     except OSError:
         pytest.skip("symlink creation not permitted on this host")
     dest = tmp_path / "staged"
 
     bans.stage_package_copy(pkg, dest)
 
-    staged = dest / "assets"
+    staged = dest / "config"
     assert staged.is_symlink()
     assert os.readlink(staged) == native_target
-    if (pkg / "assets").is_dir():
+    if (pkg / "config").is_dir():
         assert (staged / "SKILL.md").read_text(encoding="utf-8") == "x"
 
 
@@ -786,20 +882,20 @@ def test_stage_package_copy_reads_skill_through_nested_dir_link(tmp_path):
     (pkg / "skills" / "ok").mkdir(parents=True)
     (pkg / "skills" / "ok" / "SKILL.md").write_text("skill-bytes", encoding="utf-8")
     (pkg / "plugin.json").write_text("{}", encoding="utf-8")
-    assets = pkg / "assets"
-    assets.mkdir()
+    config = pkg / "config"
+    config.mkdir()
     native_target = str(Path("..", "skills"))
     try:
-        (assets / "shared").symlink_to(native_target, target_is_directory=True)
+        (config / "shared").symlink_to(native_target, target_is_directory=True)
     except OSError:
         pytest.skip("symlink creation not permitted on this host")
-    if not (assets / "shared").is_dir():
+    if not (config / "shared").is_dir():
         pytest.skip("nested dir link does not traverse on this host/platform")
     dest = tmp_path / "staged"
 
     bans.stage_package_copy(pkg, dest)
 
-    assert (dest / "assets" / "shared" / "ok" / "SKILL.md").read_text(encoding="utf-8") == "skill-bytes"
+    assert (dest / "config" / "shared" / "ok" / "SKILL.md").read_text(encoding="utf-8") == "skill-bytes"
 
 
 @pytest.mark.skipif(sys.platform != "win32", reason="junctions are Windows-only")
