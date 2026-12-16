@@ -2,6 +2,19 @@
 
 All notable changes to the pstack-hermes port tooling will be documented in this file.
 
+## [1.0.3] - 2026-12-16
+
+### Fixed
+- orch lock is published atomically (fully-written staging file linked into
+  place) so the lock path never holds partial content; stale-lock takeover
+  verifies the lock instance (holder, inode, mtime) and restores - never
+  deletes - a lock recreated meanwhile, closing the two-writer takeover race
+  and the orphan-lock crash window (#443, #457).
+
+### Changed
+- statechart tooling dependencies: fast-check 4.11.0, pele 1.13.0,
+  mermaid 12.3.0, jsdom 31.0.1 (#454, #455, #456).
+
 ## [1.0.2] - 2026-12-16
 
 ### Fixed
