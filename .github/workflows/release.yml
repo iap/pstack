@@ -226,7 +226,7 @@ jobs:
 
       - name: Package plugin
         run: |
-          if [ -d assets ]; then zip -r pstack-"${TAG_NAME}".zip plugin.json skills/ config/ assets/ README.md LICENSE NOTICE.md; else zip -r pstack-"${TAG_NAME}".zip plugin.json skills/ config/ README.md LICENSE NOTICE.md; fi
+          zip -r pstack-"${TAG_NAME}".zip plugin.json skills/ config/ README.md LICENSE NOTICE.md
           sha256sum pstack-"${TAG_NAME}".zip > SHA256SUMS
         env:
           TAG_NAME: ${{ inputs.tag }}

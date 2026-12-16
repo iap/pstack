@@ -64,7 +64,7 @@ ROOT_TOOLING_DIRS: frozenset[str] = frozenset({"tools", "docs", ".github", ".git
 # the shipped-file definition and the scanned-file definition must agree.
 PACKAGE_TOP_LEVEL: frozenset[str] = frozenset({
     "plugin.json", "README.md", "LICENSE", "NOTICE.md",
-    "skills", "config", "assets",
+    "skills", "config",
 })
 
 

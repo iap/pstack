@@ -446,13 +446,17 @@ def test_release_packaging_without_zip_line_fails(tmp_path):
     assert any("no zip invocation" in item for item in problems)
 
 
-def test_release_packaging_allows_optional_assets(tmp_path):
+def test_release_packaging_flags_missing_source_path(tmp_path):
+    # The zip sources list is unconditional now (no optional assets/):
+    # every packaged token must exist, and capture stops at end-of-line.
     _write(tmp_path / "plugin.json", "{}\n")
     _write(
         tmp_path / ".github" / "workflows" / "release.yml",
-        'run: |\n  zip -r pstack-"${TAG_NAME}".zip plugin.json assets/\n',
+        'run: |\n  zip -r pstack-"${TAG_NAME}".zip plugin.json assets/\n  sha256sum pstack.zip > SHA256SUMS\n',
     )
-    assert check_docs.check_release_sources(tmp_path) == []
+    problems = check_docs.check_release_sources(tmp_path)
+    assert any("assets" in item for item in problems)
+    assert not any("sha256sum" in item for item in problems)
 
 
 def test_bare_package_path_in_agent_contract_fails(tmp_path):

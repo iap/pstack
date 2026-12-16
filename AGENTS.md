@@ -13,7 +13,7 @@ users at [docs/USING.md](docs/USING.md).
 
 > [!WARNING]
 > **The package is hand-written source and lives at the repository root.**
-> `plugin.json`, `skills/`, `config/`, `assets/`, `README.md` and `LICENSE`
+> `plugin.json`, `skills/`, `config/`, `README.md` and `LICENSE`
 > are edited directly. The upstream converter (`tools/convert.py`) and the
 > pinned-upstream rebuild were retired in the standalone refactor (#156);
 > there is no rebuild step. Validate every package change with
@@ -52,7 +52,7 @@ Everything below follows from that rule.
   merge gate.
 
 - Do not run a converter or rebuild step to produce the package surfaces.
-  Edit `plugin.json`, `skills/`, `config/`, `assets/`, `README.md`,
+  Edit `plugin.json`, `skills/`, `config/`, `README.md`,
   `LICENSE` and `NOTICE.md` directly.
 - Keep hermes primitives as-is — `delegate_task`, `clarify`, `session_search`,
   `hermes cron`, `hermesbot`. Do not substitute Cursor terms for them. Single
@@ -136,7 +136,7 @@ bun run typecheck   # deps + tsc for both watch-pr and orch/bootstrap projects
 | `skills/poteto-mode/scripts/package.json`, `skills/poteto-mode/scripts/bun.lock`, `skills/poteto-mode/scripts/` | hand-written tooling (`@iap/poteto-mode-tools`) |
 | `docs/`, `AGENTS.md`, `CONTRIBUTING.md`, `SECURITY.md`, `CHANGELOG.md`, `NOTICE.md` | hand-written docs |
 | `.github/` | hand-written CI; action pins are bumped by dependabot, not by hand |
-| `plugin.json`, `skills/`, `config/`, `assets/`, `README.md`, `LICENSE`, `NOTICE.md` | hand-written package source — edit directly (`NOTICE.md` ships in the release ZIP and is scanned as package content) |
+| `plugin.json`, `skills/`, `config/`, `README.md`, `LICENSE`, `NOTICE.md` | hand-written package source — edit directly (`NOTICE.md` ships in the release ZIP and is scanned as package content) |
 | `.venv/`, `.pytest-tmp/`, `.validate-data/` | local scratch; never commit |
 
 <!-- coderabbit-ai-generated:v1 -->

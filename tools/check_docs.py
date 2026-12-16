@@ -100,7 +100,7 @@ LEGACY_NAME_CONTINUATIONS = frozenset(
 )
 BARE_PACKAGE_RE = re.compile(r"(?<![\w.-])(?:\.{1,2}/)?pstack/(?=\s|$|`)")
 CONTRACT_DOCS = frozenset({"AGENTS.md", "CONTRIBUTING.md"})
-ZIP_SOURCE_RE = re.compile(r'zip -r pstack-"\$\{TAG_NAME\}"\.zip (?P<paths>[^;]+)')
+ZIP_SOURCE_RE = re.compile(r'zip -r pstack-"\$\{TAG_NAME\}"\.zip (?P<paths>[^\n;]+)')
 STAGE_DOC = "docs/agent/convert-adapt.md"
 PR_TEMPLATE = ".github/PULL_REQUEST_TEMPLATE.md"
 STAGE_MARKERS = (
@@ -451,8 +451,7 @@ def check_release_sources(root: Path = ROOT) -> list[str]:
     for match in matches:
         for token in match.group("paths").split():
             token = token.strip().rstrip("/")
-            if not token or "$" in token or token == "assets":
-                # assets/ is packaged only when present; the fallback zip drops it.
+            if not token or "$" in token:
                 continue
             if not (root / token).exists():
                 problems.append(f"release.yml: packaged path does not exist: {token}")
