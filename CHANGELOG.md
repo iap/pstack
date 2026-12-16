@@ -9,6 +9,12 @@ All notable changes to the pstack-hermes port tooling will be documented in this
   `resolveChecks` passes `expectedHeadOid` on the fallback path too, so a
   push between the facts read and the checks read surfaces as a retryable
   mismatch instead of mixing stale facts with new-head checks (#440).
+- Standalone deep-audit gate hardening: `NOTICE.md` (shipped in the release
+  ZIP) now scans as package content; the encoding gate NUL-sniffs unknown
+  suffixes instead of exempting 327 shipped text files; adaptation/T8/T9
+  probes are case/format tolerant, boundary-aware, and cover all package
+  text; the VOCAB-MAP lists every enforced T9 token exactly; and
+  `plugin.json`↔`CHANGELOG.md` version agreement is gated at PR time.
 
 ## [1.0.0] - 2026-12-12
 

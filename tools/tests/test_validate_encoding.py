@@ -223,6 +223,41 @@ def test_encoding_flags_utf16_at_required_launcher_path(tmp_path):
     assert any("watch-pr" in m for m in rep.failed)
 
 
+def test_encoding_flags_crlf_in_unlisted_text_suffix(tmp_path):
+    # Shipped .tla/.mmd/.dot/... files carry no allowlisted suffix, so a
+    # suffix allowlist silently exempted them from the encoding contract.
+    # Unknown suffixes are NUL-sniffed as text instead (binary still skips).
+    tla = tmp_path / "skills" / "demo" / "Counter.tla"
+    tla.parent.mkdir(parents=True)
+    tla.write_bytes(b"---- MODULE Counter ----\r\n")
+
+    rep = _rep(tmp_path)
+
+    assert rep.failed
+    assert any("CRLF" in m and "Counter.tla" in m for m in rep.failed)
+
+
+def test_encoding_flags_bom_in_unlisted_text_suffix(tmp_path):
+    mmd = tmp_path / "skills" / "demo" / "graph.mmd"
+    mmd.parent.mkdir(parents=True)
+    mmd.write_bytes(BOM + b"graph TD\n")
+
+    rep = _rep(tmp_path)
+
+    assert rep.failed
+    assert any("BOM" in m and "graph.mmd" in m for m in rep.failed)
+
+
+def test_encoding_skips_unlisted_binary_by_nul_sniff(tmp_path):
+    blob = tmp_path / "assets" / "blob.dat"
+    blob.parent.mkdir(parents=True)
+    blob.write_bytes(b"a\x00b\r\n")
+
+    rep = _rep(tmp_path)
+
+    assert not rep.failed
+
+
 def test_path_length_gate_flags_overlong_package_path(tmp_path):
     deep = tmp_path / "skills" / "demo" / ("a" * 95)
     deep.mkdir(parents=True)

@@ -72,7 +72,7 @@ STALE_PATH_RE = re.compile(
     r"|\$PWD/pstack"
     r"|pwd\)/pstack"
 )
-GENERATED_KINDS = frozenset({"generated", "copied"})
+GENERATED_KINDS = frozenset({"generated", "copied", "derived copy"})
 HAND_WRITTEN_KINDS = frozenset({"hand-written"})
 STALE_INSTALL_RE = re.compile(
     r"`?master`?\s+subdirectory\s+installs?"
@@ -653,7 +653,7 @@ VOCAB_GATE_SOURCES = {
     "tools/bans.py:DELEGATION_VOCAB_BANS": ("DELEGATION_VOCAB_BANS", VOCAB_BANS, True),
     "tools/bans.py:TRANSCRIPT_VOCAB_BANS": ("TRANSCRIPT_VOCAB_BANS", VOCAB_BANS, True),
     "tools/validate.py:HERMES_ADAPTATION_BANS": ("HERMES_ADAPTATION_BANS", VOCAB_VALIDATE, True),
-    "tools/validate.py:check_phase1:t9_toks": ("t9_toks", VOCAB_VALIDATE, False),
+    "tools/validate.py:check_phase1:t9_toks": ("t9_toks", VOCAB_VALIDATE, True),
 }
 VOCAB_GATE_SCOPES = {"t9_toks": "check_phase1"}
 VOCAB_AUGMENTED = "<augmented>"
@@ -689,6 +689,21 @@ def _vocab_literals(
             if isinstance(node, ast.FunctionDef) and node.name in VOCAB_GATE_SCOPES.values():
                 scoped = {name for name, func in VOCAB_GATE_SCOPES.items() if func == node.name}
                 augmented |= augmented_names(node.body, scoped)
+        # A helper that declares `global <gate>` and augassigns it mutates the
+        # module-level literal this checker verifies; catch that too. A purely
+        # local binding of the same name (no `global`) stays legitimately out
+        # of scope.
+        for node in ast.walk(tree):
+            if not isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                continue
+            declared = {
+                name
+                for child in ast.walk(node)
+                if isinstance(child, ast.Global)
+                for name in child.names
+            }
+            if declared & names:
+                augmented |= augmented_names(node.body, declared & names)
 
         def capture(
             node: ast.AST,
@@ -969,6 +984,44 @@ def check_shipped_bot_vocabulary(root: Path = ROOT) -> list[str]:
     return problems
 
 
+def check_release_version(root: Path = ROOT) -> list[str]:
+    """plugin.json version must equal the newest CHANGELOG section, exactly.
+
+    Previously this was only checked at release dispatch (after merge), so a
+    version bump without a changelog entry -- or a changelog entry without
+    the bump -- merged green and failed late. The first semver heading in
+    CHANGELOG.md is the newest section; bracket contents compare whole, so
+    [1.0.10] never satisfies a 1.0.1 plugin.
+    """
+    problems: list[str] = []
+    manifest = root / "plugin.json"
+    if not manifest.is_file():
+        return ["plugin.json: missing (cannot check release version)"]
+    try:
+        version = json.loads(_read(manifest)).get("version")
+    except (json.JSONDecodeError, AttributeError) as exc:
+        return [f"plugin.json: unparseable ({exc})"]
+    if not isinstance(version, str) or not version:
+        return ["plugin.json: version missing or not a string"]
+    changelog = root / "CHANGELOG.md"
+    if not changelog.is_file():
+        return [f"CHANGELOG.md: missing (no section for plugin version {version})"]
+    newest = None
+    for line in _read(changelog).splitlines():
+        match = re.match(r"## \[(\d+\.\d+\.\d+(?:[-+][0-9A-Za-z.-]+)?)\]", line)
+        if match:
+            newest = match.group(1)
+            break
+    if newest is None:
+        problems.append(f"CHANGELOG.md: no versioned section found for plugin version {version}")
+    elif newest != version:
+        problems.append(
+            f"plugin.json version {version} != newest CHANGELOG section [{newest}]; "
+            "bump plugin.json and CHANGELOG.md together in the same PR"
+        )
+    return problems
+
+
 CHECKS = (
     ("router links resolve", check_router_links),
     ("layout matches .gitattributes", check_layout_manifest),
@@ -976,6 +1029,7 @@ CHECKS = (
     ("no stale subdirectory-install route", check_stale_install_route),
     ("shipped playbooks avoid hardcoded trunk refs", check_portable_trunk_refs),
     ("release packaging sources exist", check_release_sources),
+    ("plugin version matches newest CHANGELOG section", check_release_version),
     ("model panel matches docs/MODELS.md", check_model_map),
     ("vocabulary map matches gate lists and skill", check_vocab_map),
     ("validate stage order matches code", check_validate_stage_order),

@@ -811,6 +811,62 @@ def test_vocab_map_ignores_augmented_bindings_outside_the_gate_scope(tmp_path):
     assert check_docs.check_vocab_map(root) == []
 
 
+def test_vocab_map_flags_an_undocumented_t9_token(tmp_path):
+    # t9_toks was exact=False, so enforced tokens beyond the documented
+    # subset drifted silently; the canonical block must list every token.
+    validate = VOCAB_VALIDATE.replace(
+        '"create-skill": "why"', '"create-skill": "why", "agent-transcripts": "why"'
+    )
+    root = _vocab_tree(tmp_path, validate=validate)
+
+    problems = check_docs.check_vocab_map(root)
+
+    assert any("agent-transcripts" in p for p in problems)
+
+
+def test_vocab_map_flags_global_augmented_gate_binding_in_a_function(tmp_path):
+    # A `global` augassign inside a helper function mutates the module-level
+    # gate list while the literal capture still reads the original binding.
+    validate = VOCAB_VALIDATE + (
+        '\ndef sneaky():\n    global HERMES_ADAPTATION_BANS\n'
+        '    HERMES_ADAPTATION_BANS |= {"sneaky-token": "why"}\n'
+    )
+    root = _vocab_tree(tmp_path, validate=validate)
+
+    problems = check_docs.check_vocab_map(root)
+
+    assert any("HERMES_ADAPTATION_BANS" in p for p in problems)
+
+
+def _version_tree(tmp_path, version, changelog):
+    import json
+
+    _write(tmp_path / "plugin.json", json.dumps({"name": "pstack", "version": version}) + "\n")
+    _write(tmp_path / "CHANGELOG.md", changelog)
+    return tmp_path
+
+
+def test_release_version_matches_newest_changelog_section(tmp_path):
+    root = _version_tree(tmp_path, "1.0.1", "# Changelog\n\n## [1.0.1] - 2026-12-15\n\n- x\n")
+    assert check_docs.check_release_version(root) == []
+
+
+def test_release_version_flags_plugin_bump_without_changelog_section(tmp_path):
+    root = _version_tree(tmp_path, "1.0.2", "# Changelog\n\n## [1.0.1] - 2026-12-15\n\n- x\n")
+    problems = check_docs.check_release_version(root)
+    assert any("1.0.2" in p for p in problems)
+
+
+def test_release_version_match_is_exact_not_prefix(tmp_path):
+    # Release extraction once matched "[1.0.1]" inside "[1.0.10]": the PR
+    # gate compares whole bracket contents against the newest section.
+    root = _version_tree(tmp_path, "1.0.10", "# Changelog\n\n## [1.0.10] - 2027-01-01\n\n- x\n\n## [1.0.9] - 2026-12-15\n\n- y\n")
+    assert check_docs.check_release_version(root) == []
+    root2 = _version_tree(tmp_path / "b", "1.0.1", "# Changelog\n\n## [1.0.10] - 2027-01-01\n\n- x\n")
+    problems = check_docs.check_release_version(root2)
+    assert any("1.0.10" in p for p in problems)
+
+
 def test_repository_vocabulary_map_is_clean():
     assert check_docs.check_vocab_map(Path(check_docs.ROOT)) == []
 

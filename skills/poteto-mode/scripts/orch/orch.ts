@@ -496,7 +496,7 @@ function createProgram(io: Io): Command {
     )
     .option(
       "--provider <provider>",
-      "stack provider: github, gitlab, or local",
+      "stack provider: github or local (gitlab reserved, not implemented)",
       stackProvider,
       "github"
     )

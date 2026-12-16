@@ -52,8 +52,8 @@ Everything below follows from that rule.
   merge gate.
 
 - Do not run a converter or rebuild step to produce the package surfaces.
-  Edit `plugin.json`, `skills/`, `config/`, `assets/`, `README.md` and
-  `LICENSE` directly.
+  Edit `plugin.json`, `skills/`, `config/`, `assets/`, `README.md`,
+  `LICENSE` and `NOTICE.md` directly.
 - Keep hermes primitives as-is — `delegate_task`, `clarify`, `session_search`,
   `hermes cron`, `hermesbot`. Do not substitute Cursor terms for them. Single
   mapping home: [docs/hermes-vocabulary.md](docs/hermes-vocabulary.md) (issue
@@ -112,7 +112,7 @@ Install-relevant changes (manifest, skill discovery, package layout) also run
 Poteto-mode checkers (CI runs these), from `skills/poteto-mode/scripts/`:
 
 ```sh
-bun run test        # deps + bun test orch watch-pr
+bun run test        # deps + bun test orch watch-pr bootstrap.test.ts
 bun run typecheck   # deps + tsc for both watch-pr and orch/bootstrap projects
 ```
 
@@ -136,7 +136,7 @@ bun run typecheck   # deps + tsc for both watch-pr and orch/bootstrap projects
 | `skills/poteto-mode/scripts/package.json`, `skills/poteto-mode/scripts/bun.lock`, `skills/poteto-mode/scripts/` | hand-written tooling (`@iap/poteto-mode-tools`) |
 | `docs/`, `AGENTS.md`, `CONTRIBUTING.md`, `SECURITY.md`, `CHANGELOG.md`, `NOTICE.md` | hand-written docs |
 | `.github/` | hand-written CI; action pins are bumped by dependabot, not by hand |
-| `plugin.json`, `skills/`, `config/`, `assets/`, `README.md`, `LICENSE` | hand-written package source — edit directly |
+| `plugin.json`, `skills/`, `config/`, `assets/`, `README.md`, `LICENSE`, `NOTICE.md` | hand-written package source — edit directly (`NOTICE.md` ships in the release ZIP and is scanned as package content) |
 | `.venv/`, `.pytest-tmp/`, `.validate-data/` | local scratch; never commit |
 
 <!-- coderabbit-ai-generated:v1 -->

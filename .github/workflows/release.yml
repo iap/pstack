@@ -236,8 +236,8 @@ jobs:
           # Strip leading 'v' from tag to match CHANGELOG version format
           VERSION="${TAG_NAME#v}"
           # Extract the section for this version from CHANGELOG.md
-          awk -v ver="[$VERSION]" '
-            /^## / { if (seen) exit; if (index($0, ver)) seen=1; next }
+          awk -v ver="## [$VERSION]" '
+            /^## / { if (seen) exit; if (index($0, ver) == 1) seen=1; next }
             seen { print }
           ' CHANGELOG.md > RELEASE_NOTES.md
           if [ ! -s RELEASE_NOTES.md ]; then

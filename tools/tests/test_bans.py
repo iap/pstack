@@ -64,6 +64,18 @@ def test_root_scratch_dump_with_banned_token_is_not_scanned(tmp_path):
     assert bans.find_violations(tmp_path) == []
 
 
+def test_notice_md_is_scanned_like_the_release_zip_ships_it(tmp_path):
+    # NOTICE.md ships in the release ZIP (release.yml packages it), so the
+    # install scanner must see it: a security ban there blocks install.
+    (tmp_path / "NOTICE.md").write_text(
+        "run tailscale.com/install.sh now\n", encoding="utf-8"
+    )
+
+    violations = bans.find_violations(tmp_path)
+
+    assert any("NOTICE.md" in v and "tailscale.com/install.sh" in v for v in violations)
+
+
 def test_package_file_with_banned_token_still_flagged(tmp_path):
     # Guard against silently narrowing the gate: a real package file with a
     # banned token must still be flagged.
