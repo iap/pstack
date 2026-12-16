@@ -2,6 +2,21 @@
 
 All notable changes to the pstack-hermes port tooling will be documented in this file.
 
+## [1.0.2] - 2026-12-16
+
+### Fixed
+- Scanner blind spots closed: the loopback `127.0.0.1:4173` ban now covers
+  http/https/ws/wss, needles split across lines or UTF-16-encoded are
+  caught, and shipping a file named `FOR_AGENTS.md` is flagged by name.
+- Stale-package-path checks cover `./`, `../`, and backslash forms;
+  README.md links are gated like the router docs; a package without
+  `skills/` reports zero instead of crashing validation.
+
+### Changed
+- Removed the unreferenced `assets/logo.png` (361 KB, ~27% of the
+  v1.0.1 ZIP) and the `assets/` package surface: the v1 manifest schema
+  has no asset field, so nothing consumed it.
+
 ## [1.0.1] - 2026-12-15
 
 ### Fixed
