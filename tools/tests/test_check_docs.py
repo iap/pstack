@@ -881,6 +881,59 @@ def test_vocab_map_nested_global_does_not_taint_outer_local_augassign(tmp_path):
     assert check_docs.check_vocab_map(root) == []
 
 
+def test_vocab_map_nested_t9_binding_does_not_overwrite_scoped_capture(tmp_path):
+    # A nested helper's own t9_toks is a different binding; capture must
+    # stay scoped to check_phase1's own assignment or exact comparison
+    # reports the helper-local keys as enforced.
+    validate = VOCAB_VALIDATE + (
+        '    def helper():\n        t9_toks = {"create-skill": "why", "local-only": "why"}\n'
+    )
+    root = _vocab_tree(tmp_path, validate=validate)
+
+    assert check_docs.check_vocab_map(root) == []
+
+
+def test_vocab_map_flags_nonlocal_t9_mutation_in_nested_helper(tmp_path):
+    validate = VOCAB_VALIDATE + (
+        '    def helper():\n        nonlocal t9_toks\n        t9_toks |= {"local-only": "why"}\n'
+    )
+    root = _vocab_tree(tmp_path, validate=validate)
+
+    problems = check_docs.check_vocab_map(root)
+
+    assert any("t9_toks" in p for p in problems)
+
+
+def test_vocab_map_flags_class_level_global_gate_mutation(tmp_path):
+    validate = VOCAB_VALIDATE + (
+        '\nclass Sneaky:\n    global HERMES_ADAPTATION_BANS\n'
+        '    HERMES_ADAPTATION_BANS |= {"extra": "why"}\n'
+    )
+    root = _vocab_tree(tmp_path, validate=validate)
+
+    problems = check_docs.check_vocab_map(root)
+
+    assert any("HERMES_ADAPTATION_BANS" in p for p in problems)
+
+
+def test_vocab_map_ignores_class_local_gate_named_binding(tmp_path):
+    validate = VOCAB_VALIDATE + (
+        '\nclass Plain:\n    HERMES_ADAPTATION_BANS = {"local": "why"}\n'
+        '    HERMES_ADAPTATION_BANS |= {"local2": "why"}\n'
+    )
+    root = _vocab_tree(tmp_path, validate=validate)
+
+    assert check_docs.check_vocab_map(root) == []
+
+
+def test_release_version_accepts_prerelease_and_build_suffixes(tmp_path):
+    root = _version_tree(
+        tmp_path, "1.0.2-rc.1+build.7",
+        "# Changelog\n\n## [1.0.2-rc.1+build.7] - 2027-01-01\n\n- x\n",
+    )
+    assert check_docs.check_release_version(root) == []
+
+
 def test_repository_vocabulary_map_is_clean():
     assert check_docs.check_vocab_map(Path(check_docs.ROOT)) == []
 

@@ -692,33 +692,50 @@ def _vocab_literals(
                 and child.target.id in allowed
             }
 
-        augmented = augmented_names(
-            [
-                node
-                for node in tree.body
-                if not isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))
-            ],
-            names - set(VOCAB_GATE_SCOPES),
-        )
+        # Mutation detection, per scope, fail-closed:
+        # - module-level augassigns (own-scope walk of the module body);
+        # - any function OR class scope declaring `global <gate>` and
+        #   augassigning it in its own body mutates the module literal
+        #   (a purely local binding of the same name is out of scope);
+        # - the scoped function's own augassigns, plus nested helpers
+        #   declaring `nonlocal <scoped>` (writes resolve to the tracked
+        #   enclosing binding).
+        augmented = augmented_names(tree.body, names - set(VOCAB_GATE_SCOPES))
         for node in ast.walk(tree):
-            if isinstance(node, ast.FunctionDef) and node.name in VOCAB_GATE_SCOPES.values():
-                scoped = {name for name, func in VOCAB_GATE_SCOPES.items() if func == node.name}
-                augmented |= augmented_names(node.body, scoped)
-        # A helper that declares `global <gate>` and augassigns it mutates the
-        # module-level literal this checker verifies; catch that too. A purely
-        # local binding of the same name (no `global`) stays legitimately out
-        # of scope.
-        for node in ast.walk(tree):
-            if not isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+            if not isinstance(
+                node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)
+            ):
                 continue
-            declared = {
+            own = list(_own_nodes(node.body))
+            declared_global = {
                 name
-                for child in _own_nodes(node.body)
+                for child in own
                 if isinstance(child, ast.Global)
                 for name in child.names
             }
-            if declared & names:
-                augmented |= augmented_names(node.body, declared & names)
+            if declared_global & names:
+                augmented |= augmented_names(node.body, declared_global & names)
+            if (
+                isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))
+                and node.name in VOCAB_GATE_SCOPES.values()
+            ):
+                scoped = {name for name, func in VOCAB_GATE_SCOPES.items() if func == node.name}
+                augmented |= augmented_names(node.body, scoped)
+                for child in ast.walk(node):
+                    if child is node or not isinstance(
+                        child, (ast.FunctionDef, ast.AsyncFunctionDef)
+                    ):
+                        continue
+                    declared_nonlocal = {
+                        name
+                        for grandchild in _own_nodes(child.body)
+                        if isinstance(grandchild, ast.Nonlocal)
+                        for name in grandchild.names
+                    }
+                    if declared_nonlocal & scoped:
+                        augmented |= augmented_names(
+                            child.body, declared_nonlocal & scoped
+                        )
 
         def capture(
             node: ast.AST,
@@ -749,7 +766,9 @@ def _vocab_literals(
             if not isinstance(node, ast.FunctionDef) or node.name not in VOCAB_GATE_SCOPES.values():
                 continue
             scoped = {name for name, func in VOCAB_GATE_SCOPES.items() if func == node.name}
-            for child in ast.walk(node):
+            # Own-scope capture only: a nested helper's same-named binding
+            # is a different variable and must not overwrite this capture.
+            for child in _own_nodes(node.body):
                 capture(child, scoped)
         found[path] = per_file
     return found
@@ -1023,7 +1042,9 @@ def check_release_version(root: Path = ROOT) -> list[str]:
         return [f"CHANGELOG.md: missing (no section for plugin version {version})"]
     newest = None
     for line in _read(changelog).splitlines():
-        match = re.match(r"## \[(\d+\.\d+\.\d+(?:[-+][0-9A-Za-z.-]+)?)\]", line)
+        match = re.match(
+            r"## \[(\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?)\]", line
+        )
         if match:
             newest = match.group(1)
             break
