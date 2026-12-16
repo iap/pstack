@@ -9,7 +9,7 @@ import {
   utimes,
   writeFile,
 } from "node:fs/promises";
-import { realpathSync, writeFileSync } from "node:fs";
+import { realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { delimiter, join } from "node:path";
 import {
@@ -564,6 +564,42 @@ describe("Store", () => {
       contender.units.add({ id: "u1", track: "build" })
     ).rejects.toThrow(`store lock held by pid ${process.pid}`);
     expect((await readFile(lock, "utf8")).trim()).toBe(String(process.pid));
+  });
+
+  it("restores a fresh empty lock recreated during stale takeover", async () => {
+    // Two empty locks read as holder "unknown": the takeover must verify it
+    // parked the same lock *instance* it judged stale, not just matching text.
+    const { directory } = await initializedStore();
+    const lock = join(directory, ".orch.lock");
+    await writeFile(lock, "");
+    const old = new Date(Date.now() - 60_000);
+    await utimes(lock, old, old);
+
+    const contender = useStore(directory, {
+      onStaleLock: () => {
+        rmSync(lock); // a *replacement* instance, not an in-place rewrite
+        writeFileSync(lock, "");
+      },
+    });
+    await expect(
+      contender.units.add({ id: "u1", track: "build" })
+    ).rejects.toThrow("store lock held by pid unknown");
+    expect(await readFile(lock, "utf8")).toBe("");
+  });
+
+  it("leaves no lock temp files behind a failed acquire", async () => {
+    const { directory, store } = await initializedStore();
+    await store.close();
+    await writeFile(join(directory, ".orch.lock"), `${process.pid}\n`);
+
+    await expect(
+      useStore(directory).units.add({ id: "u1", track: "build" })
+    ).rejects.toThrow("store lock held");
+
+    const leftovers = (await readdir(directory)).filter((name) =>
+      name.startsWith(".orch.lock")
+    );
+    expect(leftovers).toEqual([".orch.lock"]);
   });
 
   it("runs exactly one holder when two writers race a stale lock", async () => {
