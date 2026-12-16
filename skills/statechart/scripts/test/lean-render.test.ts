@@ -56,7 +56,7 @@ for (const chart of chartFiles) {
   const marks = [...text.matchAll(/^ {2}class (\w+) (\w+)$/gm)];
   for (const [, , cls] of marks) usedClasses.add(cls);
 
-  test(`${rel} renders in Pele 1.9.0 with every class on its SVG node`, () => {
+  test(`${rel} renders in Pele 1.13.0 with every class on its SVG node`, () => {
     const { svg } = render(text, PELE_OPTS);
     assert.match(svg, /^<svg /);
     for (const [, id, cls] of marks) {
@@ -159,7 +159,7 @@ const HOSTILE_TOKENS = [
 
 const SHAPES: readonly FlowShape[] = ["box", "round", "hexagon", "circle", "stub"];
 
-test("fast-check: hostile labels across all flowchart shapes parse in mermaid 11.16.0 and render in Pele 1.9.0", async () => {
+test("fast-check: hostile labels across all flowchart shapes parse in mermaid 11.16.0 and render in Pele 1.13.0", async () => {
   const hostileString = fc
     .array(fc.oneof(fc.constantFrom(...HOSTILE_TOKENS), fc.string({ maxLength: 16 })), {
       minLength: 1,

@@ -49,7 +49,7 @@ for (const chart of charts) {
   const marks = [...text.matchAll(/^ {2}class (\w+) (\w+)$/gm)];
   for (const [, , mark] of marks) classes.add(mark);
 
-  test(`${name} renders in Pele 1.9.0 with each class on its node`, () => {
+  test(`${name} renders in Pele 1.13.0 with each class on its node`, () => {
     const { svg } = render(text);
     assert.match(svg, /^<svg /);
     for (const [, id, mark] of marks)
@@ -90,7 +90,7 @@ const pathPoints = (d: string) => {
   return points;
 };
 
-test("an arrow into a parent from its only way in stays out of the parent's title bar in Pele 1.9.0", () => {
+test("an arrow into a parent from its only way in stays out of the parent's title bar in Pele 1.13.0", () => {
   const graph: Graph = { states: new Map(), steps: [] };
   for (const [id, at] of [
     ["ask", "Asking your view for labels"],
