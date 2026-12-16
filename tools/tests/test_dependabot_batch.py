@@ -14,6 +14,7 @@ from types import SimpleNamespace
 import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+import bans  # noqa: E402
 import dependabot_batch  # noqa: E402
 import pr_checklist  # noqa: E402
 
@@ -435,11 +436,12 @@ def test_repo_from_remote_rejects_lookalike_hosts():
 def test_subprocess_env_strips_terminal_overrides(monkeypatch):
     for var in ("GH_FORCE_TTY", "CLICOLOR_FORCE", "FORCE_COLOR", "CLICOLOR"):
         monkeypatch.setenv(var, "1")
-    monkeypatch.setenv("GIT_DIR", "/elsewhere")
+    for var in bans._GIT_ENV_OVERRIDES:
+        monkeypatch.setenv(var, "/elsewhere")
 
     env = dependabot_batch._subprocess_env()
 
-    for var in ("GH_FORCE_TTY", "CLICOLOR_FORCE", "FORCE_COLOR", "CLICOLOR", "GIT_DIR", "GIT_WORK_TREE"):
+    for var in ("GH_FORCE_TTY", "CLICOLOR_FORCE", "FORCE_COLOR", "CLICOLOR", *bans._GIT_ENV_OVERRIDES):
         assert var not in env
     assert env["NO_COLOR"] == "1"
     assert env["GH_PAGER"] == ""
