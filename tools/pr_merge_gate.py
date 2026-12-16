@@ -804,7 +804,7 @@ def main(argv: list[str] | None = None) -> int:
                 pr_state,
                 is_draft,
             ) = fetch(args.pr, args.repo)
-    except (OSError, RuntimeError, json.JSONDecodeError) as exc:
+    except (OSError, RuntimeError, subprocess.SubprocessError, json.JSONDecodeError) as exc:
         print(f"merge-gate: cannot read PR #{args.pr}: {exc}", file=sys.stderr)
         return 2
 

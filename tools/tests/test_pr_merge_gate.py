@@ -8,6 +8,7 @@ the four ways a naive name-only check could be fooled.
 from __future__ import annotations
 
 import importlib.util
+import subprocess
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -653,6 +654,15 @@ def test_offline_json_must_be_a_check_run_list(tmp_path, capsys):
     body.write_text(BODY_CLEAN, encoding="utf-8")
     assert gate.main(["1", "--json", str(runs), "--body-file", str(body)]) == 2
     assert "JSON array" in capsys.readouterr().err
+
+
+def test_fetch_timeout_is_gate_could_not_run_not_blocked(monkeypatch, capsys):
+    def boom(pr, repo):
+        raise subprocess.TimeoutExpired(cmd=["gh"], timeout=120)
+
+    monkeypatch.setattr(gate, "fetch", boom)
+    assert gate.main(["1"]) == 2
+    assert "cannot read PR #1" in capsys.readouterr().err
 
 
 def test_queued_newer_run_without_start_time_supersedes_older_success():
