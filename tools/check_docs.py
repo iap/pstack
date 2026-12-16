@@ -671,17 +671,22 @@ def _vocab_literals(
             # Yield nodes in the given statements' own scope only: nested
             # function/class bodies are separate scopes (a nested `global`
             # does not bind in the enclosing function), so never descend.
-            stack = list(nodes)
+            # Reversed pushes keep document order: capture semantics are
+            # last-assignment-wins, exactly like the runtime.
+            stack = list(reversed(nodes))
             while stack:
                 node = stack.pop()
                 yield node
                 if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
                     continue  # nested scope: its body is not this scope's nodes
-                for child in ast.iter_child_nodes(node):
+                children = [
+                    child
+                    for child in ast.iter_child_nodes(node)
                     if not isinstance(
                         child, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)
-                    ):
-                        stack.append(child)
+                    )
+                ]
+                stack.extend(reversed(children))
 
         def augmented_names(nodes: list[ast.stmt], allowed: set[str]) -> set[str]:
             return {

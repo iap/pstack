@@ -934,6 +934,28 @@ def test_release_version_accepts_prerelease_and_build_suffixes(tmp_path):
     assert check_docs.check_release_version(root) == []
 
 
+def test_vocab_map_later_t9_reassignment_is_the_captured_one(tmp_path):
+    # Runtime uses the LAST assignment; capture must too (document order).
+    # An earlier documented literal followed by an undocumented-token
+    # reassignment must be flagged.
+    validate = VOCAB_VALIDATE + '    t9_toks = {"create-skill": "why", "extra": "why"}\n'
+    root = _vocab_tree(tmp_path, validate=validate)
+
+    problems = check_docs.check_vocab_map(root)
+
+    assert any("t9_toks" in p and "extra" in p for p in problems)
+
+
+def test_vocab_map_earlier_t9_assignment_is_shadowed_by_later(tmp_path):
+    validate = VOCAB_VALIDATE.replace(
+        't9_toks = {"create-skill": "why"}',
+        't9_toks = {"create-skill": "why", "extra": "why"}\n    t9_toks = {"create-skill": "why"}',
+    )
+    root = _vocab_tree(tmp_path, validate=validate)
+
+    assert check_docs.check_vocab_map(root) == []
+
+
 def test_repository_vocabulary_map_is_clean():
     assert check_docs.check_vocab_map(Path(check_docs.ROOT)) == []
 
