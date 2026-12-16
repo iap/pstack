@@ -667,11 +667,26 @@ def _vocab_literals(
     for path, source in sources.items():
         tree = ast.parse(source)
         per_file: dict[str, list[str] | dict[str, str] | str] = {}
+        def _own_nodes(nodes: list[ast.stmt]):
+            # Yield nodes in the given statements' own scope only: nested
+            # function/class bodies are separate scopes (a nested `global`
+            # does not bind in the enclosing function), so never descend.
+            stack = list(nodes)
+            while stack:
+                node = stack.pop()
+                yield node
+                if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+                    continue  # nested scope: its body is not this scope's nodes
+                for child in ast.iter_child_nodes(node):
+                    if not isinstance(
+                        child, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)
+                    ):
+                        stack.append(child)
+
         def augmented_names(nodes: list[ast.stmt], allowed: set[str]) -> set[str]:
             return {
                 child.target.id
-                for node in nodes
-                for child in ast.walk(node)
+                for child in _own_nodes(nodes)
                 if isinstance(child, ast.AugAssign)
                 and isinstance(child.target, ast.Name)
                 and child.target.id in allowed
@@ -698,7 +713,7 @@ def _vocab_literals(
                 continue
             declared = {
                 name
-                for child in ast.walk(node)
+                for child in _own_nodes(node.body)
                 if isinstance(child, ast.Global)
                 for name in child.names
             }

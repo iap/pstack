@@ -867,6 +867,20 @@ def test_release_version_match_is_exact_not_prefix(tmp_path):
     assert any("1.0.10" in p for p in problems)
 
 
+def test_vocab_map_nested_global_does_not_taint_outer_local_augassign(tmp_path):
+    # A `global` declaration inside a nested function does not apply to the
+    # outer function's local binding: the outer augassign stays local and
+    # must not be reported as a mutation of the module-level gate list.
+    validate = VOCAB_VALIDATE + (
+        '\ndef outer():\n    HERMES_ADAPTATION_BANS = {}\n'
+        '    HERMES_ADAPTATION_BANS |= {"local": "why"}\n'
+        '    def inner():\n        global HERMES_ADAPTATION_BANS\n'
+    )
+    root = _vocab_tree(tmp_path, validate=validate)
+
+    assert check_docs.check_vocab_map(root) == []
+
+
 def test_repository_vocabulary_map_is_clean():
     assert check_docs.check_vocab_map(Path(check_docs.ROOT)) == []
 

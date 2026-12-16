@@ -663,11 +663,14 @@ def check_phase1(pkg: Path, rep: Report) -> None:
                "agent-transcripts": "Cursor transcripts dir",
                "ls -t <": "Cursor ls recipe",
                "create-skill": "Cursor skill-creation ref"}
-    # T9 stays Markdown-only (worktree-audit.sh legitimately names the
-    # Cursor dirs as a compatibility probe) but is link-aware and
-    # case/format tolerant like the other probes.
+    # T9 probes every package text file, link-aware and case/format
+    # tolerant like the other probes. The single exemption is the
+    # worktree-audit.sh compatibility probe, which legitimately names the
+    # Cursor dirs to detect a legacy checkout layout; keyed by exact path
+    # so the exemption cannot hide tokens anywhere else.
+    t9_exempt_paths = {"skills/poteto-mode/scripts/worktree-audit.sh"}
     for rel, t in iter_text_files(pkg):
-        if not rel.lower().endswith(".md"):
+        if rel in t9_exempt_paths:
             continue
         probe = _probe_normalize(t)
         for tok, label in t9_toks.items():

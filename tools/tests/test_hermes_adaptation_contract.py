@@ -114,6 +114,26 @@ def test_phase1_t8_use_glob_does_not_match_use_global(tmp_path):
     assert not any("Cursor tool name" in m for m in rep.failed)
 
 
+def test_phase1_t9_flags_cursor_tokens_in_scripts_except_exempt_probe(tmp_path):
+    # T9 previously scanned only .md files; a Cursor token in any other
+    # shipped script escaped. The one legitimate non-md mention is the
+    # worktree-audit.sh compatibility probe, exempted by exact path.
+    pkg = tmp_path / "pkg"
+    _skill(pkg, "demo/scripts/helper.sh", "run the create-skill flow\n")
+    _skill(
+        pkg,
+        "poteto-mode/scripts/worktree-audit.sh",
+        "# probe ~/.cursor/projects and agent-transcripts\n",
+    )
+
+    rep = validate.Report()
+    validate.check_phase1(pkg, rep)
+
+    joined = "\n".join(rep.failed)
+    assert "helper.sh" in joined and "create-skill" in joined
+    assert "worktree-audit.sh" not in joined
+
+
 def test_phase1_f16_companion_missing_file_fails_loudly(tmp_path):
     # The companion check only ran when the file existed, so deleting
     # multi-phase-plan.md silently dropped the F16 lane-shape assertion.
