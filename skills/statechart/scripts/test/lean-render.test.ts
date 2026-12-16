@@ -71,7 +71,7 @@ for (const chart of chartFiles) {
     }
   });
 
-  test(`${rel} parses cleanly in mermaid 11.16.0`, async () => {
+  test(`${rel} parses cleanly in mermaid 12.3.0`, async () => {
     await mermaid.parse(text);
   });
 }
@@ -159,7 +159,7 @@ const HOSTILE_TOKENS = [
 
 const SHAPES: readonly FlowShape[] = ["box", "round", "hexagon", "circle", "stub"];
 
-test("fast-check: hostile labels across all flowchart shapes parse in mermaid 11.16.0 and render in Pele 1.13.0", async () => {
+test("fast-check: hostile labels across all flowchart shapes parse in mermaid 12.3.0 and render in Pele 1.13.0", async () => {
   const hostileString = fc
     .array(fc.oneof(fc.constantFrom(...HOSTILE_TOKENS), fc.string({ maxLength: 16 })), {
       minLength: 1,
