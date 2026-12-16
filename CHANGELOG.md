@@ -6,10 +6,12 @@ All notable changes to the pstack-hermes port tooling will be documented in this
 
 ### Fixed
 - orch lock is published atomically (fully-written staging file linked into
-  place) so the lock path never holds partial content; stale-lock takeover
-  verifies the lock instance (holder, inode, mtime) and restores - never
-  deletes - a lock recreated meanwhile, closing the two-writer takeover race
-  and the orphan-lock crash window (#443, #457).
+  place) so the lock path never holds partial content, and stale-lock
+  takeover verifies the lock instance (holder, inode, mtime) and restores -
+  never deletes - a lock recreated meanwhile, closing the blind-unlink
+  takeover race and the orphan-lock crash windows (#443, #457). A narrow
+  residual window remains when a displaced live holder's lock cannot be
+  restored within 5 s; eliminating it needs an OS-level lock primitive.
 
 ### Changed
 - statechart tooling dependencies: fast-check 4.11.0, pele 1.13.0,
