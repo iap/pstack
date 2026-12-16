@@ -3,8 +3,9 @@
 
 Green CI is not the merge gate. The repository requires all of:
 
-- every Qodo finding fixed or answered with evidence (CodeRabbit reviews are
-  owner-optional; when one ran, its findings are triaged like Qodo's);
+- every Qodo finding fixed or answered with evidence (the machine gate does
+  not prove the owner's one standing CodeRabbit review; when one ran, its
+  findings are triaged like Qodo's);
 - every review thread resolved;
 - CI green, local gates passing.
 
@@ -371,8 +372,9 @@ def evaluate(
                 problems.append(f"check failed: {name} ({conclusion})")
             continue
         if looks_like_coderabbit and app != CODERABBIT_APP:
-            # CodeRabbit reviews are owner-optional, so a missing or skipped
-            # CodeRabbit run never blocks; a run claiming the name without
+            # The machine gate does not prove the owner's standing review, so
+            # a missing or skipped CodeRabbit run never blocks here; a run
+            # claiming the name without
             # the bot's app provenance is forged and does.
             if app:
                 problems.append(

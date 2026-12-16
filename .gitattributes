@@ -4,3 +4,7 @@
 # Binaries stay byte-identical on checkout (assets/logo.png): pin the intent
 # so a future text rule cannot start rewriting them.
 *.png binary
+
+# Derived copy of tools/assets/model-panel.json (see docs/agent/layout.md):
+# linguist-generated keeps the layout cross-check honest about the mirror.
+config/models.json linguist-generated=true

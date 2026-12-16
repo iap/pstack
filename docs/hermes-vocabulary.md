@@ -66,7 +66,13 @@ This block is the canonical list of enforced tokens. Change it here first; the d
       "cloud concurrency limit",
       "`inherit-parent` or `auto`"
     ],
-    "tools/validate.py:check_phase1:t9_toks": ["create-skill"]
+    "tools/validate.py:check_phase1:t9_toks": [
+      "~/.cursor/projects",
+      "available-tools map",
+      "agent-transcripts",
+      "ls -t <",
+      "create-skill"
+    ]
   }
 }
 ```

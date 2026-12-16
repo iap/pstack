@@ -85,3 +85,19 @@ updates:
       bun-minor-patch:
         patterns: ["*"]
         update-types: ["minor", "patch"]
+
+  # package.json + bun.lock for the statechart tooling (its own lockfile,
+  # installed in CI): without this entry its dependencies updated only by
+  # hand and rotted between touches.
+  - package-ecosystem: "bun"
+    directory: "/skills/statechart/scripts"
+    schedule:
+      interval: "weekly"
+    cooldown:
+      default-days: 7
+      semver-major-days: 30
+    labels: ["tooling"]
+    groups:
+      statechart-bun-minor-patch:
+        patterns: ["*"]
+        update-types: ["minor", "patch"]

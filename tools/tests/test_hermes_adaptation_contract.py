@@ -55,6 +55,103 @@ def test_adaptation_contract_catches_cursor_tool_names_auto_and_transcript_paths
     assert "cloud workers" in joined
 
 
+def test_adaptation_contract_is_case_and_format_tolerant(tmp_path):
+    # Literal case-sensitive matching let `persona:` lowercase and the
+    # un-backticked `inherit-parent or auto` form slip through.
+    pkg = tmp_path / "pkg"
+    _skill(pkg, "no-comments/SKILL.md", "delegate_task persona: comment sicko\n")
+    _skill(pkg, "interrogate/SKILL.md", "value is inherit-parent or auto.\n")
+
+    rep = validate.Report()
+    validate.check_hermes_adaptation_contract(pkg, rep)
+
+    joined = "\n".join(rep.failed)
+    assert "persona:" in joined
+    assert "inherit-parent" in joined
+
+
+def test_adaptation_contract_scans_scripts_readme_and_config(tmp_path):
+    # The skills/**/*.md scope missed shipped scripts, README.md and config/.
+    pkg = tmp_path / "pkg"
+    _skill(pkg, "demo/scripts/helper.sh", "delegate_task persona: sneaky\n")
+    (pkg / "README.md").write_text("Fan out parallel cloud workers.\n", encoding="utf-8")
+    (pkg / "config").mkdir(parents=True)
+    (pkg / "config" / "models.json").write_text(
+        '{"roles": {"x": "parallel cloud workers"}}\n', encoding="utf-8"
+    )
+
+    rep = validate.Report()
+    validate.check_hermes_adaptation_contract(pkg, rep)
+
+    joined = "\n".join(rep.failed)
+    assert "helper.sh" in joined
+    assert "README.md" in joined
+    assert "config" in joined and "models.json" in joined
+
+
+def test_phase1_t8_t9_matching_is_case_tolerant(tmp_path):
+    pkg = tmp_path / "pkg"
+    _skill(pkg, "demo/SKILL.md", "Use Glob to find files. Run LS -T <name> here.\n")
+
+    rep = validate.Report()
+    validate.check_phase1(pkg, rep)
+
+    joined = "\n".join(rep.failed)
+    assert "Cursor tool name" in joined
+    assert "ls -t <" in joined
+
+
+def test_phase1_t8_use_glob_does_not_match_use_global(tmp_path):
+    # Substring probing FP: "Use Global settings" contains "use glob".
+    # Token probes require a left word boundary (and a right one when the
+    # token ends alphanumeric), so ordinary prose survives.
+    pkg = tmp_path / "pkg"
+    _skill(pkg, "demo/SKILL.md", "Use Global settings for this.\n")
+
+    rep = validate.Report()
+    validate.check_phase1(pkg, rep)
+
+    assert not any("Cursor tool name" in m for m in rep.failed)
+
+
+def test_phase1_t9_flags_cursor_tokens_in_scripts_except_exempt_probe(tmp_path):
+    # T9 previously scanned only .md files; a Cursor token in any other
+    # shipped script escaped. The one legitimate non-md mention is the
+    # worktree-audit.sh compatibility probe, exempted by exact path.
+    pkg = tmp_path / "pkg"
+    _skill(pkg, "demo/scripts/helper.sh", "run the create-skill flow\n")
+    _skill(
+        pkg,
+        "poteto-mode/scripts/worktree-audit.sh",
+        "# probe ~/.cursor/projects and agent-transcripts\n",
+    )
+
+    rep = validate.Report()
+    validate.check_phase1(pkg, rep)
+
+    joined = "\n".join(rep.failed)
+    assert "helper.sh" in joined and "create-skill" in joined
+    assert "worktree-audit.sh" not in joined
+
+
+def test_phase1_f16_companion_missing_file_fails_loudly(tmp_path):
+    # The companion check only ran when the file existed, so deleting
+    # multi-phase-plan.md silently dropped the F16 lane-shape assertion.
+    pkg = tmp_path / "pkg"
+    cp = pkg / "skills" / "poteto-mode" / "scripts" / "check-plan.mjs"
+    cp.parent.mkdir(parents=True, exist_ok=True)
+    cp.write_text(
+        "const LANES = /Ten lanes on `(?=[^`<>]*[^\\s`<>])[^`<>]+`"
+        " at the PR head/;\n",
+        encoding="utf-8",
+    )
+
+    rep = validate.Report()
+    validate.check_phase1(pkg, rep)
+
+    assert any("multi-phase-plan" in m and "missing" in m for m in rep.failed)
+
+
 def test_model_panel_role_shapes_are_validated(tmp_path):
     payload = {
         "roles": {

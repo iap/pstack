@@ -43,6 +43,7 @@ from bans import (  # noqa: E402
     find_violations,
     is_generated_dependency_path,
     is_package_path,
+    iter_text_files,
     stage_package_copy,
 )
 
@@ -209,6 +210,25 @@ HERMES_ADAPTATION_BANS = {
     "cloud concurrency limit": "hermes swarm sizing is worker count, not cloud concurrency",
     "`inherit-parent` or `auto`": "hermes has no Cursor-style auto selector",
 }
+
+
+def _probe_normalize(text: str) -> str:
+    """Normalize prose for ban-token probes: case-fold, drop backticks, squash
+    whitespace. Literal matching let `persona:` lowercase, the un-backticked
+    `inherit-parent or auto` form, and line-wrapped phrases slip through;
+    probes compare normalized text against normalized tokens and still
+    report the original token for the failure message."""
+    return re.sub(r"\s+", " ", text.lower().replace("`", ""))
+
+
+def _probe_matches(probe: str, normalized_token: str) -> bool:
+    """Boundary-aware substring probe: normalized tokens must not start
+    mid-word (`use glob` inside `use global` is prose, not the Cursor tool
+    name) and must not end mid-word when they end alphanumeric."""
+    pattern = r"(?<![a-z0-9])" + re.escape(normalized_token)
+    if normalized_token and normalized_token[-1].isalnum():
+        pattern += r"(?![a-z0-9])"
+    return re.search(pattern, probe) is not None
 
 
 class Report:
@@ -418,15 +438,16 @@ def check_encoding(pkg: Path, rep: Report, tracked: set[str] | None = None) -> N
                 continue
         elif suffix in TEXT_EXTS or p.name in TEXT_NAMES:
             data = p.read_bytes()
-        elif suffix == "":
-            # Extensionless shipped text (the watch-pr/statechart launchers):
-            # sniff as dist_checkout_check.is_text_file does -- a NUL byte
-            # means binary, anything else is text the gate must judge.
+        else:
+            # Unknown or extensionless suffix (.tla/.mmd/.dot/.out, the
+            # watch-pr/statechart launchers, ...): sniff as
+            # dist_checkout_check.is_text_file does -- a NUL byte means
+            # binary (assets/logo.png), anything else is text the gate
+            # must judge. A suffix allowlist silently exempted shipped
+            # text files from the encoding contract.
             data = p.read_bytes()
             if b"\x00" in data:
                 continue
-        else:
-            continue
         checked += 1
         if data.startswith(b"\xef\xbb\xbf"):
             bom_files.append(rel.as_posix())
@@ -565,7 +586,9 @@ def check_phase1(pkg: Path, rep: Report) -> None:
 
     # F16 companion: the template keeps its lane-shape sentence.
     mp = pkg / "skills" / "poteto-mode" / "playbooks" / "multi-phase-plan.md"
-    if mp.is_file():
+    if not mp.is_file():
+        rep.fail("F16: skills/poteto-mode/playbooks/multi-phase-plan.md missing")
+    else:
         mp_text = mp.read_text(encoding="utf-8")
         if "Ten lanes on" in mp_text and "at the PR head" in mp_text:
             rep.ok("F16: multi-phase-plan keeps the lane-shape sentence")
@@ -620,11 +643,11 @@ def check_phase1(pkg: Path, rep: Report) -> None:
                    "cloud_base_branch": "swarm cloud param",
                    "Use Glob": "Cursor tool name",
                    "../principle-guard-the-context-window/SKILL.md)": "relative skill link"}
-    for p in (pkg / "skills").rglob("*.md"):
-        t = p.read_text(encoding="utf-8", errors="replace")
+    for rel, t in iter_text_files(pkg):
+        probe = _probe_normalize(t)
         for tok, label in t8_patterns.items():
-            if tok in t:
-                t8_bad.append(f"{p.relative_to(pkg)}:{label}")
+            if _probe_matches(probe, _probe_normalize(tok)):
+                t8_bad.append(f"{rel}:{label}")
     sp_note = (pkg / "skills" / "why" / "references" / "source-playbook.md")
     if sp_note.is_file() and "Cursor MCP examples" not in sp_note.read_text(encoding="utf-8"):
         t8_bad.append("why/references/source-playbook.md:missing adaptation note")
@@ -640,11 +663,19 @@ def check_phase1(pkg: Path, rep: Report) -> None:
                "agent-transcripts": "Cursor transcripts dir",
                "ls -t <": "Cursor ls recipe",
                "create-skill": "Cursor skill-creation ref"}
-    for p in (pkg / "skills").rglob("*.md"):
-        t = p.read_text(encoding="utf-8", errors="replace")
+    # T9 probes every package text file, link-aware and case/format
+    # tolerant like the other probes. The single exemption is the
+    # worktree-audit.sh compatibility probe, which legitimately names the
+    # Cursor dirs to detect a legacy checkout layout; keyed by exact path
+    # so the exemption cannot hide tokens anywhere else.
+    t9_exempt_paths = {"skills/poteto-mode/scripts/worktree-audit.sh"}
+    for rel, t in iter_text_files(pkg):
+        if rel in t9_exempt_paths:
+            continue
+        probe = _probe_normalize(t)
         for tok, label in t9_toks.items():
-            if tok in t:
-                t9_bad.append(f"{p.relative_to(pkg)}:{tok} ({label})")
+            if _probe_matches(probe, _probe_normalize(tok)):
+                t9_bad.append(f"{rel}:{tok} ({label})")
     if t9_bad:
         rep.fail(f"T9: Cursor discovery tokens remain: {t9_bad}")
     else:
@@ -720,13 +751,19 @@ def check_conflict_markers(pkg: Path, rep: Report, tracked: set[str] | None = No
 
 
 def check_hermes_adaptation_contract(pkg: Path, rep: Report) -> None:
-    """Hermes-specific instruction contract checks for generated skills."""
+    """Hermes-specific instruction contract checks for generated skills.
+
+    Scope is every decodable package file (skills of any suffix, README.md,
+    NOTICE.md, config/, plugin.json) via bans.iter_text_files -- link-aware,
+    generated-dependency pruning included -- probed case/format-tolerantly.
+    The old skills/**/*.md literal scan missed scripts, README and config.
+    """
     bad = []
-    for p in (pkg / "skills").rglob("*.md"):
-        t = p.read_text(encoding="utf-8", errors="replace")
+    for rel, t in iter_text_files(pkg):
+        probe = _probe_normalize(t)
         for tok, label in HERMES_ADAPTATION_BANS.items():
-            if tok in t:
-                bad.append(f"{p.relative_to(pkg)}:{tok} ({label})")
+            if _probe_matches(probe, _probe_normalize(tok)):
+                bad.append(f"{rel}:{tok} ({label})")
     if bad:
         rep.fail(f"Hermes adaptation contract: unresolved constructs: {bad}")
     else:

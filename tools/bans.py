@@ -49,8 +49,10 @@ ROOT_TOOLING_DIRS: frozenset[str] = frozenset({"tools", "docs", ".github", ".git
 # repo tooling and must not be scanned as if it were package content. Poteto-mode
 # tooling lives under `skills/poteto-mode/scripts/` inside `skills/`; bun is the
 # sole package manager here.
+# NOTICE.md is in the allowlist because release.yml ships it in the ZIP:
+# the shipped-file definition and the scanned-file definition must agree.
 PACKAGE_TOP_LEVEL: frozenset[str] = frozenset({
-    "plugin.json", "README.md", "LICENSE",
+    "plugin.json", "README.md", "LICENSE", "NOTICE.md",
     "skills", "config", "assets",
 })
 

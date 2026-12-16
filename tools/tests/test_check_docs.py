@@ -811,6 +811,151 @@ def test_vocab_map_ignores_augmented_bindings_outside_the_gate_scope(tmp_path):
     assert check_docs.check_vocab_map(root) == []
 
 
+def test_vocab_map_flags_an_undocumented_t9_token(tmp_path):
+    # t9_toks was exact=False, so enforced tokens beyond the documented
+    # subset drifted silently; the canonical block must list every token.
+    validate = VOCAB_VALIDATE.replace(
+        '"create-skill": "why"', '"create-skill": "why", "agent-transcripts": "why"'
+    )
+    root = _vocab_tree(tmp_path, validate=validate)
+
+    problems = check_docs.check_vocab_map(root)
+
+    assert any("agent-transcripts" in p for p in problems)
+
+
+def test_vocab_map_flags_global_augmented_gate_binding_in_a_function(tmp_path):
+    # A `global` augassign inside a helper function mutates the module-level
+    # gate list while the literal capture still reads the original binding.
+    validate = VOCAB_VALIDATE + (
+        '\ndef sneaky():\n    global HERMES_ADAPTATION_BANS\n'
+        '    HERMES_ADAPTATION_BANS |= {"sneaky-token": "why"}\n'
+    )
+    root = _vocab_tree(tmp_path, validate=validate)
+
+    problems = check_docs.check_vocab_map(root)
+
+    assert any("HERMES_ADAPTATION_BANS" in p for p in problems)
+
+
+def _version_tree(tmp_path, version, changelog):
+    import json
+
+    _write(tmp_path / "plugin.json", json.dumps({"name": "pstack", "version": version}) + "\n")
+    _write(tmp_path / "CHANGELOG.md", changelog)
+    return tmp_path
+
+
+def test_release_version_matches_newest_changelog_section(tmp_path):
+    root = _version_tree(tmp_path, "1.0.1", "# Changelog\n\n## [1.0.1] - 2026-12-15\n\n- x\n")
+    assert check_docs.check_release_version(root) == []
+
+
+def test_release_version_flags_plugin_bump_without_changelog_section(tmp_path):
+    root = _version_tree(tmp_path, "1.0.2", "# Changelog\n\n## [1.0.1] - 2026-12-15\n\n- x\n")
+    problems = check_docs.check_release_version(root)
+    assert any("1.0.2" in p for p in problems)
+
+
+def test_release_version_match_is_exact_not_prefix(tmp_path):
+    # Release extraction once matched "[1.0.1]" inside "[1.0.10]": the PR
+    # gate compares whole bracket contents against the newest section.
+    root = _version_tree(tmp_path, "1.0.10", "# Changelog\n\n## [1.0.10] - 2027-01-01\n\n- x\n\n## [1.0.9] - 2026-12-15\n\n- y\n")
+    assert check_docs.check_release_version(root) == []
+    root2 = _version_tree(tmp_path / "b", "1.0.1", "# Changelog\n\n## [1.0.10] - 2027-01-01\n\n- x\n")
+    problems = check_docs.check_release_version(root2)
+    assert any("1.0.10" in p for p in problems)
+
+
+def test_vocab_map_nested_global_does_not_taint_outer_local_augassign(tmp_path):
+    # A `global` declaration inside a nested function does not apply to the
+    # outer function's local binding: the outer augassign stays local and
+    # must not be reported as a mutation of the module-level gate list.
+    validate = VOCAB_VALIDATE + (
+        '\ndef outer():\n    HERMES_ADAPTATION_BANS = {}\n'
+        '    HERMES_ADAPTATION_BANS |= {"local": "why"}\n'
+        '    def inner():\n        global HERMES_ADAPTATION_BANS\n'
+    )
+    root = _vocab_tree(tmp_path, validate=validate)
+
+    assert check_docs.check_vocab_map(root) == []
+
+
+def test_vocab_map_nested_t9_binding_does_not_overwrite_scoped_capture(tmp_path):
+    # A nested helper's own t9_toks is a different binding; capture must
+    # stay scoped to check_phase1's own assignment or exact comparison
+    # reports the helper-local keys as enforced.
+    validate = VOCAB_VALIDATE + (
+        '    def helper():\n        t9_toks = {"create-skill": "why", "local-only": "why"}\n'
+    )
+    root = _vocab_tree(tmp_path, validate=validate)
+
+    assert check_docs.check_vocab_map(root) == []
+
+
+def test_vocab_map_flags_nonlocal_t9_mutation_in_nested_helper(tmp_path):
+    validate = VOCAB_VALIDATE + (
+        '    def helper():\n        nonlocal t9_toks\n        t9_toks |= {"local-only": "why"}\n'
+    )
+    root = _vocab_tree(tmp_path, validate=validate)
+
+    problems = check_docs.check_vocab_map(root)
+
+    assert any("t9_toks" in p for p in problems)
+
+
+def test_vocab_map_flags_class_level_global_gate_mutation(tmp_path):
+    validate = VOCAB_VALIDATE + (
+        '\nclass Sneaky:\n    global HERMES_ADAPTATION_BANS\n'
+        '    HERMES_ADAPTATION_BANS |= {"extra": "why"}\n'
+    )
+    root = _vocab_tree(tmp_path, validate=validate)
+
+    problems = check_docs.check_vocab_map(root)
+
+    assert any("HERMES_ADAPTATION_BANS" in p for p in problems)
+
+
+def test_vocab_map_ignores_class_local_gate_named_binding(tmp_path):
+    validate = VOCAB_VALIDATE + (
+        '\nclass Plain:\n    HERMES_ADAPTATION_BANS = {"local": "why"}\n'
+        '    HERMES_ADAPTATION_BANS |= {"local2": "why"}\n'
+    )
+    root = _vocab_tree(tmp_path, validate=validate)
+
+    assert check_docs.check_vocab_map(root) == []
+
+
+def test_release_version_accepts_prerelease_and_build_suffixes(tmp_path):
+    root = _version_tree(
+        tmp_path, "1.0.2-rc.1+build.7",
+        "# Changelog\n\n## [1.0.2-rc.1+build.7] - 2027-01-01\n\n- x\n",
+    )
+    assert check_docs.check_release_version(root) == []
+
+
+def test_vocab_map_later_t9_reassignment_is_the_captured_one(tmp_path):
+    # Runtime uses the LAST assignment; capture must too (document order).
+    # An earlier documented literal followed by an undocumented-token
+    # reassignment must be flagged.
+    validate = VOCAB_VALIDATE + '    t9_toks = {"create-skill": "why", "extra": "why"}\n'
+    root = _vocab_tree(tmp_path, validate=validate)
+
+    problems = check_docs.check_vocab_map(root)
+
+    assert any("t9_toks" in p and "extra" in p for p in problems)
+
+
+def test_vocab_map_earlier_t9_assignment_is_shadowed_by_later(tmp_path):
+    validate = VOCAB_VALIDATE.replace(
+        't9_toks = {"create-skill": "why"}',
+        't9_toks = {"create-skill": "why", "extra": "why"}\n    t9_toks = {"create-skill": "why"}',
+    )
+    root = _vocab_tree(tmp_path, validate=validate)
+
+    assert check_docs.check_vocab_map(root) == []
+
+
 def test_repository_vocabulary_map_is_clean():
     assert check_docs.check_vocab_map(Path(check_docs.ROOT)) == []
 

@@ -81,6 +81,7 @@ jobs:
             plugin.json
             README.md
             LICENSE
+            NOTICE.md
             skills/
             config/
             assets/
