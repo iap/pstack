@@ -412,7 +412,11 @@ async function acquireLock(
     try {
       await link(staged, path);
     } finally {
-      await rm(staged, { force: true });
+      // Best effort: once link published the lock, a staging-cleanup
+      // failure must not reject the acquisition (the caller would hold a
+      // lock with no release callback). The staging name is unique and
+      // harmless if it survives.
+      await rm(staged, { force: true }).catch(() => {});
     }
   };
 

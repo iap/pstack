@@ -602,6 +602,22 @@ describe("Store", () => {
     expect(leftovers).toEqual([".orch.lock"]);
   });
 
+  it("leaves no lock temp files after a successful acquire", async () => {
+    const { directory, store: init } = await initializedStore();
+    await init.close();
+
+    const store = useStore(directory);
+    await store.units.add({ id: "u1", track: "build" });
+    const during = (await readdir(directory)).filter((name) =>
+      name.startsWith(".orch.lock")
+    );
+    expect(during).toEqual([".orch.lock"]);
+    await store.close();
+    expect(
+      (await readdir(directory)).filter((name) => name.startsWith(".orch.lock"))
+    ).toEqual([]);
+  });
+
   it("runs exactly one holder when two writers race a stale lock", async () => {
     const { directory } = await initializedStore();
     const exited = Bun.spawn([process.execPath, "-e", "process.exit(0)"]);
