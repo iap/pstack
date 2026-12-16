@@ -109,6 +109,33 @@ def test_split_needle_in_utf16_binary_is_flagged(tmp_path):
     assert any("hidden16.dat" in v and "tailscale.com/install.sh" in v for v in violations)
 
 
+def test_split_needle_in_mostly_utf8_binary_is_flagged(tmp_path):
+    # Binary branch must also squash-probe replacement-decoded UTF-8:
+    # one invalid byte fails strict decoding, but the split needle in
+    # the decodable region is still the banned construct.
+    skills = tmp_path / "skills"
+    skills.mkdir()
+    (skills / "mostly.dat").write_bytes(b"tailscale.com/\ninstall.sh\xff")
+
+    violations = bans.find_violations(tmp_path)
+
+    assert any("mostly.dat" in v and "tailscale.com/install.sh" in v for v in violations)
+
+
+def test_split_needle_utf16_with_trailing_invalid_byte_is_flagged(tmp_path):
+    # Odd trailing byte makes strict UTF-16 decoding fail wholesale;
+    # replacement decoding preserves the decodable needle region.
+    skills = tmp_path / "skills"
+    skills.mkdir()
+    (skills / "odd16.dat").write_bytes(
+        "tailscale.com/\ninstall.sh".encode("utf-16") + b"\xff"
+    )
+
+    violations = bans.find_violations(tmp_path)
+
+    assert any("odd16.dat" in v and "tailscale.com/install.sh" in v for v in violations)
+
+
 def test_needle_split_across_newline_is_flagged(tmp_path):
     skills = tmp_path / "skills"
     skills.mkdir()

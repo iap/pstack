@@ -111,6 +111,25 @@ def test_stale_subdirectory_path_with_relative_prefixes_fails(tmp_path):
         assert any("pstack" in item for item in problems), text
 
 
+def test_stale_path_install_location_paths_not_flagged(tmp_path):
+    # Installed-package locations legitimately contain pstack/skills/ as
+    # a later path component; the relative-prefix widening must not
+    # regress into flagging them (the base lookbehind excluded / and \).
+    for text in (
+        "plugins live under $HERMES_HOME/plugins/pstack/skills/example/\n",
+        "plugins live under %LOCALAPPDATA%\\hermes\\plugins\\pstack\\skills\\example\\\n",
+    ):
+        _write(tmp_path / "AGENTS.md", text)
+        problems = check_docs.check_stale_paths(tmp_path)
+        assert not any("pstack/skills" in item or "pstack\\skills" in item for item in problems), text
+
+
+def test_readme_link_angle_bracket_destination(tmp_path):
+    _write(tmp_path / "LICENSE", "MIT\n")
+    _write(tmp_path / "README.md", "[license](<LICENSE>)\n")
+    assert check_docs.check_readme_links(tmp_path) == []
+
+
 def test_stale_subdirectory_install_route_in_readme_fails(tmp_path):
     _write(
         tmp_path / "README.md",

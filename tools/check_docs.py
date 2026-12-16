@@ -68,11 +68,11 @@ PATH_CELL_RE = re.compile(r"^\|\s*(?P<paths>(?:`[^`]+`[,\s]*)+)\|\s*(?P<kind>[^|
 BACKTICK_PATH_RE = re.compile(r"`([^`]+)`")
 WORKFLOW_TOKEN_RE = re.compile(r"`([A-Za-z0-9_.-]+\.ya?ml)`")
 STALE_PATH_RE = re.compile(
-    r"(?<![\w.-])(?:\.{1,2}/)?pstack/(?:skills|config|assets|agents|docs)/"
+    r"(?<![\w.\-/\\])(?:\.{1,2}/)?pstack/(?:skills|config|assets|agents|docs)/"
     r"|pstack/(?:plugin\.json|README\.md|\.gitattributes)"
     r"|\$PWD/pstack"
     r"|pwd\)/pstack"
-    r"|(?<![\w.-])(?:\.{1,2}[\\/])?pstack[\\](?:skills|config|assets|agents|docs)[\\]"
+    r"|(?<![\w.\-/\\])(?:\.{1,2}[\\/])?pstack[\\](?:skills|config|assets|agents|docs)[\\]"
 )
 GENERATED_KINDS = frozenset({"generated", "copied", "derived copy"})
 HAND_WRITTEN_KINDS = frozenset({"hand-written"})
@@ -98,7 +98,7 @@ LEGACY_TOKEN_BOUNDARIES = " \t\r\n`'\"(=<>[]{};,!#|*_~"
 LEGACY_NAME_CONTINUATIONS = frozenset(
     "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_-."
 )
-BARE_PACKAGE_RE = re.compile(r"(?<![\w.-])(?:\.{1,2}/)?pstack/(?=\s|$|`)")
+BARE_PACKAGE_RE = re.compile(r"(?<![\w.\-/\\])(?:\.{1,2}/)?pstack/(?=\s|$|`)")
 CONTRACT_DOCS = frozenset({"AGENTS.md", "CONTRIBUTING.md"})
 ZIP_SOURCE_RE = re.compile(r'zip -r pstack-"\$\{TAG_NAME\}"\.zip (?P<paths>[^\n;]+)')
 STAGE_DOC = "docs/agent/convert-adapt.md"
@@ -228,6 +228,8 @@ def check_router_links(root: Path = ROOT) -> list[str]:
             problems.append(f"{rel}: missing router doc")
             continue
         for target in LINK_RE.findall(_read(doc)):
+            if target.startswith("<") and target.endswith(">"):
+                target = target[1:-1]  # CommonMark angle-bracket destination
             if target.startswith(("http://", "https://", "mailto:", "#")):
                 continue
             resolved = (doc.parent / target.split("#", 1)[0]).resolve()
@@ -244,6 +246,8 @@ def check_readme_links(root: Path = ROOT) -> list[str]:
         return ["README.md: missing (cannot check links)"]
     problems: list[str] = []
     for target in LINK_RE.findall(_read(doc)):
+        if target.startswith("<") and target.endswith(">"):
+            target = target[1:-1]  # CommonMark angle-bracket destination
         if target.startswith(("http://", "https://", "mailto:", "#")):
             continue
         path_part = target.split("#", 1)[0].split("?", 1)[0]

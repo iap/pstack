@@ -1143,12 +1143,15 @@ def find_violations(pkg: Path) -> list[str]:
             # contiguous byte sequence in any encoding. Decode UTF-16
             # (BOM-aware, then both byte orders) and run the same squash
             # probe the text path uses.
-            decoded_forms: list[str] = []
-            for enc in ("utf-16", "utf-16-le", "utf-16-be"):
-                try:
-                    decoded_forms.append(data.decode(enc))
-                except (UnicodeDecodeError, ValueError):
-                    continue
+            # Replacement decoding everywhere: strict decoding discards
+            # the whole buffer over one malformed byte (a trailing \xff
+            # escaping an odd-length UTF-16 needle, or one invalid byte
+            # in mostly-UTF-8 text), while the decodable region still
+            # carries the banned construct.
+            decoded_forms = [
+                data.decode(enc, errors="replace")
+                for enc in ("utf-8", "utf-16", "utf-16-le", "utf-16-be")
+            ]
             squashed_forms = [_SQUASH_RE.sub("", form) for form in decoded_forms]
             for needle, why in SECURITY_BANS:
                 if needle in reported:
