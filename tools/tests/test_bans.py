@@ -699,23 +699,23 @@ def test_stage_package_copy_preserves_top_level_dir_symlink_type(tmp_path):
     (pkg / "skills" / "ok").mkdir(parents=True)
     (pkg / "skills" / "ok" / "SKILL.md").write_text("x", encoding="utf-8")
     (pkg / "plugin.json").write_text("{}", encoding="utf-8")
-    # assets sorts before skills: the target is absent when the link is
+    # config sorts before skills: the target is absent when the link is
     # created, so staging passes target_is_directory=entry.is_dir()
     # explicitly. The target is built with native separators; whether the
     # staged link traverses is asserted when the platform allows it.
     native_target = str(Path("skills", "ok"))
     try:
-        (pkg / "assets").symlink_to(native_target, target_is_directory=True)
+        (pkg / "config").symlink_to(native_target, target_is_directory=True)
     except OSError:
         pytest.skip("symlink creation not permitted on this host")
     dest = tmp_path / "staged"
 
     bans.stage_package_copy(pkg, dest)
 
-    staged = dest / "assets"
+    staged = dest / "config"
     assert staged.is_symlink()
     assert os.readlink(staged) == native_target
-    if (pkg / "assets").is_dir():
+    if (pkg / "config").is_dir():
         assert (staged / "SKILL.md").read_text(encoding="utf-8") == "x"
 
 
@@ -840,20 +840,20 @@ def test_stage_package_copy_reads_skill_through_nested_dir_link(tmp_path):
     (pkg / "skills" / "ok").mkdir(parents=True)
     (pkg / "skills" / "ok" / "SKILL.md").write_text("skill-bytes", encoding="utf-8")
     (pkg / "plugin.json").write_text("{}", encoding="utf-8")
-    assets = pkg / "assets"
-    assets.mkdir()
+    config = pkg / "config"
+    config.mkdir()
     native_target = str(Path("..", "skills"))
     try:
-        (assets / "shared").symlink_to(native_target, target_is_directory=True)
+        (config / "shared").symlink_to(native_target, target_is_directory=True)
     except OSError:
         pytest.skip("symlink creation not permitted on this host")
-    if not (assets / "shared").is_dir():
+    if not (config / "shared").is_dir():
         pytest.skip("nested dir link does not traverse on this host/platform")
     dest = tmp_path / "staged"
 
     bans.stage_package_copy(pkg, dest)
 
-    assert (dest / "assets" / "shared" / "ok" / "SKILL.md").read_text(encoding="utf-8") == "skill-bytes"
+    assert (dest / "config" / "shared" / "ok" / "SKILL.md").read_text(encoding="utf-8") == "skill-bytes"
 
 
 @pytest.mark.skipif(sys.platform != "win32", reason="junctions are Windows-only")

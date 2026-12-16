@@ -323,7 +323,7 @@ def test_path_length_gate_counts_utf16_units_not_code_points():
 
 
 def test_path_length_gate_flags_untracked_zip_root_file(tmp_path):
-    deep = tmp_path / "assets" / ("c" * 95)
+    deep = tmp_path / "config" / ("c" * 95)
     deep.mkdir(parents=True)
     (deep / "f.txt").write_text("x\n")
 
@@ -331,7 +331,7 @@ def test_path_length_gate_flags_untracked_zip_root_file(tmp_path):
     validate.check_path_lengths(tmp_path, rep, tracked=set())
 
     assert rep.failed
-    assert any("assets/" in m for m in rep.failed)
+    assert any("config/" in m for m in rep.failed)
 
 
 def test_path_length_gate_covers_tracked_docs_paths():
