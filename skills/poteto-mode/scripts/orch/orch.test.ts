@@ -6,9 +6,10 @@ import {
   readFile,
   readdir,
   rm,
+  utimes,
   writeFile,
 } from "node:fs/promises";
-import { realpathSync } from "node:fs";
+import { realpathSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { delimiter, join } from "node:path";
 import {
@@ -540,6 +541,75 @@ describe("Store", () => {
     expect(stolen).toEqual([String(process.pid)]);
     await forced.close();
     expect(await readdir(directory)).not.toContain(".orch.lock");
+  });
+
+  it("never steals a fresh lock recreated during stale takeover", async () => {
+    // Interleaving hook: onStaleLock runs after the stale holder was read
+    // and before the takeover mutates the path. A concurrent contender's
+    // fresh lock appearing here must survive: blind unlink-then-create
+    // would steal it and let two holders proceed.
+    const { directory } = await initializedStore();
+    const exited = Bun.spawn([process.execPath, "-e", "process.exit(0)"]);
+    await exited.exited;
+    const lock = join(directory, ".orch.lock");
+    await writeFile(lock, `${exited.pid}\n`);
+
+    const contender = useStore(directory, {
+      onStaleLock: () => {
+        // Synchronous recreation, exactly between read and takeover.
+        writeFileSync(lock, `${process.pid}\n`);
+      },
+    });
+    await expect(
+      contender.units.add({ id: "u1", track: "build" })
+    ).rejects.toThrow(`store lock held by pid ${process.pid}`);
+    expect((await readFile(lock, "utf8")).trim()).toBe(String(process.pid));
+  });
+
+  it("runs exactly one holder when two writers race a stale lock", async () => {
+    const { directory } = await initializedStore();
+    const exited = Bun.spawn([process.execPath, "-e", "process.exit(0)"]);
+    await exited.exited;
+    await writeFile(join(directory, ".orch.lock"), `${exited.pid}\n`);
+
+    const results = await Promise.allSettled([
+      useStore(directory).units.add({ id: "a", track: "build" }),
+      useStore(directory).units.add({ id: "b", track: "build" }),
+    ]);
+    const fulfilled = results.filter((r) => r.status === "fulfilled");
+    expect(fulfilled).toHaveLength(1);
+  });
+
+  it("recovers an orphaned empty lock after the grace window", async () => {
+    // Crash window: a holder that died between creating the lock file and
+    // writing its pid leaves an empty holder that is never dead. After a
+    // grace window (a live creator writes within microseconds) it is
+    // recoverable instead of wedging every writer.
+    const { directory } = await initializedStore();
+    const lock = join(directory, ".orch.lock");
+    await writeFile(lock, "");
+    const old = new Date(Date.now() - 60_000);
+    await utimes(lock, old, old);
+
+    const stale: string[] = [];
+    const recovered = useStore(directory, {
+      onStaleLock: (holder) => stale.push(holder),
+    });
+    expect(
+      await recovered.units.add({ id: "u1", track: "build" })
+    ).toMatchObject({ id: "u1" });
+    expect(stale).toEqual(["unknown"]);
+    await recovered.close();
+  });
+
+  it("keeps a fresh empty lock held (live creator mid-write)", async () => {
+    const { directory, store } = await initializedStore();
+    await store.close();
+    await writeFile(join(directory, ".orch.lock"), "");
+
+    await expect(
+      useStore(directory).units.add({ id: "u1", track: "build" })
+    ).rejects.toThrow("store lock held by pid unknown");
   });
 
   it("parks gates, stores standing orders, and renders status", async () => {
