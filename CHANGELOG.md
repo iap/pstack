@@ -14,7 +14,42 @@ All notable changes to the pstack-hermes port tooling will be documented in this
   suffixes instead of exempting 327 shipped text files; adaptation/T8/T9
   probes are case/format tolerant, boundary-aware, and cover all package
   text; the VOCAB-MAP lists every enforced T9 token exactly; and
-  `plugin.json`↔`CHANGELOG.md` version agreement is gated at PR time.
+  `plugin.json`↔`CHANGELOG.md` version agreement is gated at PR time (#446).
+- Tool subprocesses fail closed on timeouts and inherited Git environment
+  overrides (#444); spawned `gh`/`git`/`bun install` children are capped
+  with timeouts across poteto-mode and the Dependabot batch tooling
+  (#428, #436, #437).
+- `watch-pr` fallback GraphQL rollup rejects forks when ordering the stack
+  (#430); `orch` resolves the frontier from the open stack (#424) and
+  hardens BOM/prototype handling with F-publish regression tests (#433).
+- Scanner covers tracked `node_modules` content, binary needles, and
+  escaping file links; layout SSOT drift corrected (#418).
+- Dependabot batch cleanup fails loudly when it cannot restore state
+  (#429, #431) and removes squash-added paths on conflict (#419);
+  `setup-pstack` inherit-parent handling aligned with the delegation
+  model (#417).
+
+### Changed
+- CI now gates the package with `hermes plugins doctor` (#427); the
+  release workflow's tag gate is hardened and releases are serialized
+  (#414).
+- `hermes-agent.md` harness doc renamed to `hermes-platform.md` (#422);
+  Dependabot drops default keys and syncs policy docs (#420), weekly
+  batch updated (#439).
+
+### Documentation
+- Bot-review instructions made consistent (one-Bot-2-trigger rule)
+  (#432, #434) and kept generic in shipped skills (#435); pre-merge and
+  merge instructions aligned with a hardened merge gate (#438).
+- The inherit-parent route is stated in full with safe lookups
+  (#425, #426); shipped-surface and model-panel source claims corrected
+  (#416); graphite-removal residuals finished in docs and `NOTICE.md`
+  (#415).
+
+Known installation issue (carried over from [1.0.0]): on affected Hermes
+builds, default install-time scanning blocks fresh community-source
+installs (#399) - see the README Install section for the temporary
+trusted-source workaround.
 
 ## [1.0.0] - 2026-12-12
 
