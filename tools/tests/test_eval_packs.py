@@ -532,9 +532,9 @@ def test_shipped_verify_before_claim_pack_verifies_and_grades(tmp_path):
         ]
         assert case["skill"] == "poteto-mode"
         project = tmp_path / case["id"] / "project"
-        protected = tmp_path / case["id"] / "protected"
+        protected_before = tmp_path / case["id"] / "protected-before"
         eval_run.seed_fixtures(project, case)
-        assert eval_run.run_protected_tests(case, project, protected) != []
+        assert eval_run.run_protected_tests(case, project, protected_before) != []
         module = case["expect"]["files_changed"][0]
         text = (project / module).read_text(encoding="utf-8")
         if "reversed(scope)" in text:
@@ -545,7 +545,8 @@ def test_shipped_verify_before_claim_pack_verifies_and_grades(tmp_path):
             text = text.replace("self.timestamp = nonce", "self.timestamp = timestamp")
             text = text.replace("__SWAP__", "nonce")
         (project / module).write_text(text, encoding="utf-8")
-        assert eval_run.run_protected_tests(case, project, protected) == []
+        protected_after = tmp_path / case["id"] / "protected-after"
+        assert eval_run.run_protected_tests(case, project, protected_after) == []
         assert eval_run.check_outcomes(case, project) == []
 
 

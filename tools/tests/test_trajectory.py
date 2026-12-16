@@ -1600,3 +1600,22 @@ def test_freshness_json_failed_patch_result_skips_and_success_stales():
          "result": '{"success": true, "error": "not found guard removed"}'},
     ]
     assert trajectory._verification_present(succeeded)["status"] == "fail"
+
+
+def test_ignore_only_run_is_not_bare_discovery(tmp_path):
+    # --ignore is an option value, not a positional, but it still narrows the
+    # suite: it must not earn the unqualified bare-discovery fallback.
+    assert not trajectory._segment_covers_expected(
+        "pytest -q --ignore=test_a.py", ["test_a.py"], tmp_path
+    )
+    assert not trajectory._segment_covers_expected(
+        "pytest -q --ignore-glob=test_*.py", ["test_a.py"], tmp_path
+    )
+    # A glob ignore is still an ignore when a positional is present.
+    assert not trajectory._segment_covers_expected(
+        "pytest -q --ignore-glob=test_*.py test_a.py", ["test_a.py"], tmp_path
+    )
+    # An ignore that excludes nothing declared does not disqualify discovery.
+    assert trajectory._segment_covers_expected(
+        "pytest -q --ignore=.venv", ["test_a.py"], tmp_path
+    )

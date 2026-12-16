@@ -38,6 +38,7 @@ import os
 import re
 import sqlite3
 import unicodedata
+from fnmatch import fnmatchcase
 from pathlib import Path
 
 READ_TOOLS = {"read_file"}
@@ -526,7 +527,7 @@ def _parse_test_segment(segment: str):
     Positional paths are resolved against the credited call's effective working directory
     (workdir arg, else the fixture project) and compared with the declared fixture paths;
     a slashless token matches by basename only under the project-cwd assumption.
-    Bare discovery (no positionals, no narrowing options, no foreign workdir) covers the whole suite.
+    Bare discovery (no positionals, no narrowing options, no --ignore values, no foreign workdir) covers the whole suite.
 
     Path case is preserved in positional tokens so that comparison against filesystem paths
     remains accurate on case-insensitive systems (macOS).
@@ -677,7 +678,7 @@ def _segment_covers_expected(
     fixture *project*) and compared with the declared fixture paths;
     a slashless token matches by basename only under the project-cwd
     assumption. Bare discovery (no positionals, no narrowing options,
-    no foreign workdir) covers the whole suite.
+    no --ignore values, no foreign workdir) covers the whole suite.
     """
     positionals, narrowing, ignore_values = _parse_test_segment(segment)
     workdir_path = Path(workdir) if workdir else None
@@ -696,6 +697,12 @@ def _segment_covers_expected(
                 os.path.normcase(core) == full_norm
                 or core.lower() == base_name.lower()
                 or core.lower().endswith("/" + base_name.lower())
+            ):
+                return True
+            # --ignore-glob values are globs: match them as such so an
+            # ignored declared test cannot be credited by a positional.
+            if fnmatchcase(full.lower(), core.lower()) or fnmatchcase(
+                base_name.lower(), core.lower()
             ):
                 return True
             if (
@@ -747,6 +754,8 @@ def _segment_covers_expected(
 
     if all(covers(name) for name in expected):
         return True
+    if any(ignored(name) for name in expected):
+        return False
     if narrowing or positionals:
         return False
     if workdir_path is not None and project is not None:

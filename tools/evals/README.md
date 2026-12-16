@@ -66,6 +66,12 @@ The skill arm registers a per-run copy of `skills/` inside the isolated
 baseline arms prune both paths from the copied config. A live run that edits a
 skill edits the copy — `git status` should stay clean after a sweep.
 
+The child process inherits only `run.ENV_ALLOWLIST` (OS/runtime, locale and
+proxy variables), never the operator's other ambient credentials. Provider
+configuration comes from the seeded home (`config.yaml`/`.env`/`auth.json`).
+Grading reads a post-run SQLite snapshot of the session DB, and the protected
+test tree is created in a private temp dir only after the run.
+
 ## Offline / tool-restricted arm
 
 `--arm offline` runs `hermes -z` with `-t file,todo,clarify`, which removes the
@@ -147,8 +153,8 @@ thing.
 
 ## Optional process gates
 
-A golden case can also grade what the agent **did**, using the isolated run's
-session record (`$HERMES_HOME/state.db`):
+A golden case can also grade what the agent **did**, using a post-run SQLite
+snapshot of the isolated run's session record (`$HERMES_HOME/state.db`):
 
 ```json
 {
@@ -173,7 +179,7 @@ session record (`$HERMES_HOME/state.db`):
   `verify_tests`, the credited run must cover **all** declared files
   (whole path/basename/nodeid tokens; option values such as `--ignore`
   never count), or be an unfiltered discovery run (no path operands, no
-  `-k`/`-m`/`--lf`-style selectors) in the fixture project; naming only
+  `-k`/`-m`/`--lf`/`--ignore`-style selectors) in the fixture project; naming only
   other tests fails. A `patch`/`write_file`
   after the credited run likewise fails (the run predates the final tree);
   an ambiguous later write (`execute_code`, terminal redirect/`tee`/`sed -i`)
