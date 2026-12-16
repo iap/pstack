@@ -3,12 +3,14 @@ import { randomUUID } from "node:crypto";
 import type { Dirent } from "node:fs";
 import {
   access,
+  link,
   mkdir,
   open,
   readFile,
   readdir,
   rename,
   rm,
+  stat,
   unlink,
   writeFile,
 } from "node:fs/promises";
@@ -388,52 +390,134 @@ function holderIsDead(holder: string): boolean {
   }
 }
 
+// Legacy empty/unparseable holders (old writers created the lock before
+// writing it) are recoverable only after this grace; new writers publish a
+// fully-written lock atomically, so they can never leave an empty one.
+const EMPTY_HOLDER_GRACE_MS = 10_000;
+const TAKEOVER_ATTEMPTS = 3;
+const RESTORE_TIMEOUT_MS = 5_000;
+
 async function acquireLock(
   store: string,
   options: OpenStoreOptions
 ): Promise<() => Promise<void>> {
   const path = join(store, LOCK_FILE);
   const pid = String(process.pid);
+  // Publish a fully-written lock atomically: the lock path only ever holds
+  // complete content (link is exclusive and never exposes a partial file),
+  // and the uniquely-named staging file is the only thing cleanup touches.
   const create = async (): Promise<void> => {
-    const handle = await open(path, "wx");
-    await handle.writeFile(`${pid}\n`);
-    await handle.close();
-  };
-
-  const takeOver = async (): Promise<void> => {
-    await unlink(path);
+    const staged = `${path}.${pid}.${randomUUID()}.tmp`;
     try {
-      await create();
-    } catch (retryError) {
-      if (errorCode(retryError) === "EEXIST") {
-        const retryHolder =
-          (await readFile(path, "utf8")).trim() || "unknown";
-        throw new UserError(`store lock held by pid ${retryHolder}`);
-      }
-      throw retryError;
+      await writeFile(staged, `${pid}\n`, { flag: "wx" });
+      await link(staged, path);
+    } finally {
+      // Best effort: once link published the lock, a staging-cleanup
+      // failure must not reject the acquisition (the caller would hold a
+      // lock with no release callback). The staging name is unique and
+      // harmless if it survives.
+      await rm(staged, { force: true }).catch(() => {});
     }
   };
 
-  try {
-    await create();
-  } catch (error) {
-    if (errorCode(error) !== "EEXIST") {
-      throw error;
-    }
+  interface LockInstance {
+    readonly holder: string;
+    readonly ino?: number;
+    readonly mtimeMs?: number;
+  }
+
+  const lockState = async (): Promise<LockInstance & { stale: boolean }> => {
     let holder = "unknown";
+    let ino: number;
+    let mtimeMs: number;
     try {
       holder = (await readFile(path, "utf8")).trim() || "unknown";
+      const info = await stat(path);
+      ino = Number(info.ino);
+      mtimeMs = info.mtimeMs;
     } catch {
-      holder = "unknown";
+      return { holder, stale: false };
     }
-    if (holderIsDead(holder)) {
-      options.onStaleLock?.(holder);
-      await takeOver();
-    } else if (options.force) {
-      options.onLockStolen?.(holder);
-      await takeOver();
-    } else {
-      throw new UserError(`store lock held by pid ${holder}`);
+    const stale =
+      holderIsDead(holder) ||
+      (holder === "unknown" && Date.now() - mtimeMs > EMPTY_HOLDER_GRACE_MS);
+    return { holder, stale, ino, mtimeMs };
+  };
+
+  // Takes over only the lock *instance* judged stale/stolen: the file is
+  // parked under a unique name first (one contender wins the rename), then
+  // its inode is verified against the recorded one. A lock recreated
+  // meanwhile (possibly with identical text) is put back with link() - which
+  // never overwrites - and reported as held; a live lock's file is never
+  // deleted, so a loser can neither steal nor erase the winner's lock.
+  const takeOver = async (
+    expected: LockInstance
+  ): Promise<"retry" | "done"> => {
+    const parked = `${path}.takeover.${pid}.${randomUUID()}`;
+    try {
+      await rename(path, parked);
+    } catch (error) {
+      if (errorCode(error) === "ENOENT") {
+        return "retry"; // someone else parked it; re-evaluate from create()
+      }
+      throw error;
+    }
+    let parkedHolder = "unknown";
+    let parkedIno: number | undefined;
+    let parkedMtime: number | undefined;
+    try {
+      parkedHolder = (await readFile(parked, "utf8")).trim() || "unknown";
+      const parkedInfo = await stat(parked);
+      parkedIno = Number(parkedInfo.ino);
+      parkedMtime = parkedInfo.mtimeMs;
+    } catch {
+      parkedHolder = "unknown";
+    }
+    const sameInstance =
+      parkedHolder === expected.holder &&
+      (expected.ino === undefined || parkedIno === expected.ino) &&
+      (expected.mtimeMs === undefined || parkedMtime === expected.mtimeMs);
+    if (sameInstance) {
+      await rm(parked, { force: true });
+      return "done";
+    }
+    const deadline = Date.now() + RESTORE_TIMEOUT_MS;
+    for (;;) {
+      try {
+        await link(parked, path);
+        await rm(parked, { force: true });
+        break;
+      } catch (error) {
+        if (errorCode(error) !== "EEXIST" || Date.now() > deadline) {
+          throw new UserError(
+            `store lock held by pid ${parkedHolder}; a displaced lock could not be restored (kept at ${basename(parked)})`
+          );
+        }
+        await new Promise((resolve) => setTimeout(resolve, 10));
+      }
+    }
+    throw new UserError(`store lock held by pid ${parkedHolder}`);
+  };
+
+  for (let attempt = 0; ; attempt += 1) {
+    try {
+      await create();
+      break;
+    } catch (error) {
+      if (errorCode(error) !== "EEXIST") {
+        throw error;
+      }
+      const state = await lockState();
+      if ((state.stale || options.force) && attempt < TAKEOVER_ATTEMPTS) {
+        if (state.stale) {
+          options.onStaleLock?.(state.holder);
+        } else {
+          options.onLockStolen?.(state.holder);
+        }
+        await takeOver(state);
+        continue;
+      }
+      throw new UserError(`store lock held by pid ${state.holder}`);
     }
   }
 
