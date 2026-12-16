@@ -408,8 +408,8 @@ async function acquireLock(
   // and the uniquely-named staging file is the only thing cleanup touches.
   const create = async (): Promise<void> => {
     const staged = `${path}.${pid}.${randomUUID()}.tmp`;
-    await writeFile(staged, `${pid}\n`, { flag: "wx" });
     try {
+      await writeFile(staged, `${pid}\n`, { flag: "wx" });
       await link(staged, path);
     } finally {
       // Best effort: once link published the lock, a staging-cleanup
