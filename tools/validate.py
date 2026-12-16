@@ -101,12 +101,18 @@ else:
 def expected_count(pkg: Path) -> int:
     """Expected skill count per the converter's discovery rule:
     immediate children of <pkg>/skills/ containing a SKILL.md."""
-    return sum(1 for d in (pkg / "skills").iterdir()
+    skills = pkg / "skills"
+    if not skills.is_dir():
+        return 0
+    return sum(1 for d in skills.iterdir()
                if d.is_dir() and (d / "SKILL.md").is_file())
 
 
 def expected_principles(pkg: Path) -> int:
-    return sum(1 for d in (pkg / "skills").iterdir()
+    skills = pkg / "skills"
+    if not skills.is_dir():
+        return 0
+    return sum(1 for d in skills.iterdir()
                if d.is_dir() and d.name.startswith("principle-")
                and (d / "SKILL.md").is_file())
 

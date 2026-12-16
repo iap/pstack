@@ -258,6 +258,13 @@ def test_encoding_skips_unlisted_binary_by_nul_sniff(tmp_path):
     assert not rep.failed
 
 
+def test_expected_count_missing_skills_dir_is_zero(tmp_path):
+    # A package without skills/ must report 0, not crash the gold-load
+    # comparison with FileNotFoundError after check_skills already failed.
+    assert validate.expected_count(tmp_path) == 0
+    assert validate.expected_principles(tmp_path) == 0
+
+
 def test_path_length_gate_flags_overlong_package_path(tmp_path):
     deep = tmp_path / "skills" / "demo" / ("a" * 95)
     deep.mkdir(parents=True)

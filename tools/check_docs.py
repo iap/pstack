@@ -49,6 +49,7 @@ from urllib.parse import urlparse
 ROOT = Path(__file__).resolve().parents[1]
 
 ROUTER_DOCS = ("AGENTS.md", "docs/agent/README.md")
+README_DOC = Path("README.md")
 HAND_WRITTEN_DOCS = (
     "AGENTS.md",
     "CONTRIBUTING.md",
@@ -67,10 +68,11 @@ PATH_CELL_RE = re.compile(r"^\|\s*(?P<paths>(?:`[^`]+`[,\s]*)+)\|\s*(?P<kind>[^|
 BACKTICK_PATH_RE = re.compile(r"`([^`]+)`")
 WORKFLOW_TOKEN_RE = re.compile(r"`([A-Za-z0-9_.-]+\.ya?ml)`")
 STALE_PATH_RE = re.compile(
-    r"(?<![\w./-])pstack/(?:skills|config|assets|agents|docs)/"
+    r"(?<![\w.-])(?:\.{1,2}/)?pstack/(?:skills|config|assets|agents|docs)/"
     r"|pstack/(?:plugin\.json|README\.md|\.gitattributes)"
     r"|\$PWD/pstack"
     r"|pwd\)/pstack"
+    r"|(?<![\w.-])(?:\.{1,2}[\\/])?pstack[\\](?:skills|config|assets|agents|docs)[\\]"
 )
 GENERATED_KINDS = frozenset({"generated", "copied", "derived copy"})
 HAND_WRITTEN_KINDS = frozenset({"hand-written"})
@@ -96,7 +98,7 @@ LEGACY_TOKEN_BOUNDARIES = " \t\r\n`'\"(=<>[]{};,!#|*_~"
 LEGACY_NAME_CONTINUATIONS = frozenset(
     "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_-."
 )
-BARE_PACKAGE_RE = re.compile(r"(?<![\w./-])pstack/(?=\s|$|`)")
+BARE_PACKAGE_RE = re.compile(r"(?<![\w.-])(?:\.{1,2}/)?pstack/(?=\s|$|`)")
 CONTRACT_DOCS = frozenset({"AGENTS.md", "CONTRIBUTING.md"})
 ZIP_SOURCE_RE = re.compile(r'zip -r pstack-"\$\{TAG_NAME\}"\.zip (?P<paths>[^;]+)')
 STAGE_DOC = "docs/agent/convert-adapt.md"
@@ -231,6 +233,24 @@ def check_router_links(root: Path = ROOT) -> list[str]:
             resolved = (doc.parent / target.split("#", 1)[0]).resolve()
             if not resolved.exists():
                 problems.append(f"{rel}: broken link target {target}")
+    return problems
+
+
+def check_readme_links(root: Path = ROOT) -> list[str]:
+    """README.md is the installed user's entry doc; its relative links
+    resolve like the router docs' (it was previously unchecked)."""
+    doc = root / README_DOC
+    if not doc.is_file():
+        return ["README.md: missing (cannot check links)"]
+    problems: list[str] = []
+    for target in LINK_RE.findall(_read(doc)):
+        if target.startswith(("http://", "https://", "mailto:", "#")):
+            continue
+        path_part = target.split("#", 1)[0].split("?", 1)[0]
+        if not path_part:
+            continue
+        if not (doc.parent / path_part).resolve().exists():
+            problems.append(f"README.md: broken link target {target}")
     return problems
 
 
@@ -1078,6 +1098,7 @@ CHECKS = (
     ("shipped skills avoid hardcoded trunk branches", check_default_branch_refs),
     ("shipped skills keep bot-review vocabulary generic", check_shipped_bot_vocabulary),
     ("README skill catalog matches skills on disk", check_readme_skill_catalog),
+    ("README links resolve", check_readme_links),
 )
 
 

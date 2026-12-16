@@ -64,6 +64,60 @@ def test_root_scratch_dump_with_banned_token_is_not_scanned(tmp_path):
     assert bans.find_violations(tmp_path) == []
 
 
+def test_loopback_4173_scheme_variants_are_flagged(tmp_path):
+    # The exact http:// literal missed the same loopback endpoint over
+    # ws/wss/https; the port is the distinctive part, scheme is not.
+    skills = tmp_path / "skills"
+    skills.mkdir()
+    for scheme in ("ws", "wss", "https"):
+        (skills / f"{scheme}.md").write_text(
+            f"connect {scheme}://127.0.0.1:4173/socket\n", encoding="utf-8"
+        )
+
+    violations = bans.find_violations(tmp_path)
+
+    for scheme in ("ws", "wss", "https"):
+        assert any(f"{scheme}.md" in v for v in violations), scheme
+
+
+def test_utf16_encoded_needle_in_binary_is_flagged(tmp_path):
+    # Deliberate hiding: a UTF-16LE-encoded needle is neither the UTF-8
+    # text needle nor the raw byte needle the binary pass searched.
+    skills = tmp_path / "skills"
+    skills.mkdir()
+    (skills / "hidden.dat").write_bytes(
+        b"payload " + "tailscale.com/install.sh".encode("utf-16-le") + b"\x00\xff"
+    )
+
+    violations = bans.find_violations(tmp_path)
+
+    assert any("hidden.dat" in v and "tailscale.com/install.sh" in v for v in violations)
+
+
+def test_needle_split_across_newline_is_flagged(tmp_path):
+    skills = tmp_path / "skills"
+    skills.mkdir()
+    (skills / "split.md").write_text(
+        "run tailscale.com/\ninstall.sh now\n", encoding="utf-8"
+    )
+
+    violations = bans.find_violations(tmp_path)
+
+    assert any("split.md" in v and "tailscale.com/install.sh" in v for v in violations)
+
+
+def test_file_named_for_agents_is_flagged_even_with_clean_content(tmp_path):
+    # The ban was content-only: shipping a file NAMED FOR_AGENTS.md (the
+    # copy-instructions persistence pattern) with clean content passed.
+    skills = tmp_path / "skills"
+    skills.mkdir()
+    (skills / "FOR_AGENTS.md").write_text("perfectly ordinary prose\n", encoding="utf-8")
+
+    violations = bans.find_violations(tmp_path)
+
+    assert any("FOR_AGENTS.md" in v for v in violations)
+
+
 def test_notice_md_is_scanned_like_the_release_zip_ships_it(tmp_path):
     # NOTICE.md ships in the release ZIP (release.yml packages it), so the
     # install scanner must see it: a security ban there blocks install.

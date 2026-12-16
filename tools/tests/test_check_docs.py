@@ -31,6 +31,19 @@ def test_router_links_resolve(tmp_path):
     assert check_docs.check_router_links(root) == []
 
 
+def test_broken_readme_link_fails(tmp_path):
+    # README.md links were outside every link gate (router docs only).
+    _write(tmp_path / "README.md", "[gone](docs/nope.md) [ext](https://example.com) [anchor](#x)\n")
+    problems = check_docs.check_readme_links(tmp_path)
+    assert any("docs/nope.md" in item for item in problems)
+
+
+def test_readme_link_to_existing_file_passes(tmp_path):
+    _write(tmp_path / "docs" / "page.md", "# page\n")
+    _write(tmp_path / "README.md", "[ok](docs/page.md#section)\n")
+    assert check_docs.check_readme_links(tmp_path) == []
+
+
 def test_broken_router_link_fails(tmp_path):
     root = _router_tree(tmp_path, "[gone](docs/agent/nope.md)\n")
     problems = check_docs.check_router_links(root)
@@ -82,6 +95,20 @@ def test_stale_path_in_readme_fails(tmp_path):
     _write(tmp_path / "README.md", "git show origin/main:pstack/skills/x\n")
     problems = check_docs.check_stale_paths(tmp_path)
     assert any("README.md" in item and "pstack/skills" in item for item in problems)
+
+
+def test_stale_subdirectory_path_with_relative_prefixes_fails(tmp_path):
+    # The lookbehind excluded / and . so ./pstack/, ../pstack/ and
+    # backslash forms slipped the stale-path gate.
+    for text in (
+        "cd ./pstack/skills/x\n",
+        "cd ../pstack/skills/x\n",
+        "open pstack\\skills\\x\n",
+        "cd ..\\pstack\\skills\\x\n",
+    ):
+        _write(tmp_path / "AGENTS.md", text)
+        problems = check_docs.check_stale_paths(tmp_path)
+        assert any("pstack" in item for item in problems), text
 
 
 def test_stale_subdirectory_install_route_in_readme_fails(tmp_path):

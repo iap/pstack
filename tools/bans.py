@@ -16,6 +16,7 @@ tracked-file lookup failure raises instead of reporting a partial scan.
 from __future__ import annotations
 
 import os
+import re
 import shutil
 import stat
 import subprocess
@@ -29,7 +30,17 @@ SECURITY_BANS: tuple[tuple[str, str], ...] = (
     ("tailscale.com/install.sh", "privilege escalation: curl|sudo sh installer"),
     ("FOR_AGENTS.md", "persistence: copy-instructions pattern"),
     ("http://127.0.0.1:4173", "network: hardcoded loopback endpoint literal"),
+    ("https://127.0.0.1:4173", "network: hardcoded loopback endpoint literal"),
+    ("ws://127.0.0.1:4173", "network: hardcoded loopback endpoint literal"),
+    ("wss://127.0.0.1:4173", "network: hardcoded loopback endpoint literal"),
 )
+
+# Whitespace/NUL-squashed probe set: a needle split across lines (or
+# UTF-16-encoded, whose NULs decode as text) evades the literal search.
+# Removing [\s\x00] from both sides catches those forms; the needles are
+# distinctive enough that squash-collisions are not a practical FP risk
+# (verified: zero squash-only hits on the current package tree).
+_SQUASH_RE = re.compile(r"[\s\x00]+")
 
 # Hermes-facing surface only. Both token lists are empty (the bans were
 # reverted; see docs/hermes-vocabulary.md), so there is nothing to exempt.
@@ -1110,17 +1121,28 @@ def find_violations(pkg: Path) -> list[str]:
                 f"package scan cannot read file {rel_posix}: {exc}; "
                 "incomplete scan, refusing to report a partial scan as clean"
             ) from exc
+        # Filename form of the persistence pattern: shipping a file NAMED
+        # FOR_AGENTS.md is the pattern even when its content is clean.
+        filename_banned = rel.name == "FOR_AGENTS.md"
+        if filename_banned:
+            bad.append(
+                f"{rel_posix}: FOR_AGENTS.md (persistence: copy-instructions pattern) "
+                "[security, package-wide]"
+            )
         try:
             text = data.decode("utf-8")
         except UnicodeDecodeError:
             for needle, why in SECURITY_BANS:
-                if needle.encode("utf-8") in data:
+                if any(needle.encode(enc) in data for enc in ("utf-8", "utf-16-le", "utf-16-be")):
                     bad.append(
                         f"{rel_posix}: {needle} ({why}) [security, package-wide] (binary)"
                     )
             continue
+        squashed = _SQUASH_RE.sub("", text)
         for needle, why in SECURITY_BANS:
-            if needle in text:
+            if filename_banned and needle == "FOR_AGENTS.md":
+                continue  # already reported by filename above
+            if needle in text or _SQUASH_RE.sub("", needle) in squashed:
                 bad.append(f"{rel_posix}: {needle} ({why}) [security, package-wide]")
         if check_vocab and not rel_posix.startswith(VOCAB_EXEMPT_PREFIXES):
             for needle in DELEGATION_VOCAB_BANS:
