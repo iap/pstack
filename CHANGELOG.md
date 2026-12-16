@@ -31,8 +31,8 @@ All notable changes to the pstack-hermes port tooling will be documented in this
 
 ### Changed
 - CI now gates the package with `hermes plugins doctor` (#427); the
-  release workflow's tag gate is hardened and releases are serialized
-  (#414).
+  release workflow's tag gate is hardened and releases for the same tag
+  are serialized (#414).
 - `hermes-agent.md` harness doc renamed to `hermes-platform.md` (#422);
   Dependabot drops default keys and syncs policy docs (#420), weekly
   batch updated (#439).
