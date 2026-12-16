@@ -8,7 +8,7 @@
   "devDependencies": {
     "fast-check": "4.11.0",
     "pele": "1.13.0",
-    "mermaid": "11.16.0",
+    "mermaid": "12.3.0",
     "jsdom": "26.1.0"
   }
 }
