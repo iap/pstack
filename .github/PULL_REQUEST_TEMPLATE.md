@@ -27,7 +27,7 @@ exact-command exception; no per-PR attribution checkbox.
 
 ## Affected surface
 - [ ] tooling (`tools/`, CI, docs)
-- [ ] package (`plugin.json`, `skills/`, `config/`, `assets/`, `README.md`, `LICENSE`)
+- [ ] package (`plugin.json`, `skills/`, `config/`, `README.md`, `LICENSE`)
 
 ## Verification
 <!-- Paste the command output. A checked box with no output below it is flagged

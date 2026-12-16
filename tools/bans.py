@@ -1132,8 +1132,28 @@ def find_violations(pkg: Path) -> list[str]:
         try:
             text = data.decode("utf-8")
         except UnicodeDecodeError:
+            reported: set[str] = set()
             for needle, why in SECURITY_BANS:
                 if any(needle.encode(enc) in data for enc in ("utf-8", "utf-16-le", "utf-16-be")):
+                    bad.append(
+                        f"{rel_posix}: {needle} ({why}) [security, package-wide] (binary)"
+                    )
+                    reported.add(needle)
+            # Split forms: a needle broken by encoded whitespace is not a
+            # contiguous byte sequence in any encoding. Decode UTF-16
+            # (BOM-aware, then both byte orders) and run the same squash
+            # probe the text path uses.
+            decoded_forms: list[str] = []
+            for enc in ("utf-16", "utf-16-le", "utf-16-be"):
+                try:
+                    decoded_forms.append(data.decode(enc))
+                except (UnicodeDecodeError, ValueError):
+                    continue
+            squashed_forms = [_SQUASH_RE.sub("", form) for form in decoded_forms]
+            for needle, why in SECURITY_BANS:
+                if needle in reported:
+                    continue
+                if any(_SQUASH_RE.sub("", needle) in form for form in squashed_forms):
                     bad.append(
                         f"{rel_posix}: {needle} ({why}) [security, package-wide] (binary)"
                     )

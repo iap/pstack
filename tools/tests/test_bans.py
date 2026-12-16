@@ -94,6 +94,21 @@ def test_utf16_encoded_needle_in_binary_is_flagged(tmp_path):
     assert any("hidden.dat" in v and "tailscale.com/install.sh" in v for v in violations)
 
 
+def test_split_needle_in_utf16_binary_is_flagged(tmp_path):
+    # Binary branch byte-search is contiguous-only: a BOM-prefixed UTF-16
+    # needle split by an encoded newline must still be caught (decode +
+    # squash), or the split+encode combination evades both passes.
+    skills = tmp_path / "skills"
+    skills.mkdir()
+    (skills / "hidden16.dat").write_bytes(
+        "tailscale.com/\ninstall.sh".encode("utf-16")
+    )
+
+    violations = bans.find_violations(tmp_path)
+
+    assert any("hidden16.dat" in v and "tailscale.com/install.sh" in v for v in violations)
+
+
 def test_needle_split_across_newline_is_flagged(tmp_path):
     skills = tmp_path / "skills"
     skills.mkdir()

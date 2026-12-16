@@ -258,7 +258,7 @@ Supersedes {numbers}. Refs #271.
 
 ## Affected surface
 - [{'x' if tooling_touched else ' '}] tooling (`tools/`, CI, docs, scripts)
-- [{'x' if package_touched else ' '}] package (`plugin.json`, `skills/`, `config/`, `assets/`, `README.md`, `LICENSE`)
+- [{'x' if package_touched else ' '}] package (`plugin.json`, `skills/`, `config/`, `README.md`, `LICENSE`)
 
 ## Verification
 {verification}
@@ -1075,7 +1075,7 @@ def cmd_prepare(args, runner=run) -> int:
     poteto_touched = any(path.startswith(POTETO_DIR + "/") for path in changed)
     package_touched = any(
         path in {"plugin.json", "README.md", "LICENSE"}
-        or path.startswith(("skills/", "config/", "assets/"))
+        or path.startswith(("skills/", "config/"))
         for path in changed
     )
     tooling_touched = any(

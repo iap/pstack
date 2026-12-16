@@ -11,7 +11,7 @@ Layout paths: [layout.md](layout.md). Review loop: [bot-reviews.md](bot-reviews.
   dependency bumps, or unrelated refactors in a focused PR — they make review
   and revert harder.
 - **Package surfaces are hand-written source.** `plugin.json`, `skills/`,
-  `config/`, `assets/`, `README.md`, `LICENSE` are edited directly (see
+  `config/`, `README.md`, `LICENSE` are edited directly (see
   [layout.md](layout.md)); there is no converter or rebuild step.
 - **Out-of-scope finding → issue or separate PR.** Link it; do not silently
   widen the diff.
