@@ -656,12 +656,15 @@ the trigger intent *before* posting it, so a lost session cannot re-spend it):
 - round: N; manual updated: <ts> for head `<sha>`
 - triaged head: `<sha>` (Bot A reviewed `<sha>`)
 - Bot A: <clean|open N|wait until HH:MM>; re-review cycles on this head: N/2
-- Qodo: no review on <sha>        # only when waived: the gate's exact literal
 - Bot B trigger: NOT SPENT | SPENT `<review|full review>` comment <id> at <ts> on `<sha>`; recovery retry: unused|used
 - Bot B run: <run id> reviewed `<sha>` conclusion <x>; approval: <none|auto>
 - rate-limit ETA: <none|ts>
 - <os>/<agent> <bot> <file:line> - <verdict>: <evidence>
 ```
+
+When Bot A's bounded wait expires, add one standalone line
+`Qodo: no review on <sha>` - nothing after the SHA on that line - because that
+exact literal is what the gate reads. Every other line is for humans.
 
 The triage row tag is the post-attribution footer os label shortened, e.g.
 `macOS/opencode`. The workflow seeds the last row's shape; the seeded row is a
