@@ -351,10 +351,18 @@ and invalidates every SHA-bound verdict at once.
   commits while the update's merge commit is signed by GitHub.
 - After the update: wait for CI, refresh the ledger, re-run the patch-id check
   (a changed patch voids the verdict), and re-run the gate.
-- Bot A re-reviews the new head automatically (bounded wait). Bot B does not -
-  its single trigger is spent - so record the stale-verdict disposition
+- Bot A re-reviews the new head automatically (bounded wait).
+- Bot B: re-read the ledger's trigger row before deciding. With a completed
+  Bot B review on an older SHA, record the stale-verdict disposition
   (`Bot B verdict stale for current head (reviewed <sha>), findings drained,
-  no re-trigger`) instead of re-triggering.
+  no re-trigger`). With `NOT SPENT`, finish the new-head Bot A review or waiver
+  and then follow the standing Bot B trigger procedure. With a pending run that
+  was cancelled, keep posted findings on the triage list, probe capacity, and
+  follow the cancellation/escalation procedure - never re-trigger.
+- Recheck the release classification after the update. If it changed since the
+  trigger (ordinary vs release), escalate to the maintainer instead of
+  recording the ordinary disposition: the review mode was chosen for the
+  earlier classification.
 - Never update a parked PR: it restarts the review cycle for nothing.
 
 ## Triage matrix (adjudication)
