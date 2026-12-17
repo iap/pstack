@@ -26,8 +26,8 @@ contributor-facing short form and must stay consistent with this file;
    it, using the provider's declared SHA source (profile). An approval is not a
    verdict: it can be posted on a head the review never saw.
 5. **One writer per file** ([dev-ops.md](dev-ops.md)): delegated workers may
-   read, triage, and verify in parallel; only the branch owner edits, rebases,
-   and pushes.
+   read, triage, and verify in parallel; only the branch owner edits, updates
+   the branch, and pushes.
 
 ## Roles and provider assignments
 
@@ -150,7 +150,9 @@ the gate is satisfied: `CLEAN` is a ruleset fact (it says nothing about Bot-A
 triage, summary-only findings, the ledger, or Bot-B's findings);
 `BLOCKED` means a required rule is unmet - read the ruleset, do not guess;
 `UNSTABLE` never satisfies the gate - a failed non-required check is still a
-failed check, diagnose it; `DIRTY` needs a rebase and re-verification; `BEHIND`
+failed check, diagnose it; `DIRTY` needs the conflicts resolved by merging the
+base into the branch (never a rebase - see Branch updates) and re-verification;
+`BEHIND`
 needs an update, then re-run the SHA-bound checks and the gate.
 
 The `Master` ruleset requires signed commits, resolved review threads, seven
@@ -339,6 +341,31 @@ A **round** is one pass through this lifecycle for one head SHA; the
 new information" (Loop budget) counts passes; "two re-review cycles per head
 SHA" counts Bot-A re-reviews inside one pass. The round ledger is the single
 ledger comment, updated in place, never a new comment per round.
+
+### Branch updates
+
+A strict up-to-date policy makes every open PR `BEHIND` as soon as anything
+merges. Update only when you are ready to proceed: the update moves the head
+and invalidates every SHA-bound verdict at once.
+
+- Merge the base into the branch (`gh pr update-branch <n>`), never rebase:
+  the ruleset requires signed commits, and a rebase rewrites the signed
+  commits while the update's merge commit is signed by GitHub.
+- After the update: wait for CI, refresh the ledger, re-run the patch-id check
+  (a changed patch voids the verdict), and re-run the gate.
+- Bot A re-reviews the new head automatically (bounded wait).
+- Bot B: re-read the ledger's trigger row before deciding. With a completed
+  Bot B review on an older SHA, record the stale-verdict disposition
+  (`Bot B verdict stale for current head (reviewed <sha>), findings drained,
+  no re-trigger`). With `NOT SPENT`, finish the new-head Bot A review or waiver
+  and then follow the standing Bot B trigger procedure. With a pending run that
+  was cancelled, keep posted findings on the triage list, probe capacity, and
+  follow the cancellation/escalation procedure - never re-trigger.
+- Recheck the release classification after the update. If it changed since the
+  trigger (ordinary vs release), escalate to the maintainer instead of
+  recording the ordinary disposition: the review mode was chosen for the
+  earlier classification.
+- Never update a parked PR: it restarts the review cycle for nothing.
 
 ## Triage matrix (adjudication)
 
