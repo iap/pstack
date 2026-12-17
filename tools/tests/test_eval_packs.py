@@ -199,6 +199,28 @@ def test_validate_case_rejects_malformed_tool_discipline():
     assert eval_run.validate_case(unpassable) is not None
 
 
+def test_validate_case_rejects_null_and_blank_expectations():
+    for field in ("must_mention", "must_not_mention", "must_not_match", "gates"):
+        assert eval_run.validate_case(
+            _case(1, id="hf-x-1", expect={field: None})
+        ) is not None
+    for field in ("files_changed", "file_contains"):
+        assert eval_run.validate_case(
+            _case(1, id="hf-x-1", expect={field: None})
+        ) is not None
+    # An entry with only separators has no effective alternative: it would
+    # silently pass must_not_mention for every response.
+    assert eval_run.validate_case(
+        _case(1, id="hf-x-1", expect={"must_not_mention": [" | "]})
+    ) is not None
+    assert eval_run.validate_case(
+        _case(1, id="hf-x-1", expect={"must_mention": ["  |  "]})
+    ) is not None
+    assert eval_run.validate_case(
+        _case(1, id="hf-x-1", expect={"must_mention": ["a| b "]})
+    ) is None
+
+
 def test_validate_case_rejects_fixture_escapes_and_unknown_arms():
     escaping = _case(1, id="hf-x-1", fixtures={"../escape.txt": "x"})
     assert eval_run.validate_case(escaping) is not None

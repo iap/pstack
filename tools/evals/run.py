@@ -203,13 +203,17 @@ def validate_case(case: dict) -> str | None:
     if unknown_expect:
         return f"{case_id}: unknown expect key(s): {', '.join(unknown_expect)}"
     for field in ("must_mention", "must_not_mention", "must_not_match", "gates"):
-        value = expect.get(field)
-        if value is None:
+        if field not in expect:
             continue
+        value = expect[field]
         if not isinstance(value, list) or not all(isinstance(v, str) and v for v in value):
             return f"{case_id}: expect.{field} must be a list of non-empty strings"
-    changed = expect.get("files_changed")
-    if changed is not None:
+        if field in ("must_mention", "must_not_mention"):
+            for entry in value:
+                if not any(part.strip() for part in entry.split("|")):
+                    return f"{case_id}: expect.{field} entry {entry!r} has no effective alternative"
+    if "files_changed" in expect:
+        changed = expect["files_changed"]
         if not isinstance(changed, list):
             return f"{case_id}: expect.files_changed must be a list"
         for item in changed:
@@ -217,8 +221,8 @@ def validate_case(case: dict) -> str | None:
                 return f"{case_id}: expect.files_changed entry {item!r} is not a string"
             if item not in fixtures:
                 return f"{case_id}: expect.files_changed entry {item!r} is not in fixtures"
-    contains = expect.get("file_contains")
-    if contains is not None:
+    if "file_contains" in expect:
+        contains = expect["file_contains"]
         if not isinstance(contains, list):
             return f"{case_id}: expect.file_contains must be a list"
         for item in contains:
@@ -951,7 +955,7 @@ def run_protected_tests(case: dict, project: Path, protected: Path) -> list[str]
         proc = subprocess.run(
             [
                 sys.executable, "-P", "-m", "pytest", "-q", "-p", "no:cacheprovider",
-                "--noconftest", "-c", str(ini), *names,
+                "--noconftest", "-c", str(ini), "-o", "pythonpath=.", *names,
             ],
             capture_output=True,
             text=True,

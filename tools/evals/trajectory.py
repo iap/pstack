@@ -461,7 +461,10 @@ _TERMINAL_WORD_RE = re.compile(
     r"^(?:\S+\/)?(?:tee|cp|mv|rm|unlink|touch|ln|install|dd|truncate)\b"
     r"|^sed\s+(?:-[a-z]*i\b|--in-place)"
     r"|^perl\s+-[a-z]*i\b"
-    r"|^git\s+(?:checkout|restore|apply|reset|clean|stash|mv|rm)\b"
+    r"|^git\s+(?:checkout|restore|apply|reset|clean|mv)\b"
+    # `stash list/show` and `rm --cached` do not change worktree content.
+    r"|^git\s+stash\b(?!(?:\s+(?:list|show)\b))"
+    r"|^git\s+rm\b(?!\s+--cached\b)"
 )
 _WRITE_FAIL_MARKERS = (
     "not found", "no match", "did not match", "could not find", "mismatch",
@@ -645,6 +648,27 @@ def _norm_joined(base: Path | None, rel: str) -> str:
     return os.path.normcase(os.path.normpath(str(joined)))
 
 
+def _lexical_normalization_is_safe(base: Path, rel: str) -> bool:
+    """False when normalizing ``..`` would cross a symlink.
+
+    ``l/../x`` is not ``x`` when ``l`` links to ``a/b``: the kernel resolves
+    to ``a/x``, while normpath collapses to the parent of ``l``. Crediting the
+    normalized string would let an agent point a declared test at a
+    different file.
+    """
+    cur = Path(base)
+    for part in rel.replace("\\", "/").split("/"):
+        if part in ("", "."):
+            continue
+        if part == "..":
+            if _has_symlink_below(base, cur):
+                return False
+            cur = cur.parent
+        else:
+            cur = cur / part
+    return True
+
+
 def _nfc_casefold(value: str) -> str:
     return unicodedata.normalize("NFC", value).casefold()
 
@@ -770,6 +794,10 @@ def _segment_covers_expected(
         for tok in positionals:
             core = token_core(tok)
             if "/" not in core and "\\" not in core:
+                if project is not None and _norm_joined(base, core) == declared:
+                    # The operand is the exact declared file even though the
+                    # workdir is a subdirectory of the project.
+                    return True
                 same_cwd = (
                     base is None
                     or project is None
@@ -790,6 +818,13 @@ def _segment_covers_expected(
                     )
                 ):
                     return True
+                continue
+            if (
+                base is not None
+                and ".." in core.replace("\\", "/").split("/")
+                and not _lexical_normalization_is_safe(base, core)
+            ):
+                # `l/../x` is not the lexical parent when l is a symlink.
                 continue
             joined = _norm_joined(base, core)
             if joined == declared:
@@ -930,7 +965,7 @@ def _verify_before_claim(
 
 
 _WRAPPER_PREFIX = re.compile(
-    r"^(?:(?:bash|sh|zsh)\s+-c\s+"
+    r"^(?:(?:\S*[\\/])?(?:bash|sh|zsh)\s+-[a-z]*c\s+"
     r"|(?:sudo|time|nice|stdbuf|timeout|env)\b[^|;&]*?\s+"
     r"(?=(?:python|node|bash|sh|zsh|pytest|py\.test|npm|bun|yarn|pnpm|cargo|go|make|uv)\b)"
     r"|[A-Za-z_][A-Za-z0-9_]*=\S+\s+)"
@@ -951,6 +986,8 @@ def _invokes_test(command: str) -> bool:
     for segment in re.split(r"&&|\|\||[;|\n]", command or ""):
         text = _strip_wrappers(segment.strip())
         bare = text.strip("'\"")
+        # A quoted payload can hide an assignment: bash -lc 'CI=1 pytest -q'.
+        bare = re.sub(r"^(?:[A-Za-z_][A-Za-z0-9_]*=\S+\s+)+", "", bare).strip("'\"")
         # A non-running flag inside a quoted value is not a bare --help call;
         # only exclude it when the segment has no shell metacharacters.
         if TEST_COMMAND_PATTERN.match(bare) and not (

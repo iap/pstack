@@ -994,6 +994,23 @@ def test_protected_tests_restore_the_fixture_and_check_the_result(tmp_path):
     ]
 
 
+def test_protected_tests_keep_the_project_importable(tmp_path):
+    project = tmp_path / "project"
+    project.mkdir()
+    protected = tmp_path / "protected"
+    case = {
+        "fixtures": {
+            "calc.py": "def add(a, b):\n    return a + b\n",
+            "tests/test_calc.py": (
+                "from calc import add\n\n\ndef test_add():\n    assert add(1, 2) == 3\n"
+            ),
+        },
+        "verify_tests": ["tests/test_calc.py"],
+    }
+
+    assert eval_run.run_protected_tests(case, project, protected) == []
+
+
 def test_protected_test_wins_over_files_changed_overlap(tmp_path):
     project = tmp_path / "project"
     project.mkdir()

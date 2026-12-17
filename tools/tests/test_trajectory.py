@@ -1438,6 +1438,42 @@ def test_binding_case_variant_same_file_credit(tmp_path):
     ) == same
 
 
+def test_binding_dotdot_through_a_symlink_gets_no_credit(tmp_path):
+    project = tmp_path / "project"
+    (project / "a" / "b").mkdir(parents=True)
+    (project / "a" / "tests").mkdir()
+    (project / "a" / "tests" / "test_a.py").write_text("# other\n", encoding="utf-8")
+    (project / "tests").mkdir()
+    (project / "tests" / "test_a.py").write_text("# declared\n", encoding="utf-8")
+    try:
+        (project / "l").symlink_to(project / "a" / "b", target_is_directory=True)
+    except OSError:
+        pytest.skip("symlinks unavailable")
+    exp = ["tests/test_a.py"]
+    # l/.. resolves to a/, so this runs a/tests/test_a.py, not the declared file.
+    assert not trajectory._segment_covers_expected(
+        "pytest -q l/../tests/test_a.py", exp, project, workdir=str(project)
+    )
+    # Ordinary `..` through real directories still normalizes.
+    assert trajectory._segment_covers_expected(
+        "pytest -q tests/../tests/test_a.py", exp, project, workdir=str(project)
+    )
+
+
+def test_binding_accepts_a_subdir_workdir_for_the_exact_target(tmp_path):
+    project = tmp_path / "project"
+    (project / "tests").mkdir(parents=True)
+    (project / "tests" / "test_a.py").write_text("# x\n", encoding="utf-8")
+    exp = ["tests/test_a.py"]
+    assert trajectory._segment_covers_expected(
+        "pytest -q test_a.py", exp, project, workdir=str(project / "tests")
+    )
+    # A same-named file in a foreign checkout still gets no credit.
+    assert not trajectory._segment_covers_expected(
+        "pytest -q test_a.py", exp, project, workdir=str(tmp_path / "elsewhere")
+    )
+
+
 def test_binding_case_variant_alias_gets_no_credit(tmp_path):
     declared_dir = tmp_path / "Tests"
     declared_dir.mkdir()
@@ -1714,8 +1750,13 @@ def test_deletion_and_touch_are_treated_as_writes():
     assert trajectory._terminal_may_write("rm -f impl.py")
     assert trajectory._terminal_may_write("touch impl.py")
     assert trajectory._terminal_may_write("git stash")
-    # Index/metadata-only commands do not change working-tree content.
+    assert trajectory._terminal_may_write("git stash pop")
+    assert trajectory._terminal_may_write("git rm impl.py")
+    # Index/metadata-only commands do not change worktree content.
     assert not trajectory._terminal_may_write("git add impl.py")
+    assert not trajectory._terminal_may_write("git stash list")
+    assert not trajectory._terminal_may_write("git stash show -p")
+    assert not trajectory._terminal_may_write("git rm --cached impl.py")
     assert not trajectory._terminal_may_write("chmod +x impl.py")
     assert not trajectory._terminal_may_write("chown user impl.py")
 
@@ -1723,6 +1764,8 @@ def test_deletion_and_touch_are_treated_as_writes():
 def test_invokes_test_handles_wrapper_options():
     assert trajectory._invokes_test("sudo -u runner pytest -q")
     assert trajectory._invokes_test("env FOO=1 timeout 60 pytest -q")
+    assert trajectory._invokes_test("bash -lc 'pytest -q'")
+    assert trajectory._invokes_test("/bin/bash -c 'CI=1 pytest -q'")
     assert not trajectory._invokes_test("grep pytest README.md")
 
 
