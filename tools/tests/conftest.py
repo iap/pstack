@@ -14,10 +14,34 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 _SESSION_MAX_AGE_S = 7 * 24 * 3600
 
 
+def _argfile_tokens(token: str) -> list[str]:
+    """Options expanded from an @argfile (pytest expands these internally)."""
+    if not token.startswith("@") or len(token) == 1:
+        return []
+    try:
+        lines = Path(token[1:]).read_text(
+            encoding="utf-8", errors="surrogateescape"
+        ).splitlines()
+    except OSError:
+        return []
+    tokens: list[str] = []
+    for line in lines:
+        if not line.strip() or line.lstrip().startswith("#"):
+            continue
+        try:
+            tokens.extend(shlex.split(line))
+        except ValueError:
+            continue
+    return tokens
+
+
 def _explicit_basetemp(config) -> bool:
-    """True when the caller passed --basetemp (either form, args or env)."""
+    """True when the caller passed --basetemp (argv, @argfile or env)."""
+    args = list(config.invocation_params.args or ())
+    expanded = [token for arg in args for token in _argfile_tokens(arg)]
     tokens = [
-        *(config.invocation_params.args or ()),
+        *args,
+        *expanded,
         *shlex.split(os.environ.get("PYTEST_ADDOPTS", "")),
     ]
     return any(token == "--basetemp" or token.startswith("--basetemp=") for token in tokens)

@@ -30,7 +30,10 @@ def _config(basetemp: Path, args=()):
     )
 
 
-def test_default_basetemp_gets_a_session_child_and_the_parent_is_created(tmp_path):
+def test_default_basetemp_gets_a_session_child_and_the_parent_is_created(
+    tmp_path, monkeypatch
+):
+    monkeypatch.delenv("PYTEST_ADDOPTS", raising=False)
     # Fresh checkout: .pytest-tmp is gitignored and absent.
     default = tmp_path / ".pytest-tmp"
     config = _config(default)
@@ -54,6 +57,17 @@ def test_explicit_basetemp_is_respected(tmp_path, monkeypatch):
     assert config.option.basetemp == str(tmp_path / ".pytest-tmp")
 
 
+def test_explicit_basetemp_from_an_argfile_is_respected(tmp_path, monkeypatch):
+    monkeypatch.delenv("PYTEST_ADDOPTS", raising=False)
+    argfile = tmp_path / "args.txt"
+    argfile.write_text(f"--basetemp={tmp_path}\n", encoding="utf-8")
+    config = _config(tmp_path / ".pytest-tmp", args=(f"@{argfile}",))
+
+    conftest.pytest_configure(config)
+
+    assert config.option.basetemp == str(tmp_path / ".pytest-tmp")
+
+
 def test_other_basetemps_are_left_alone(tmp_path):
     other = tmp_path / "custom"
     config = _config(other)
@@ -63,7 +77,8 @@ def test_other_basetemps_are_left_alone(tmp_path):
     assert config.option.basetemp == str(other)
 
 
-def test_stale_session_dirs_are_pruned_and_fresh_ones_kept(tmp_path):
+def test_stale_session_dirs_are_pruned_and_fresh_ones_kept(tmp_path, monkeypatch):
+    monkeypatch.delenv("PYTEST_ADDOPTS", raising=False)
     root = tmp_path / ".pytest-tmp"
     stale = root / "session-1"
     fresh = root / "session-2"
