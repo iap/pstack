@@ -281,7 +281,7 @@ def _delegate_child_model(home: Path) -> tuple[str, str]:
     if not has_db:
         return "unknown", ""
     try:
-        with contextlib.closing(sqlite3.connect(f"file:{db}?mode=ro", uri=True)) as conn:
+        with contextlib.closing(sqlite3.connect(f"{db.resolve().as_uri()}?mode=ro", uri=True)) as conn:
             parent = conn.execute(
                 "SELECT id FROM sessions WHERE source='oneshot' ORDER BY started_at DESC LIMIT 1"
             ).fetchone()

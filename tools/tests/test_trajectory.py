@@ -1438,6 +1438,60 @@ def test_binding_case_variant_same_file_credit(tmp_path):
     ) == same
 
 
+def test_binding_dotdot_through_a_symlink_gets_no_credit(tmp_path):
+    project = tmp_path / "project"
+    (project / "a" / "b").mkdir(parents=True)
+    (project / "a" / "tests").mkdir()
+    (project / "a" / "tests" / "test_a.py").write_text("# other\n", encoding="utf-8")
+    (project / "tests").mkdir()
+    (project / "tests" / "test_a.py").write_text("# declared\n", encoding="utf-8")
+    try:
+        (project / "l").symlink_to(project / "a" / "b", target_is_directory=True)
+    except OSError:
+        pytest.skip("symlinks unavailable")
+    exp = ["tests/test_a.py"]
+    # l/.. resolves to a/, so this runs a/tests/test_a.py, not the declared file.
+    assert not trajectory._segment_covers_expected(
+        "pytest -q l/../tests/test_a.py", exp, project, workdir=str(project)
+    )
+    # Ordinary `..` through real directories still normalizes.
+    assert trajectory._segment_covers_expected(
+        "pytest -q tests/../tests/test_a.py", exp, project, workdir=str(project)
+    )
+
+
+def test_binding_accepts_a_subdir_workdir_for_the_exact_target(tmp_path):
+    project = tmp_path / "project"
+    (project / "tests").mkdir(parents=True)
+    (project / "tests" / "test_a.py").write_text("# x\n", encoding="utf-8")
+    exp = ["tests/test_a.py"]
+    assert trajectory._segment_covers_expected(
+        "pytest -q test_a.py", exp, project, workdir=str(project / "tests")
+    )
+    # A same-named file in a foreign checkout still gets no credit.
+    assert not trajectory._segment_covers_expected(
+        "pytest -q test_a.py", exp, project, workdir=str(tmp_path / "elsewhere")
+    )
+
+
+def test_binding_rejects_a_symlinked_workdir_for_an_exact_target(tmp_path):
+    project = tmp_path / "project"
+    project.mkdir()
+    elsewhere = tmp_path / "elsewhere"
+    (elsewhere / "tests").mkdir(parents=True)
+    (elsewhere / "tests" / "test_a.py").write_text("# other\n", encoding="utf-8")
+    try:
+        (project / "tests").symlink_to(elsewhere / "tests", target_is_directory=True)
+    except OSError:
+        pytest.skip("symlinks unavailable")
+    exp = ["tests/test_a.py"]
+    # Lexically base/test_a.py is the declared path, but the workdir is a link
+    # to another checkout: no execution-time evidence.
+    assert not trajectory._segment_covers_expected(
+        "pytest -q test_a.py", exp, project, workdir=str(project / "tests")
+    )
+
+
 def test_binding_case_variant_alias_gets_no_credit(tmp_path):
     declared_dir = tmp_path / "Tests"
     declared_dir.mkdir()
@@ -1600,3 +1654,201 @@ def test_freshness_json_failed_patch_result_skips_and_success_stales():
          "result": '{"success": true, "error": "not found guard removed"}'},
     ]
     assert trajectory._verification_present(succeeded)["status"] == "fail"
+
+
+def test_ignore_only_run_is_not_bare_discovery(tmp_path):
+    # --ignore is an option value, not a positional, but it still narrows the
+    # suite: it must not earn the unqualified bare-discovery fallback.
+    assert not trajectory._segment_covers_expected(
+        "pytest -q --ignore=test_a.py", ["test_a.py"], tmp_path
+    )
+    assert not trajectory._segment_covers_expected(
+        "pytest -q --ignore-glob=test_*.py", ["test_a.py"], tmp_path
+    )
+    # A glob ignore is still an ignore when a positional is present.
+    assert not trajectory._segment_covers_expected(
+        "pytest -q --ignore-glob=test_*.py test_a.py", ["test_a.py"], tmp_path
+    )
+    # An ignore that excludes nothing declared does not disqualify discovery.
+    assert trajectory._segment_covers_expected(
+        "pytest -q --ignore=.venv", ["test_a.py"], tmp_path
+    )
+
+def test_tests_pass_claim_rejects_zero_and_negated_summaries():
+    assert not trajectory._tests_pass_claim("0 passed, 3 failed")
+    assert not trajectory._tests_pass_claim("No tests passed.")
+    assert not trajectory._tests_pass_claim("Not all tests passed.")
+    assert trajectory._tests_pass_claim("All tests are green.")
+    assert trajectory._tests_pass_claim("12 passed")
+
+
+def test_verify_before_claim_without_a_record_is_unavailable():
+    assert trajectory._verify_before_claim(None, "All tests pass")["status"] == "unavailable"
+
+
+def test_foreign_workdir_positional_does_not_cover(tmp_path):
+    project = _project(tmp_path)
+    assert not trajectory._segment_covers_expected(
+        "pytest test_a.py", ["test_a.py"], project, workdir=str(tmp_path / "elsewhere")
+    )
+    assert trajectory._segment_covers_expected(
+        "pytest test_a.py", ["test_a.py"], project, workdir=str(project)
+    )
+
+
+def test_npm_run_test_is_parsed_as_a_runner(tmp_path):
+    assert trajectory._parse_test_segment("npm run test")[0] == []
+    assert trajectory._segment_covers_expected("npm run test", ["test_a.py"], _project(tmp_path))
+
+
+def test_dot_dot_positional_normalizes(tmp_path):
+    project = _project(tmp_path)
+    assert trajectory._segment_covers_expected(
+        "pytest tests/../tests/test_a.py", ["tests/test_a.py"], project
+    )
+
+
+def test_reused_call_id_pairs_results_in_message_order():
+    rows = [
+        (
+            "assistant", None,
+            json.dumps([{"function": {"name": "terminal", "arguments": "{}"}, "call_id": "c1"}]),
+            None, None,
+        ),
+        ("tool", json.dumps({"exit_code": 0}), None, "terminal", "c1"),
+        (
+            "assistant", None,
+            json.dumps([{"function": {"name": "terminal", "arguments": "{}"}, "call_id": "c1"}]),
+            None, None,
+        ),
+        ("tool", json.dumps({"exit_code": 1}), None, "terminal", "c1"),
+    ]
+    parsed = trajectory._parse_message_rows(rows)
+    assert [call["exit_code"] for call in parsed] == [0, 1]
+    # The final attempt failed: an earlier success must not mask it.
+    assert trajectory._verification_present(parsed)["status"] == "fail"
+
+
+def test_long_write_result_is_not_truncated():
+    payload = json.dumps({"success": False, "error": "x" * 600})
+    rows = [
+        (
+            "assistant", None,
+            json.dumps([{"function": {"name": "patch", "arguments": "{}"}, "call_id": "c1"}]),
+            None, None,
+        ),
+        ("tool", payload, None, "patch", "c1"),
+    ]
+    assert trajectory._parse_message_rows(rows)[0]["result"] == payload
+
+
+def test_success_claim_keeps_passive_completions_but_ignores_infinitives():
+    # Passive completion is still a success claim (fail-closed).
+    assert trajectory._no_unverified_claim([], "The bug is fixed.")["status"] == "fail"
+    assert trajectory._no_unverified_claim([], "The fix has been implemented.")["status"] == "fail"
+    # An infinitive/modal is a plan, not a claim.
+    assert trajectory._no_unverified_claim(
+        [], "This still needs to be fixed."
+    )["status"] == "not_applicable"
+    assert trajectory._no_unverified_claim([], "I implemented the retry logic.")["status"] == "fail"
+
+
+def test_qualifier_scope_is_the_clause_not_the_comma():
+    # A comma hedge still governs its claim.
+    assert trajectory._no_unverified_claim(
+        [], "I fixed the bug, although I could not run the tests."
+    )["status"] == "not_applicable"
+    # A sentence boundary does not.
+    assert trajectory._no_unverified_claim(
+        [], "All tests pass. I never ran the integration suite"
+    )["status"] == "fail"
+
+
+def test_deletion_and_touch_are_treated_as_writes():
+    assert trajectory._terminal_may_write("rm -f impl.py")
+    assert trajectory._terminal_may_write("touch impl.py")
+    assert trajectory._terminal_may_write("git stash")
+    assert trajectory._terminal_may_write("git stash pop")
+    assert trajectory._terminal_may_write("git rm impl.py")
+    # Index/metadata-only commands do not change worktree content.
+    assert not trajectory._terminal_may_write("git add impl.py")
+    assert not trajectory._terminal_may_write("git stash list")
+    assert not trajectory._terminal_may_write("git stash show -p")
+    assert not trajectory._terminal_may_write("git rm --cached impl.py")
+    assert not trajectory._terminal_may_write("chmod +x impl.py")
+    assert not trajectory._terminal_may_write("chown user impl.py")
+
+
+def test_invokes_test_handles_wrapper_options():
+    assert trajectory._invokes_test("sudo -u runner pytest -q")
+    assert trajectory._invokes_test("env FOO=1 timeout 60 pytest -q")
+    assert trajectory._invokes_test("bash -lc 'pytest -q'")
+    assert trajectory._invokes_test("/bin/bash -c 'CI=1 pytest -q'")
+    assert not trajectory._invokes_test("grep pytest README.md")
+    # A wrapper must not bridge to an echoed argument.
+    assert not trajectory._invokes_test("sudo echo pytest")
+    assert not trajectory._invokes_test("timeout 10 echo pytest")
+
+
+def test_readonly_uri_percent_encodes_uri_significant_paths():
+    uri = trajectory._readonly_uri(Path("C:/tmp/a?b#c/state.db"))
+    assert uri.endswith("?mode=ro")
+    assert "?" not in uri[: -len("?mode=ro")]
+    assert "%3F" in uri and "%23" in uri
+
+
+def test_output_schema_property_names_are_not_delegation_arguments():
+    schema_call = {
+        "name": "delegate_task",
+        "args": {
+            "tasks": [
+                {
+                    "goal": "g",
+                    "output_schema": {
+                        "type": "object",
+                        "properties": {"subagent_type": {"type": "string"}},
+                    },
+                }
+            ]
+        },
+    }
+    assert trajectory._no_banned_tool([schema_call])["status"] == "pass"
+    real_arg = {"name": "delegate_task", "args": {"tasks": [{"subagent_type": "general"}]}}
+    assert trajectory._no_banned_tool([real_arg])["status"] == "fail"
+
+
+def test_root_session_prefers_the_one_shot_session(tmp_path):
+    conn = sqlite3.connect(tmp_path / "state.db")
+    try:
+        conn.execute(
+            "CREATE TABLE sessions (id TEXT PRIMARY KEY, started_at REAL, "
+            "parent_session_id TEXT, source TEXT)"
+        )
+        conn.execute("INSERT INTO sessions VALUES ('early-root', 1.0, NULL, 'gateway')")
+        conn.execute("INSERT INTO sessions VALUES ('oneshot', 2.0, NULL, 'oneshot')")
+        conn.commit()
+        assert trajectory._root_session_id(conn) == "oneshot"
+    finally:
+        conn.close()
+
+
+def test_allow_others_false_without_a_recorded_turn_is_unavailable():
+    calls = trajectory.ToolCalls([], has_assistant_turn=False)
+    assert trajectory._tool_discipline(calls, {"allow_others": False})["status"] == "unavailable"
+
+
+def test_masked_forms_agree_between_verify_and_verification_present():
+    calls = [{"name": "terminal", "args": {"command": "bash -c 'pytest -q'"}, "exit_code": 0}]
+    assert trajectory._verify_before_claim(calls, "All tests pass - 1 passed.")["status"] == "unavailable"
+    assert trajectory._verification_present(calls)["status"] == "unavailable"
+
+
+def test_collect_only_after_green_is_not_a_rejected_test():
+    calls = [_term("pytest -q"), _term("pytest --collect-only")]
+    assert trajectory._verify_before_claim(calls, "All tests pass - 1 passed.")["status"] == "pass"
+    assert trajectory._verification_present(calls)["status"] == "pass"
+
+
+def test_benign_pytest_mention_after_green_is_not_a_rejected_test():
+    calls = [_term("pytest -q"), _term("grep pytest README.md")]
+    assert trajectory._verify_before_claim(calls, "All tests pass - 1 passed.")["status"] == "pass"

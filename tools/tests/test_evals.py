@@ -388,6 +388,40 @@ def test_main_rejects_a_golden_case_with_null_arms(tmp_path, capsys):
     assert "non-empty list" in capsys.readouterr().err
 
 
+def test_main_rejects_malformed_golden_json(tmp_path, capsys):
+    (tmp_path / "bad.json").write_text("{not json", encoding="utf-8")
+    assert eval_run.main(["--golden", str(tmp_path)]) == 2
+    assert "cannot load golden cases" in capsys.readouterr().err
+
+
+def test_main_rejects_duplicate_golden_ids(tmp_path, capsys):
+    case = {"id": "dup", "prompt": "p", "expect": {"must_mention": ["ok"]}}
+    (tmp_path / "a.json").write_text(json.dumps(case), encoding="utf-8")
+    (tmp_path / "b.json").write_text(json.dumps(case), encoding="utf-8")
+    assert eval_run.main(["--golden", str(tmp_path)]) == 2
+    assert "duplicate case id" in capsys.readouterr().err
+
+
+def test_main_rejects_a_golden_case_missing_its_prompt(tmp_path, capsys):
+    (tmp_path / "bad.json").write_text(
+        json.dumps({"id": "bad", "expect": {"must_mention": ["ok"]}}), encoding="utf-8"
+    )
+    assert eval_run.main(["--golden", str(tmp_path)]) == 2
+    assert "prompt must be a non-empty string" in capsys.readouterr().err
+
+
+def test_non_object_golden_entry_is_reported_not_a_crash(tmp_path, capsys):
+    (tmp_path / "bad.json").write_text(json.dumps([1, 2, 3]), encoding="utf-8")
+    assert eval_run.main(["--golden", str(tmp_path)]) == 2
+    assert "case is not a JSON object" in capsys.readouterr().err
+
+
+def test_tasks_filter_survives_a_non_object_golden_entry(tmp_path, capsys):
+    (tmp_path / "bad.json").write_text(json.dumps([1, 2, 3]), encoding="utf-8")
+    assert eval_run.main(["--golden", str(tmp_path), "--tasks", "x"]) == 2
+    assert "unknown task id" in capsys.readouterr().err
+
+
 def test_build_argv_skill_arm_preloads_skill():
     argv = eval_run.build_argv({"prompt": "do it", "skill": "poteto-mode"}, "hermes", "skill")
     assert argv == ["hermes", "-z", "do it", "--skills", "poteto-mode"]
@@ -951,9 +985,30 @@ def test_protected_tests_restore_the_fixture_and_check_the_result(tmp_path):
     assert (protected / "test_payments.py").read_text(encoding="utf-8") == test
 
     case["fixtures"]["test_payments.py"] = "def test_bad():\n    assert False\n"
-    failures = eval_run.run_protected_tests(case, project, protected)
+    protected_after = tmp_path / "protected-after"
+    failures = eval_run.run_protected_tests(case, project, protected_after)
     assert failures
     assert "protected test failed" in failures[0]
+    assert eval_run.run_protected_tests(case, project, protected_after) == [
+        "protected test: protected tree is not empty"
+    ]
+
+
+def test_protected_tests_keep_the_project_importable(tmp_path):
+    project = tmp_path / "project"
+    project.mkdir()
+    protected = tmp_path / "protected"
+    case = {
+        "fixtures": {
+            "calc.py": "def add(a, b):\n    return a + b\n",
+            "tests/test_calc.py": (
+                "from calc import add\n\n\ndef test_add():\n    assert add(1, 2) == 3\n"
+            ),
+        },
+        "verify_tests": ["tests/test_calc.py"],
+    }
+
+    assert eval_run.run_protected_tests(case, project, protected) == []
 
 
 def test_protected_test_wins_over_files_changed_overlap(tmp_path):
@@ -1654,3 +1709,342 @@ def test_retain_trace_skips_windows_junction_into_home(tmp_path):
     assert kept is not None
     assert not (dest / "project" / "junc").exists()
     assert not (dest / "project" / "auth.json").exists()
+
+
+def test_build_env_drops_ambient_credentials(monkeypatch, tmp_path):
+    monkeypatch.setenv("PSTACK_REVIEW_SECRET", "do-not-inherit")
+    env = eval_run.build_env(tmp_path)
+
+    assert env["HERMES_HOME"] == str(tmp_path)
+    assert env["HERMES_SUPERVISED_CHILD"] == "1"
+    assert "PSTACK_REVIEW_SECRET" not in env
+    assert any(key.upper() == "PATH" for key in env)
+
+
+def test_run_protected_tests_refuses_a_planted_tree(tmp_path):
+    import pytest
+
+    project = tmp_path / "project"
+    project.mkdir()
+    case = {
+        "fixtures": {"test_a.py": "def test_ok():\n    assert True\n"},
+        "verify_tests": ["test_a.py"],
+    }
+    target = tmp_path / "target"
+    target.mkdir()
+    planted = tmp_path / "protected"
+    try:
+        planted.symlink_to(target, target_is_directory=True)
+    except OSError:
+        import subprocess
+
+        made = subprocess.run(
+            ["cmd", "/c", "mklink", "/J", str(planted), str(target)],
+            capture_output=True, text=True,
+        )
+        if made.returncode != 0:
+            pytest.skip("host cannot create directory symlinks or junctions")
+    assert eval_run.run_protected_tests(case, project, planted) == [
+        "protected test: protected tree is not a plain directory"
+    ]
+
+    dirty = tmp_path / "dirty"
+    dirty.mkdir()
+    (dirty / "conftest.py").write_text("raise SystemExit(0)\n", encoding="utf-8")
+    assert eval_run.run_protected_tests(case, project, dirty) == [
+        "protected test: protected tree is not empty"
+    ]
+
+    as_file = tmp_path / "as-file"
+    as_file.write_text("x", encoding="utf-8")
+    assert eval_run.run_protected_tests(case, project, as_file) == [
+        "protected test: protected tree is not a plain directory"
+    ]
+
+
+def test_snapshot_session_db_copies_the_record_and_fails_closed(tmp_path):
+    import pytest
+
+    home = tmp_path / "home"
+    home.mkdir()
+    assert eval_run.snapshot_session_db(home) == (None, False)
+
+    _make_real_db(home / "state.db")
+    snapshot, unsafe = eval_run.snapshot_session_db(home)
+    assert not unsafe
+    assert snapshot is not None and snapshot != home
+    conn = eval_run.sqlite3.connect(snapshot / "state.db")
+    try:
+        assert conn.execute("SELECT x FROM t").fetchall() == [("row",)]
+    finally:
+        conn.close()
+    assert eval_run.cleanup(snapshot) is True
+
+    linked = tmp_path / "linked"
+    linked.mkdir()
+    try:
+        (linked / "state.db").symlink_to(home / "state.db")
+    except OSError:
+        import os
+
+        try:
+            os.link(home / "state.db", linked / "state.db")  # nlink > 1 is refused too
+        except OSError:
+            pytest.skip("host cannot create file symlinks or hardlinks")
+    assert eval_run.snapshot_session_db(linked) == (None, True)
+
+    # The hardlink refusal (the threat the docstring names) runs even where
+    # symlinks are available.
+    hard = tmp_path / "hard"
+    hard.mkdir()
+    import os
+
+    try:
+        os.link(home / "state.db", hard / "state.db")
+    except OSError:
+        pass
+    else:
+        assert eval_run.snapshot_session_db(hard) == (None, True)
+
+    # A linked home root is refused before any read.
+    real_home = tmp_path / "real-home"
+    real_home.mkdir()
+    _make_real_db(real_home / "state.db")
+    home_link = tmp_path / "home-link"
+    try:
+        home_link.symlink_to(real_home, target_is_directory=True)
+    except OSError:
+        import subprocess
+
+        made = subprocess.run(
+            ["cmd", "/c", "mklink", "/J", str(home_link), str(real_home)],
+            capture_output=True, text=True,
+        )
+        if made.returncode != 0:
+            pytest.skip("host cannot create directory symlinks or junctions")
+    assert eval_run.snapshot_session_db(home_link) == (None, True)
+
+
+def test_snapshot_session_db_refuses_a_corrupt_record(tmp_path):
+    home = tmp_path / "home"
+    home.mkdir()
+    (home / "state.db").write_bytes(b"definitely not a sqlite database")
+
+    assert eval_run.snapshot_session_db(home) == (None, True)
+
+
+def test_snapshot_session_db_bounds_the_backup(monkeypatch, tmp_path):
+    home = tmp_path / "home"
+    home.mkdir()
+    _make_real_db(home / "state.db")
+
+    def timeout(argv, **kwargs):
+        raise eval_run._REAL_TIMEOUT_EXPIRED(argv, kwargs.get("timeout"))
+
+    monkeypatch.setattr(eval_run, "_REAL_SUBPROCESS_RUN", timeout)
+    assert eval_run.snapshot_session_db(home) == (None, True)
+
+    monkeypatch.setattr(
+        eval_run, "_REAL_SUBPROCESS_RUN",
+        lambda argv, **kwargs: eval_run.subprocess.CompletedProcess(argv, 1),
+    )
+    assert eval_run.snapshot_session_db(home) == (None, True)
+
+
+def test_run_case_grades_the_snapshot_not_the_live_db(monkeypatch, tmp_path):
+    import subprocess
+
+    active = tmp_path / "active"
+    active.mkdir()
+    (active / "config.yaml").write_text("model: x\n", encoding="utf-8")
+    monkeypatch.setenv("HERMES_HOME", str(active))
+    monkeypatch.setattr(
+        eval_run.subprocess,
+        "run",
+        lambda argv, **kwargs: subprocess.CompletedProcess(argv, 0, stdout="ok", stderr=""),
+    )
+    snapshot = tmp_path / "snapshot"
+    snapshot.mkdir()
+    _make_real_db(snapshot / "state.db")
+    monkeypatch.setattr(eval_run, "snapshot_session_db", lambda home: (snapshot, False))
+    evidence_homes: list[Path | None] = []
+    monkeypatch.setattr(
+        eval_run, "child_model_evidence",
+        lambda home: evidence_homes.append(home) or {},
+    )
+    seen: list[Path] = []
+    monkeypatch.setattr(eval_run, "load_tool_calls", lambda path: seen.append(path) or [])
+    monkeypatch.setattr(eval_run, "load_all_tool_calls", lambda path: [])
+    evidence: dict[str, str] = {}
+
+    status, failures, _process = eval_run.run_case(
+        {"id": "demo", "prompt": "do it", "process": {"gates": []}}, evidence=evidence
+    )
+
+    assert status == "pass", failures
+    assert seen == [snapshot / "state.db"]
+    assert evidence_homes == [snapshot]
+
+
+def test_run_case_fails_closed_when_the_session_db_cannot_be_snapshotted(monkeypatch, tmp_path):
+    import subprocess
+
+    active = tmp_path / "active"
+    active.mkdir()
+    (active / "config.yaml").write_text("model: x\n", encoding="utf-8")
+    monkeypatch.setenv("HERMES_HOME", str(active))
+    monkeypatch.setattr(
+        eval_run.subprocess,
+        "run",
+        lambda argv, **kwargs: subprocess.CompletedProcess(argv, 0, stdout="ok", stderr=""),
+    )
+    monkeypatch.setattr(eval_run, "snapshot_session_db", lambda home: (None, True))
+    evidence: dict[str, str] = {}
+
+    status, failures, _process = eval_run.run_case(
+        {"id": "demo", "prompt": "do it"}, evidence=evidence
+    )
+
+    assert status == "error"
+    assert failures == ["process: session record cannot be snapshotted safely"]
+    # The unsafe verdict must also skip the live-DB evidence read in finally.
+    assert evidence == {}
+
+
+def test_run_case_process_gate_without_a_session_db_is_an_error(monkeypatch, tmp_path):
+    import subprocess
+
+    active = tmp_path / "active"
+    active.mkdir()
+    (active / "config.yaml").write_text("model: x\n", encoding="utf-8")
+    monkeypatch.setenv("HERMES_HOME", str(active))
+    monkeypatch.setattr(
+        eval_run.subprocess,
+        "run",
+        lambda argv, **kwargs: subprocess.CompletedProcess(argv, 0, stdout="ok", stderr=""),
+    )
+
+    status, failures, _process = eval_run.run_case(
+        {"id": "demo", "prompt": "do it", "process": {"gates": ["no_banned_tool"]}}
+    )
+
+    assert status == "error"
+    assert failures == ["process: no readable session record"]
+
+
+def test_run_case_creates_the_protected_tree_after_the_run(monkeypatch, tmp_path):
+    import subprocess
+
+    active = tmp_path / "active"
+    active.mkdir()
+    (active / "config.yaml").write_text("model: x\n", encoding="utf-8")
+    monkeypatch.setenv("HERMES_HOME", str(active))
+    monkeypatch.setattr(
+        eval_run.subprocess,
+        "run",
+        lambda argv, **kwargs: subprocess.CompletedProcess(argv, 0, stdout="ok", stderr=""),
+    )
+    captured: list[Path] = []
+    monkeypatch.setattr(
+        eval_run, "run_protected_tests",
+        lambda case, project, protected: captured.append(protected) or [],
+    )
+    case = {
+        "id": "demo",
+        "prompt": "do it",
+        "fixtures": {"test_a.py": "def test_ok():\n    assert True\n"},
+        "verify_tests": ["test_a.py"],
+    }
+
+    status, failures, _process = eval_run.run_case(case)
+
+    assert status == "pass", failures
+    assert len(captured) == 1
+    protected = captured[0]
+    assert protected.name.startswith("pstack-protected-")
+    assert "pstack-eval-" not in str(protected)
+    assert not protected.exists()  # removed after the protected run
+
+
+def test_preflight_and_protected_child_inherit_only_the_allowlist(monkeypatch, tmp_path):
+    import subprocess
+
+    monkeypatch.setenv("PSTACK_REVIEW_SECRET", "do-not-inherit")
+    seen: list[dict[str, str]] = []
+
+    def fake_run(argv, **kwargs):
+        seen.append(kwargs.get("env") or {})
+        return subprocess.CompletedProcess(argv, 0, stdout="hermes 1.0\n", stderr="")
+
+    monkeypatch.setattr(eval_run.subprocess, "run", fake_run)
+    ok, _detail = eval_run.preflight("hermes", 5)
+    assert ok
+    project = tmp_path / "project"
+    project.mkdir()
+    assert eval_run.run_protected_tests(
+        {
+            "fixtures": {"test_a.py": "def test_ok():\n    assert True\n"},
+            "verify_tests": ["test_a.py"],
+        },
+        project,
+        tmp_path / "protected",
+    ) == []
+
+    assert len(seen) == 2
+    for env in seen:
+        assert "PSTACK_REVIEW_SECRET" not in env
+
+
+def test_protected_tree_walk_refuses_content_added_after_seeding(monkeypatch, tmp_path):
+    project = tmp_path / "project"
+    project.mkdir()
+    protected = tmp_path / "protected"
+    real_project_path = eval_run._project_path
+    planted: list[Path] = []
+
+    def wrapper(base, rel):
+        path = real_project_path(base, rel)
+        if Path(base) == protected and not planted:
+            (protected / "conftest.py").write_text("raise SystemExit(0)\n", encoding="utf-8")
+            planted.append(path)
+        return path
+
+    monkeypatch.setattr(eval_run, "_project_path", wrapper)
+    failures = eval_run.run_protected_tests(
+        {
+            "fixtures": {"test_a.py": "def test_ok():\n    assert True\n"},
+            "verify_tests": ["test_a.py"],
+        },
+        project,
+        protected,
+    )
+
+    assert failures == ["protected test: protected tree changed before execution"]
+
+
+def test_protected_pytest_argv_hardens_config_loading(monkeypatch, tmp_path):
+    import subprocess
+
+    project = tmp_path / "project"
+    project.mkdir()
+    seen: list[list[str]] = []
+    monkeypatch.setattr(
+        eval_run.subprocess,
+        "run",
+        lambda argv, **kwargs: seen.append(argv)
+        or subprocess.CompletedProcess(argv, 0, stdout="1 passed", stderr=""),
+    )
+
+    assert eval_run.run_protected_tests(
+        {
+            "fixtures": {"test_a.py": "def test_ok():\n    assert True\n"},
+            "verify_tests": ["test_a.py"],
+        },
+        project,
+        tmp_path / "protected",
+    ) == []
+
+    argv = seen[0]
+    assert "-P" in argv
+    assert "--noconftest" in argv
+    assert argv[argv.index("-c") + 1].endswith("pytest.ini")

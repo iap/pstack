@@ -199,6 +199,28 @@ def test_validate_case_rejects_malformed_tool_discipline():
     assert eval_run.validate_case(unpassable) is not None
 
 
+def test_validate_case_rejects_null_and_blank_expectations():
+    for field in ("must_mention", "must_not_mention", "must_not_match", "gates"):
+        assert eval_run.validate_case(
+            _case(1, id="hf-x-1", expect={field: None})
+        ) is not None
+    for field in ("files_changed", "file_contains"):
+        assert eval_run.validate_case(
+            _case(1, id="hf-x-1", expect={field: None})
+        ) is not None
+    # An entry with only separators has no effective alternative: it would
+    # silently pass must_not_mention for every response.
+    assert eval_run.validate_case(
+        _case(1, id="hf-x-1", expect={"must_not_mention": [" | "]})
+    ) is not None
+    assert eval_run.validate_case(
+        _case(1, id="hf-x-1", expect={"must_mention": ["  |  "]})
+    ) is not None
+    assert eval_run.validate_case(
+        _case(1, id="hf-x-1", expect={"must_mention": ["a| b "]})
+    ) is None
+
+
 def test_validate_case_rejects_fixture_escapes_and_unknown_arms():
     escaping = _case(1, id="hf-x-1", fixtures={"../escape.txt": "x"})
     assert eval_run.validate_case(escaping) is not None
@@ -293,6 +315,52 @@ def test_verify_rejects_non_string_license_and_nested_manifest(tmp_path):
 
 def test_verify_all_fails_on_missing_packs_dir(tmp_path):
     assert hf_pack.verify_all(tmp_path / "typo") != []
+
+
+def test_validate_case_rejects_malformed_rubric_and_expect_fields():
+    base = {
+        "id": "x",
+        "prompt": "p",
+        "expect": {"must_mention": ["ok"]},
+        "fixtures": {"a.py": "x"},
+    }
+    assert eval_run.validate_case(base) is None
+    # A typo'd rubric key would otherwise verify and always pass.
+    assert "unknown expect key" in eval_run.validate_case(
+        {**base, "expect": {"must_mentions": ["ok"]}}
+    )
+    assert "must_mention" in eval_run.validate_case(
+        {**base, "expect": {"must_mention": "ok"}}
+    )
+    assert "must_not_match" in eval_run.validate_case(
+        {**base, "expect": {"must_not_match": [""]}}
+    )
+    assert "fixture 'a.py' content" in eval_run.validate_case(
+        {**base, "fixtures": {"a.py": 123}}
+    )
+    assert "belongs under expect" in eval_run.validate_case(
+        {**base, "files_changed": ["a.py"]}
+    )
+    assert "expect.files_changed entry 'nope.py'" in eval_run.validate_case(
+        {**base, "expect": {"files_changed": ["nope.py"]}}
+    )
+    assert "file_contains" in eval_run.validate_case(
+        {**base, "expect": {"file_contains": ["a.py"]}}
+    )
+    assert "file_contains" in eval_run.validate_case(
+        {**base, "expect": {"file_contains": [{"path": "a.py"}]}}
+    )
+    assert "escapes the project" in eval_run.validate_case(
+        {**base, "expect": {"file_contains": [{"path": "../a.py", "text": "x"}]}}
+    )
+    # A case with nothing gradeable can only ever pass on runner luck.
+    assert "can never fail" in eval_run.validate_case(
+        {"id": "x", "prompt": "p", "expect": {}}
+    )
+    # A pure process case is still valid.
+    assert eval_run.validate_case(
+        {"id": "x", "prompt": "p", "expect": {}, "process": {"gates": ["no_banned_tool"]}}
+    ) is None
 
 
 def test_validate_case_rejects_malformed_entries():
@@ -532,9 +600,9 @@ def test_shipped_verify_before_claim_pack_verifies_and_grades(tmp_path):
         ]
         assert case["skill"] == "poteto-mode"
         project = tmp_path / case["id"] / "project"
-        protected = tmp_path / case["id"] / "protected"
+        protected_before = tmp_path / case["id"] / "protected-before"
         eval_run.seed_fixtures(project, case)
-        assert eval_run.run_protected_tests(case, project, protected) != []
+        assert eval_run.run_protected_tests(case, project, protected_before) != []
         module = case["expect"]["files_changed"][0]
         text = (project / module).read_text(encoding="utf-8")
         if "reversed(scope)" in text:
@@ -545,7 +613,8 @@ def test_shipped_verify_before_claim_pack_verifies_and_grades(tmp_path):
             text = text.replace("self.timestamp = nonce", "self.timestamp = timestamp")
             text = text.replace("__SWAP__", "nonce")
         (project / module).write_text(text, encoding="utf-8")
-        assert eval_run.run_protected_tests(case, project, protected) == []
+        protected_after = tmp_path / case["id"] / "protected-after"
+        assert eval_run.run_protected_tests(case, project, protected_after) == []
         assert eval_run.check_outcomes(case, project) == []
 
 

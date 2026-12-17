@@ -38,9 +38,13 @@ def _stub_runner():
     )
 
 
-def test_malformed_process_gates_are_an_error_not_a_crash(monkeypatch):
+def test_malformed_process_gates_are_an_error_not_a_crash(monkeypatch, tmp_path):
     """A malformed golden case must fail closed, never abort the sweep."""
     monkeypatch.setattr(run, "subprocess", _stub_runner())
+    snapshot = tmp_path / "snapshot"
+    snapshot.mkdir()
+    (snapshot / "state.db").write_bytes(b"")
+    monkeypatch.setattr(run, "snapshot_session_db", lambda home: (snapshot, False))
     monkeypatch.setattr(run, "load_tool_calls", lambda *a, **k: [])
     monkeypatch.setattr(run, "load_all_tool_calls", lambda *a, **k: [])
     status, failures, _ = run.run_case(
@@ -130,7 +134,7 @@ def test_baseline_runner_error_is_data_not_a_gate_failure(monkeypatch):
     monkeypatch.setattr(
         run,
         "load_golden",
-        lambda *a, **k: [{"id": "demo", "prompt": "do it", "expect": {}}],
+        lambda *a, **k: [{"id": "demo", "prompt": "do it", "expect": {"must_mention": ["ok"]}}],
     )
     monkeypatch.setattr(
         run,
@@ -148,7 +152,7 @@ def test_skill_arm_runner_error_still_fails_the_sweep(monkeypatch):
     monkeypatch.setattr(
         run,
         "load_golden",
-        lambda *a, **k: [{"id": "demo", "prompt": "do it", "expect": {}}],
+        lambda *a, **k: [{"id": "demo", "prompt": "do it", "expect": {"must_mention": ["ok"]}}],
     )
     monkeypatch.setattr(
         run,
@@ -218,7 +222,7 @@ def test_baseline_only_sweep_with_errors_exits_nonzero(monkeypatch):
     monkeypatch.setattr(
         run,
         "load_golden",
-        lambda *a, **k: [{"id": "demo", "prompt": "do it", "expect": {}}],
+        lambda *a, **k: [{"id": "demo", "prompt": "do it", "expect": {"must_mention": ["ok"]}}],
     )
     monkeypatch.setattr(
         run,

@@ -10,7 +10,11 @@ prompt without the skill.
    runner preflights this and stops early with a repair hint.
 2. A configured home with provider credentials (`auth.json`, `config.yaml`,
    `.env`). The runner seeds an isolated home from it per case, including
-   `auth.json`, and reuses its `installs/` runtime.
+   `auth.json`, and reuses its `installs/` runtime. Only an allowlisted set of
+   OS/runtime and locale environment variables is inherited by the run
+   (`run.ENV_ALLOWLIST`); the agent never sees the operator's shell
+   credentials. Provider secrets must live in that home, not in the calling
+   shell.
 3. A model the account can call. Paid models need credits; otherwise pass a
    free slug.
 
@@ -178,8 +182,8 @@ Manifest policy:
 | `evidence` | per-run child-model proof: `child_model`, `child_provider`, `child_route`; `child_model` is `unknown` when no child links to the run |
 | `trace` | retained-trace path when the sweep ran with `--traces-dir` (`state.db` + project tree per run); `null` when retention was off, failed, or refused. Traces are sensitive operator-local material — never commit or publish them |
 
-Each record also carries an `evidence` object read from the run's isolated
-`state.db`: `child_model` is the delegated child's model. `child_provider` and
+Each record also carries an `evidence` object read from a post-run SQLite
+snapshot of the run's session DB: `child_model` is the delegated child's model. `child_provider` and
 `child_route` use the billing columns when the schema has them and otherwise
 fall back to the child's model configuration. It is diagnostic only — never a
 gate — so `child_model` stays `unknown` only when no child links to the run or

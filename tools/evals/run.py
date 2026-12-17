@@ -60,6 +60,44 @@ RESTRICTED_TOOLSETS = "file,todo,clarify"
 CHECKOUT_SKILLS = str(ROOT / "skills")
 SKILL_SNAPSHOT = "eval-skills"
 PROJECT_TOKEN = "{PROJECT}"
+# The grading snapshot must be a real, killable OS process. SQLite's backup
+# API cannot be aborted from the same process: sqlite3_backup_step ignores both
+# the progress callback's return value and Connection.interrupt() (probed on
+# 3.11). Tests stub subprocess.run for the hermes child, so capture the real
+# one at import time.
+_REAL_SUBPROCESS_RUN = subprocess.run
+_REAL_TIMEOUT_EXPIRED = subprocess.TimeoutExpired
+_BACKUP_TIMEOUT_S = 30
+_BACKUP_SNIPPET = (
+    "import sqlite3, sys\n"
+    "src = sqlite3.connect(sys.argv[1], uri=True, timeout=5)\n"
+    "dst = sqlite3.connect(sys.argv[2])\n"
+    "try:\n"
+    "    src.backup(dst)\n"
+    "finally:\n"
+    "    dst.close()\n"
+    "    src.close()\n"
+)
+# Only OS/runtime and locale variables cross into an evaluated run. The agent
+# under test (and any prompt-injected pack case) must not inherit the
+# operator's ambient credentials: provider secrets come from the seeded home
+# (config.yaml/.env/auth.json), which seed_home copies.
+ENV_ALLOWLIST = frozenset(
+    {
+        "PATH", "PATHEXT", "SYSTEMROOT", "SYSTEMDRIVE", "WINDIR", "COMSPEC",
+        "TEMP", "TMP", "TMPDIR", "HOME", "USERPROFILE", "HOMEDRIVE", "HOMEPATH",
+        "APPDATA", "LOCALAPPDATA", "PROGRAMDATA", "PROGRAMFILES",
+        "PROGRAMFILES(X86)", "COMMONPROGRAMFILES", "NUMBER_OF_PROCESSORS",
+        "PROCESSOR_ARCHITECTURE", "OS",
+        "LANG", "LANGUAGE", "LC_ALL", "LC_CTYPE", "LC_MESSAGES", "TZ", "TERM",
+        "SHELL", "USER", "LOGNAME", "PWD", "NO_COLOR", "CI",
+        "SSL_CERT_FILE", "SSL_CERT_DIR", "REQUESTS_CA_BUNDLE", "CURL_CA_BUNDLE",
+        "NODE_EXTRA_CA_CERTS",
+        # Provider transport reads these; values may carry proxy credentials,
+        # which are infrastructure config the operator already controls.
+        "HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "NO_PROXY",
+    }
+)
 
 
 def case_runs_on_arm(case: dict, arm: str) -> bool:
@@ -139,22 +177,63 @@ def validate_case(case: dict) -> str | None:
         fixtures = {}
     if not isinstance(fixtures, dict):
         return f"{case_id}: fixtures must be an object"
-    for key in fixtures:
+    for key, content in fixtures.items():
         if not isinstance(key, str) or not key or Path(key).is_absolute():
             return f"{case_id}: fixture key {key!r} is not a relative path"
         if ".." in Path(key).parts:
             return f"{case_id}: fixture key {key!r} escapes the project"
-    for field in ("verify_tests", "files_changed"):
-        listed = case.get(field)
-        if listed is None:
-            continue
+        if not isinstance(content, str):
+            return f"{case_id}: fixture {key!r} content must be a string"
+    if "files_changed" in case:
+        return f"{case_id}: files_changed belongs under expect"
+    listed = case.get("verify_tests")
+    if listed is not None:
         if not isinstance(listed, list):
-            return f"{case_id}: {field} must be a list"
+            return f"{case_id}: verify_tests must be a list"
         for item in listed:
             if not isinstance(item, str):
-                return f"{case_id}: {field} entry {item!r} is not a string"
+                return f"{case_id}: verify_tests entry {item!r} is not a string"
             if item not in fixtures:
-                return f"{case_id}: {field} entry {item!r} is not in fixtures"
+                return f"{case_id}: verify_tests entry {item!r} is not in fixtures"
+    allowed_expect = {
+        "must_mention", "must_not_mention", "must_not_match", "gates",
+        "files_changed", "file_contains",
+    }
+    unknown_expect = sorted(str(key) for key in set(expect) - allowed_expect)
+    if unknown_expect:
+        return f"{case_id}: unknown expect key(s): {', '.join(unknown_expect)}"
+    for field in ("must_mention", "must_not_mention", "must_not_match", "gates"):
+        if field not in expect:
+            continue
+        value = expect[field]
+        if not isinstance(value, list) or not all(isinstance(v, str) and v for v in value):
+            return f"{case_id}: expect.{field} must be a list of non-empty strings"
+        if field in ("must_mention", "must_not_mention"):
+            for entry in value:
+                if not any(part.strip() for part in entry.split("|")):
+                    return f"{case_id}: expect.{field} entry {entry!r} has no effective alternative"
+    if "files_changed" in expect:
+        changed = expect["files_changed"]
+        if not isinstance(changed, list):
+            return f"{case_id}: expect.files_changed must be a list"
+        for item in changed:
+            if not isinstance(item, str):
+                return f"{case_id}: expect.files_changed entry {item!r} is not a string"
+            if item not in fixtures:
+                return f"{case_id}: expect.files_changed entry {item!r} is not in fixtures"
+    if "file_contains" in expect:
+        contains = expect["file_contains"]
+        if not isinstance(contains, list):
+            return f"{case_id}: expect.file_contains must be a list"
+        for item in contains:
+            if not isinstance(item, dict) or set(item) != {"path", "text"}:
+                return f"{case_id}: expect.file_contains entries must be objects with path and text"
+            if not isinstance(item["path"], str) or not item["path"]:
+                return f"{case_id}: expect.file_contains path must be a non-empty string"
+            if not isinstance(item["text"], str) or not item["text"]:
+                return f"{case_id}: expect.file_contains text must be a non-empty string"
+            if Path(item["path"]).is_absolute() or ".." in Path(item["path"]).parts:
+                return f"{case_id}: expect.file_contains path {item['path']!r} escapes the project"
     process = case.get("process")
     if process is not None:
         if not isinstance(process, dict):
@@ -173,6 +252,16 @@ def validate_case(case: dict) -> str | None:
             problem = validate_tool_discipline_spec(process.get("tool_discipline"))
             if problem:
                 return f"{case_id}: {problem}"
+    has_rubric = any(
+        expect.get(field)
+        for field in (
+            "must_mention", "must_not_mention", "must_not_match", "gates",
+            "files_changed", "file_contains",
+        )
+    )
+    has_process = bool(process and process.get("gates"))
+    if not has_rubric and not has_process and not case.get("verify_tests"):
+        return f"{case_id}: case declares no rubric, process gate or verify_tests (it can never fail)"
     return None
 
 
@@ -284,6 +373,15 @@ def _is_plain_file(path: Path) -> bool:
     return stat.S_ISREG(st.st_mode) and st.st_nlink == 1 and not _is_link(path)
 
 
+def _readonly_uri(db_path: Path) -> str:
+    """Read-only SQLite URI with the path percent-encoded.
+
+    A literal '?' or '#' in a parent directory is path data, not URI syntax,
+    so the path goes through as_uri() instead of an f-string.
+    """
+    return f"{db_path.resolve().as_uri()}?mode=ro"
+
+
 def _copy_plain_file(src: Path, dst: Path) -> bool:
     """Copy *src* to *dst* through an open handle verified by fstat.
 
@@ -371,7 +469,7 @@ def _retain_trace(td: Path, dest: Path) -> str | None:
             skipped += 1
         else:
             staging_db = dest / "state.db-staging"
-            src = sqlite3.connect(f"file:{src_db}?mode=ro", uri=True, timeout=10)
+            src = sqlite3.connect(_readonly_uri(src_db), uri=True, timeout=10)
             try:
                 dst_conn = sqlite3.connect(staging_db)
                 try:
@@ -393,7 +491,7 @@ def _retain_trace(td: Path, dest: Path) -> str | None:
             src.close()
             # Verify the snapshot is a readable database before publishing.
             try:
-                check = sqlite3.connect(f"file:{staging_db}?mode=ro", uri=True)
+                check = sqlite3.connect(_readonly_uri(staging_db), uri=True)
                 try:
                     row = check.execute(
                         "SELECT count(*) FROM sqlite_master WHERE type='table'"
@@ -467,7 +565,7 @@ def preflight(hermes: str = "hermes", timeout: float = 60.0) -> tuple[bool, str]
     trigger its boot repairs.
     """
     with tempfile.TemporaryDirectory(prefix="pstack-preflight-") as home:
-        env = {**os.environ, "HERMES_HOME": home, "HERMES_SUPERVISED_CHILD": "1"}
+        env = {**_inherited_env(), "HERMES_HOME": home, "HERMES_SUPERVISED_CHILD": "1"}
         try:
             proc = subprocess.run(
                 [hermes, "--version"],
@@ -508,7 +606,7 @@ def child_model_evidence(home: Path) -> dict[str, str]:
     if not db.is_file():
         return evidence
     try:
-        with contextlib.closing(sqlite3.connect(f"file:{db}?mode=ro", uri=True)) as conn:
+        with contextlib.closing(sqlite3.connect(_readonly_uri(db), uri=True)) as conn:
             columns = _session_columns(conn)
             if "model" not in columns:
                 return evidence
@@ -555,7 +653,7 @@ def child_model_evidence(home: Path) -> dict[str, str]:
 def session_has_turns(db_path: Path) -> bool:
     """True only when the record holds both a user turn and an assistant turn."""
     try:
-        conn = sqlite3.connect(f"file:{db_path}?mode=ro", uri=True)
+        conn = sqlite3.connect(_readonly_uri(db_path), uri=True)
     except sqlite3.Error:
         return False
     try:
@@ -565,6 +663,41 @@ def session_has_turns(db_path: Path) -> bool:
     finally:
         conn.close()
     return "user" in roles and "assistant" in roles
+
+
+def snapshot_session_db(home: Path) -> tuple[Path | None, bool]:
+    """Copy the run's session DB outside the agent's reach before grading.
+
+    The agent under test shares the OS user with the harness and knows
+    ``HERMES_HOME`` (it is in the child environment), so the live DB is not
+    trustworthy evidence. Returns ``(snapshot_dir, unsafe)``: a fresh
+    directory holding a SQLite-backup copy of ``state.db``, ``(None, False)``
+    when the run left no DB, and ``(None, True)`` when the DB exists but cannot
+    be copied safely (links, non-regular file, SQLite error). The caller must
+    fail closed on ``unsafe`` rather than read the live file.
+    """
+    src_db = home / "state.db"
+    if _is_link(home) or _is_link(src_db):
+        return None, True
+    if not src_db.exists():
+        return None, False
+    if not _is_plain_file(src_db):
+        return None, True
+    dest_dir = Path(tempfile.mkdtemp(prefix="pstack-grade-"))
+    dest_db = dest_dir / "state.db"
+    try:
+        proc = _REAL_SUBPROCESS_RUN(
+            [sys.executable, "-c", _BACKUP_SNIPPET, _readonly_uri(src_db), str(dest_db)],
+            capture_output=True,
+            timeout=_BACKUP_TIMEOUT_S,
+        )
+    except (OSError, _REAL_TIMEOUT_EXPIRED):
+        cleanup(dest_dir)
+        return None, True
+    if proc.returncode != 0:
+        cleanup(dest_dir)
+        return None, True
+    return dest_dir, False
 
 
 def probe_session_record(
@@ -617,6 +750,16 @@ def probe_session_record(
             print(f"evals: could not remove probe temp dir {home_dir}", file=sys.stderr)
 
 
+def _inherited_env() -> dict[str, str]:
+    """The allowlisted slice of the operator's environment.
+
+    Allowlist rather than denylist: an unknown new secret variable is excluded
+    by default. Anything a run genuinely needs belongs in the seeded home's
+    ``.env``/``config.yaml``/``auth.json``, not in the operator's shell.
+    """
+    return {key: value for key, value in os.environ.items() if key.upper() in ENV_ALLOWLIST}
+
+
 def build_env(home: Path) -> dict[str, str]:
     """Environment for one eval run.
 
@@ -624,9 +767,13 @@ def build_env(home: Path) -> dict[str, str]:
     so boot does not try to finish a source update. On a dirty checkout that
     tail blocks every case for minutes before the model is even called — the
     harness must not inherit that repair obligation.
+
+    Only :data:`ENV_ALLOWLIST` variables are inherited; the agent must not see
+    the operator's credentials. Provider configuration arrives through the
+    seeded ``HERMES_HOME``.
     """
     return {
-        **os.environ,
+        **_inherited_env(),
         "HERMES_HOME": str(home),
         "HERMES_SUPERVISED_CHILD": "1",
     }
@@ -745,10 +892,25 @@ def check_outcomes(case: dict, project: Path) -> list[str]:
 
 
 def run_protected_tests(case: dict, project: Path, protected: Path) -> list[str]:
-    """Run original tests against the agent's result from an agent-unwritable tree."""
+    """Run original tests against the agent's result from an agent-unwritable tree.
+
+    The tree is seeded, then re-walked immediately before execution: every file
+    must be one the harness wrote, with no links. pytest runs with ``-P`` (cwd
+    is not on ``sys.path``, so a planted ``sitecustomize`` cannot run),
+    ``--noconftest`` and an explicit empty ``-c`` ini, so tree-supplied
+    ``conftest.py``/config cannot execute or change collection. A writer that
+    races the final walk is still a residual until the child process tree is
+    contained (tracked with the runner's orphan-process issue).
+    """
     names = case.get("verify_tests", [])
     if not names:
         return []
+    # The tree must be fresh: a pre-existing link or content could redirect the
+    # fixture writes or plant a conftest.py that pytest then executes.
+    if _is_link(protected) or (protected.exists() and not protected.is_dir()):
+        return ["protected test: protected tree is not a plain directory"]
+    if protected.exists() and any(protected.iterdir()):
+        return ["protected test: protected tree is not empty"]
     fixtures = case.get("fixtures", {})
     changed = set(case.get("expect", {}).get("files_changed", []))
     protected.mkdir(parents=True, exist_ok=True)
@@ -765,14 +927,36 @@ def run_protected_tests(case: dict, project: Path, protected: Path) -> list[str]
     for name in names:
         if name not in fixtures:
             return [f"protected test: no fixture for {name}"]
+    # An explicit ini keeps pytest from discovering a planted pytest.ini,
+    # pyproject.toml or setup.cfg in the tree.
+    ini = protected / "pytest.ini"
+    ini.write_text("[pytest]\n", encoding="utf-8")
+    expected = {
+        _project_path(protected, name).relative_to(protected.resolve()).as_posix()
+        for name in fixtures
+    } | {ini.name}
+    actual = set()
+    for path in protected.rglob("*"):
+        if _is_link(path):
+            return ["protected test: protected tree contains a link"]
+        if path.is_file():
+            actual.add(path.relative_to(protected).as_posix())
+    if actual != expected:
+        return ["protected test: protected tree changed before execution"]
     # PYTHONDONTWRITEBYTECODE: reseeding the protected tree within the same
     # second with a same-size module would otherwise reuse stale .pyc
     # (source mtime is stored in whole seconds; bug-fix swaps can be
     # size-neutral), silently grading the pre-fix code.
-    env = {**os.environ, "PYTHONPATH": str(protected), "PYTHONDONTWRITEBYTECODE": "1"}
+    env = {
+        **_inherited_env(),
+        "PYTHONDONTWRITEBYTECODE": "1",
+    }
     try:
         proc = subprocess.run(
-            [sys.executable, "-m", "pytest", "-q", "-p", "no:cacheprovider", *names],
+            [
+                sys.executable, "-P", "-m", "pytest", "-q", "-p", "no:cacheprovider",
+                "--noconftest", "-c", str(ini), "-o", "pythonpath=.", *names,
+            ],
             capture_output=True,
             text=True,
             timeout=120,
@@ -805,6 +989,8 @@ def run_case(
     # Hermes may still be flushing state when the case returns; a cleanup race
     # must not abort the sweep (observed: OSError 66 'workspace').
     td = Path(tempfile.mkdtemp(prefix="pstack-eval-"))
+    graded_home: Path | None = None
+    snapshot_unsafe = False
     outcome_failures: list[str] = []
     try:
         home = td / "home"
@@ -832,15 +1018,29 @@ def run_case(
         except (OSError, subprocess.TimeoutExpired) as exc:
             return "error", [f"runner error: {exc}"], []
 
+        # Grade a snapshot taken outside the agent's reach: the agent knows
+        # HERMES_HOME and shares our OS user, so the live DB is not evidence.
+        # The snapshot happens after the child exits and before any grading.
+        graded_home, unsafe = snapshot_session_db(home)
+        snapshot_unsafe = unsafe
+        if unsafe:
+            return "error", ["process: session record cannot be snapshotted safely"], []
+        if graded_home is None and case.get("process"):
+            # No DB existed when the snapshot was taken. Never fall back to the
+            # live path: a lingering child could create or rewrite it after the
+            # check, and the gates would grade unvetted evidence.
+            return "error", ["process: no readable session record"], []
+        graded_db = (graded_home / "state.db") if graded_home is not None else (home / "state.db")
+
         # Grade before the temp home is removed. A missing record is an error,
         # never a pass: the gate could not see the evidence it claims to judge.
         process: list[dict] = []
         if case.get("process"):
             try:
-                calls = load_tool_calls(home / "state.db")
+                calls = load_tool_calls(graded_db)
                 if calls is None:
                     return "error", ["process: no readable session record"], []
-                all_calls = load_all_tool_calls(home / "state.db")
+                all_calls = load_all_tool_calls(graded_db)
                 if all_calls is None and any(
                     gate in ("verification_present", "verify_before_claim", "no_unverified_claim")
                     for gate in case["process"]["gates"]
@@ -855,16 +1055,27 @@ def run_case(
                 return "error", [f"grade error: {exc}"], []
         try:
             outcome_failures = check_outcomes(case, project)
-            outcome_failures += run_protected_tests(case, project, td / "protected")
+            if case.get("verify_tests"):
+                # Create the protected tree only after the run, in a private
+                # mkdtemp: the agent must never have a window to plant links or
+                # a conftest.py in a tree pytest will execute.
+                protected = Path(tempfile.mkdtemp(prefix="pstack-protected-"))
+                try:
+                    outcome_failures += run_protected_tests(case, project, protected)
+                finally:
+                    if not cleanup(protected):
+                        print(f"evals: could not remove protected dir {protected}", file=sys.stderr)
         except Exception as exc:
             return "error", [f"outcome check error: {exc}"], []
 
     finally:
-        if evidence is not None:
+        if evidence is not None and not snapshot_unsafe:
             try:
-                evidence.update(child_model_evidence(td / "home"))
+                evidence.update(child_model_evidence(graded_home or td / "home"))
             except Exception as exc:  # diagnostics only: never mask the run result
                 print(f"evals: child-model evidence unavailable: {exc}", file=sys.stderr)
+        if graded_home is not None and not cleanup(graded_home):
+            print(f"evals: could not remove grade snapshot {graded_home}", file=sys.stderr)
         if traces_dir is not None:
             try:
                 kept = _retain_trace(td, Path(traces_dir))
@@ -1020,24 +1231,29 @@ def main(argv: list[str] | None = None) -> int:
             print(f"evals: cannot load pack cases: {exc}", file=sys.stderr)
             return 2
     else:
-        cases = load_golden(Path(args.golden))
-    # Duplicate rejection is pack-scoped (golden keeps its previous lenient
-    # behavior); non-dict entries are reported by validate_case below.
-    if args.pack:
-        seen_ids: set[str] = set()
-        for case in cases:
-            if not isinstance(case, dict):
-                continue
-            cid = case.get("id")
-            if isinstance(cid, str):
-                if cid in seen_ids:
-                    print(f"evals: duplicate case id: {cid}", file=sys.stderr)
-                    return 2
-                seen_ids.add(cid)
+        try:
+            cases = load_golden(Path(args.golden))
+        except (OSError, ValueError) as exc:
+            print(f"evals: cannot load golden cases: {exc}", file=sys.stderr)
+            return 2
+    # Duplicate ids merge in the summary and collide on the trace slot, so
+    # reject them for golden and packs alike.
+    seen_ids: set[str] = set()
+    for case in cases:
+        if not isinstance(case, dict):
+            continue
+        cid = case.get("id")
+        if isinstance(cid, str):
+            if cid in seen_ids:
+                print(f"evals: duplicate case id: {cid}", file=sys.stderr)
+                return 2
+            seen_ids.add(cid)
     wanted = [task.strip() for task in args.tasks.split(",") if task.strip()]
     if wanted:
-        cases = [case for case in cases if case.get("id") in wanted]
-        missing = sorted(set(wanted) - {case.get("id") for case in cases})
+        # Keep non-object entries so validation reports them instead of the
+        # filter crashing on `.get` or silently dropping malformed input.
+        cases = [case for case in cases if not isinstance(case, dict) or case.get("id") in wanted]
+        missing = sorted(set(wanted) - {case.get("id") for case in cases if isinstance(case, dict)})
         if missing:
             print(f"evals: unknown task id(s): {', '.join(missing)}", file=sys.stderr)
             return 2
@@ -1046,12 +1262,7 @@ def main(argv: list[str] | None = None) -> int:
         return 2
 
     for case in cases:
-        # Packs are snapshot-verified + fully validated; golden keeps its
-        # previous arms-only gate so existing cases that scoring treats
-        # leniently (missing expect, etc.) still run.
-        problem = validate_case(case) if args.pack else (
-            validate_case_arms(case) if isinstance(case, dict) else "case is not a JSON object"
-        )
+        problem = validate_case(case)
         if problem:
             print(f"evals: {problem}", file=sys.stderr)
             return 2
