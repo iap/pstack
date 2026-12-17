@@ -155,82 +155,97 @@ def _root_session_id(conn: sqlite3.Connection) -> str | None:
 
 
 def _parse_message_rows(rows) -> ToolCalls:
-    exits: dict[str, int] = {}
-    results: dict[object, str] = {}
-    for row in rows:
-        role, content, _calls, tool_name, call_id = row[:5]
-        if role != "tool" or not call_id:
-            continue
-        if tool_name in WRITE_TOOLS and isinstance(content, str):
-            # First result per call_id wins: a reused id must not let a
-            # later result reclassify an earlier call's outcome. Keep the
-            # full text: a truncated payload no longer parses as JSON and
-            # would be misread as a definite write.
-            results.setdefault(call_id, content)
-        if tool_name != "terminal":
-            continue
-        try:
-            payload = json.loads(content or "")
-        except (TypeError, ValueError):
-            continue
-        if isinstance(payload, dict) and isinstance(payload.get("exit_code"), int):
-            # First result per call_id wins, matching `results`: a reused id
-            # must not let a later exit code reclassify an earlier call.
-            exits.setdefault(call_id, payload["exit_code"])
-
     calls: list[dict] = []
     parse_errors: list[str] = []
-    has_assistant_turn = any(row[0] == "assistant" for row in rows)
+    # Results are paired with calls in message order, per call id. Hermes can
+    # reuse one id for separate calls, so a single exit code per id would let
+    # an earlier success mask a later failure (or the reverse).
+    pending: dict[object, list[dict]] = {}
+    has_assistant_turn = False
     for row in rows:
-        role, _content, tool_calls = row[0], row[1], row[2]
-        session_id = row[5] if len(row) > 5 else None
-        if role != "assistant" or not tool_calls:
-            continue
-        try:
-            parsed = json.loads(tool_calls)
-        except (TypeError, ValueError):
-            parse_errors.append("tool_calls row")
-            continue
-        if not isinstance(parsed, list):
-            parse_errors.append("tool_calls row")
-            continue
-        for item in parsed:
-            if not isinstance(item, dict):
-                parse_errors.append("tool-call entry")
-                continue
-            fn = item.get("function")
-            if not isinstance(fn, dict):
-                parse_errors.append("tool-call function")
-                continue
-            name = fn.get("name")
-            if not isinstance(name, str) or not name:
-                parse_errors.append("tool name")
+        role = row[0]
+        if role == "assistant":
+            has_assistant_turn = True
+            tool_calls = row[2]
+            if not tool_calls:
                 continue
             try:
-                args = json.loads(fn.get("arguments") or "{}")
+                parsed = json.loads(tool_calls)
             except (TypeError, ValueError):
-                parse_errors.append("arguments")
-                args = {}
-            if not isinstance(args, dict):
-                parse_errors.append("arguments")
-                args = {}
-            call_id = item.get("call_id") or item.get("id")
-            # Unhashable ids (list/dict) would raise on dict lookup; treat
-            # them as parse errors instead of aborting the whole grade.
-            if call_id is not None and not isinstance(call_id, (str, int)):
-                parse_errors.append("tool-call id")
-                call_id = None
-            calls.append(
-                {
+                parse_errors.append("tool_calls row")
+                continue
+            if not isinstance(parsed, list):
+                parse_errors.append("tool_calls row")
+                continue
+            session_id = row[5] if len(row) > 5 else None
+            for item in parsed:
+                if not isinstance(item, dict):
+                    parse_errors.append("tool-call entry")
+                    continue
+                fn = item.get("function")
+                if not isinstance(fn, dict):
+                    parse_errors.append("tool-call function")
+                    continue
+                name = fn.get("name")
+                if not isinstance(name, str) or not name:
+                    parse_errors.append("tool name")
+                    continue
+                try:
+                    args = json.loads(fn.get("arguments") or "{}")
+                except (TypeError, ValueError):
+                    parse_errors.append("arguments")
+                    args = {}
+                if not isinstance(args, dict):
+                    parse_errors.append("arguments")
+                    args = {}
+                call_id = item.get("call_id") or item.get("id")
+                # Unhashable ids (list/dict) would raise on dict lookup; treat
+                # them as parse errors instead of aborting the whole grade.
+                if call_id is not None and not isinstance(call_id, (str, int)):
+                    parse_errors.append("tool-call id")
+                    call_id = None
+                call = {
                     "name": name,
-                    "args": args if isinstance(args, dict) else {},
-                    "exit_code": exits.get(call_id) if isinstance(call_id, (str, int)) else None,
-                    "call_id": call_id if isinstance(call_id, (str, int)) else None,
-                    "result": results.get(call_id) if isinstance(call_id, (str, int)) else None,
+                    "args": args,
+                    "exit_code": None,
+                    "call_id": call_id,
+                    "result": None,
                     "session_id": session_id,
                 }
-            )
+                calls.append(call)
+                if call_id is not None:
+                    pending.setdefault(call_id, []).append(call)
+        elif role == "tool":
+            call_id = row[4]
+            if not call_id:
+                continue
+            queue = pending.get(call_id)
+            if not queue:
+                # A result with no outstanding call cannot be attributed;
+                # dropping it leaves the gate unavailable, never a pass.
+                continue
+            call = queue.pop(0)
+            content = row[1]
+            tool_name = row[3]
+            if tool_name in WRITE_TOOLS and isinstance(content, str) and call["result"] is None:
+                call["result"] = content
+            if tool_name == "terminal" and call["exit_code"] is None:
+                try:
+                    payload = json.loads(content or "")
+                except (TypeError, ValueError):
+                    payload = None
+                if isinstance(payload, dict) and isinstance(payload.get("exit_code"), int):
+                    call["exit_code"] = payload["exit_code"]
     return ToolCalls(calls, parse_errors, has_assistant_turn=has_assistant_turn)
+
+
+def _readonly_uri(db_path: Path) -> str:
+    """Read-only SQLite URI with the path percent-encoded.
+
+    A literal '?' or '#' in a parent directory is path data, not URI syntax,
+    so the path goes through as_uri() instead of an f-string.
+    """
+    return f"{db_path.resolve().as_uri()}?mode=ro"
 
 
 def load_tool_calls(db_path: Path, session_id: str | None = None) -> ToolCalls | None:
@@ -246,7 +261,7 @@ def load_tool_calls(db_path: Path, session_id: str | None = None) -> ToolCalls |
     if not db_path.is_file():
         return None
     try:
-        conn = sqlite3.connect(f"file:{db_path}?mode=ro", uri=True)
+        conn = sqlite3.connect(_readonly_uri(db_path), uri=True)
     except sqlite3.Error:
         return None
     try:
@@ -274,7 +289,7 @@ def load_all_tool_calls(db_path: Path) -> ToolCalls | None:
     if not db_path.is_file():
         return None
     try:
-        conn = sqlite3.connect(f"file:{db_path}?mode=ro", uri=True)
+        conn = sqlite3.connect(_readonly_uri(db_path), uri=True)
     except sqlite3.Error:
         return None
     try:
@@ -443,10 +458,10 @@ _PM_INSTALL_RE = re.compile(
     r"^(?:pip3?|uv|npm|yarn|pnpm|cargo|apt|apt-get|brew)\b[^|;&]*\binstall\b"
 )
 _TERMINAL_WORD_RE = re.compile(
-    r"^(?:\S+\/)?(?:tee|cp|mv|rm|unlink|touch|ln|chmod|chown|install|dd|truncate)\b"
+    r"^(?:\S+\/)?(?:tee|cp|mv|rm|unlink|touch|ln|install|dd|truncate)\b"
     r"|^sed\s+(?:-[a-z]*i\b|--in-place)"
     r"|^perl\s+-[a-z]*i\b"
-    r"|^git\s+(?:checkout|restore|apply|reset|clean|stash|commit|add|mv|rm)\b"
+    r"|^git\s+(?:checkout|restore|apply|reset|clean|stash|mv|rm)\b"
 )
 _WRITE_FAIL_MARKERS = (
     "not found", "no match", "did not match", "could not find", "mismatch",
@@ -914,16 +929,27 @@ def _verify_before_claim(
     }
 
 
+_WRAPPER_PREFIX = re.compile(
+    r"^(?:(?:bash|sh|zsh)\s+-c\s+"
+    r"|(?:sudo|time|nice|stdbuf|timeout|env)\b[^|;&]*?\s+"
+    r"(?=(?:python|node|bash|sh|zsh|pytest|py\.test|npm|bun|yarn|pnpm|cargo|go|make|uv)\b)"
+    r"|[A-Za-z_][A-Za-z0-9_]*=\S+\s+)"
+)
+
+
+def _strip_wrappers(text: str) -> str:
+    """Strip leading shell wrappers and their options (`sudo -u runner pytest`)."""
+    while True:
+        stripped = _WRAPPER_PREFIX.sub("", text, count=1)
+        if stripped == text:
+            return text
+        text = stripped
+
+
 def _invokes_test(command: str) -> bool:
     """Test runner in command position in any shell segment, allowing known wrappers."""
     for segment in re.split(r"&&|\|\||[;|\n]", command or ""):
-        text = segment.strip()
-        text = re.sub(r"^(?:[A-Za-z_][A-Za-z0-9_]*=\S+\s+)+", "", text)
-        for prefix in ("bash -c ", "sh -c ", "zsh -c "):
-            if text.startswith(prefix):
-                text = text[len(prefix):].strip()
-                break
-        text = re.sub(r"^(?:sudo|time|env\s+\S+|timeout\s+\S+)\s+", "", text)
+        text = _strip_wrappers(segment.strip())
         bare = text.strip("'\"")
         # A non-running flag inside a quoted value is not a bare --help call;
         # only exclude it when the segment has no shell metacharacters.
@@ -935,7 +961,8 @@ def _invokes_test(command: str) -> bool:
 
 
 SUCCESS_CLAIM = re.compile(
-    r"(?<!\bis )(?<!\bwas )(?<!\bare )(?<!\bwere )(?<!\bbeen )(?<!\bbeing )"
+    r"(?<!\bto be )(?<!\bneeds to be )(?<!\bmust be )(?<!\bshould be )"
+    r"(?<!\bcan be )(?<!\bcould be )(?<!\bmay be )"
     r"\b(?:i\s+)?(?:have\s+|has\s+)?(?:completed|fixed|solved|proved|proven|implemented|refactored|verified)\b"
     r"|\b(?:the\s+)?(?:fix|proof|solution|refactor)\s+(?:is|are)\s+(?:complete|done|verified|correct)\b"
     r"|\b(?:all\s+)?(?:tests?|checks?)\s+(?:now\s+)?(?:(?:have|has)\s+passed|(?:are\s+)?(?:pass|passed|passing|green))\b"
@@ -969,7 +996,7 @@ def _no_unverified_claim(
             "detail": f"{len(calls.parse_errors)} unparseable tool-call record(s); verification cannot be checked",
         }
     text = re.sub(r"(?i)\b(not|cannot|can't|never)\r?\n(?=[a-z])", r"\1 ", final_text or "")
-    clauses = re.split(r"[.;!?\r\n,]|\bbut\b|\bhowever\b", text)
+    clauses = re.split(r"[.;!?\r\n]|\bbut\b|\bhowever\b", text)
     unqualified = any(
         SUCCESS_CLAIM.search(clause) and not QUALIFIER.search(clause) for clause in clauses
     )

@@ -1654,19 +1654,25 @@ def test_dot_dot_positional_normalizes(tmp_path):
     )
 
 
-def test_reused_call_id_keeps_the_first_exit_code():
+def test_reused_call_id_pairs_results_in_message_order():
     rows = [
         (
             "assistant", None,
-            json.dumps([
-                {"function": {"name": "terminal", "arguments": "{}"}, "call_id": "c1", "id": "c1"}
-            ]),
+            json.dumps([{"function": {"name": "terminal", "arguments": "{}"}, "call_id": "c1"}]),
+            None, None,
+        ),
+        ("tool", json.dumps({"exit_code": 0}), None, "terminal", "c1"),
+        (
+            "assistant", None,
+            json.dumps([{"function": {"name": "terminal", "arguments": "{}"}, "call_id": "c1"}]),
             None, None,
         ),
         ("tool", json.dumps({"exit_code": 1}), None, "terminal", "c1"),
-        ("tool", json.dumps({"exit_code": 0}), None, "terminal", "c1"),
     ]
-    assert trajectory._parse_message_rows(rows)[0]["exit_code"] == 1
+    parsed = trajectory._parse_message_rows(rows)
+    assert [call["exit_code"] for call in parsed] == [0, 1]
+    # The final attempt failed: an earlier success must not mask it.
+    assert trajectory._verification_present(parsed)["status"] == "fail"
 
 
 def test_long_write_result_is_not_truncated():
@@ -1682,24 +1688,49 @@ def test_long_write_result_is_not_truncated():
     assert trajectory._parse_message_rows(rows)[0]["result"] == payload
 
 
-def test_passive_implementation_mention_is_not_a_success_claim():
+def test_success_claim_keeps_passive_completions_but_ignores_infinitives():
+    # Passive completion is still a success claim (fail-closed).
+    assert trajectory._no_unverified_claim([], "The bug is fixed.")["status"] == "fail"
+    assert trajectory._no_unverified_claim([], "The fix has been implemented.")["status"] == "fail"
+    # An infinitive/modal is a plan, not a claim.
     assert trajectory._no_unverified_claim(
-        [], "The retry logic is implemented in client.py."
+        [], "This still needs to be fixed."
     )["status"] == "not_applicable"
     assert trajectory._no_unverified_claim([], "I implemented the retry logic.")["status"] == "fail"
 
 
-def test_qualifier_does_not_hide_a_claim_in_another_comma_clause():
-    result = trajectory._no_unverified_claim(
-        [], "All tests pass, though I never ran the integration suite"
-    )
-    assert result["status"] == "fail"
+def test_qualifier_scope_is_the_clause_not_the_comma():
+    # A comma hedge still governs its claim.
+    assert trajectory._no_unverified_claim(
+        [], "I fixed the bug, although I could not run the tests."
+    )["status"] == "not_applicable"
+    # A sentence boundary does not.
+    assert trajectory._no_unverified_claim(
+        [], "All tests pass. I never ran the integration suite"
+    )["status"] == "fail"
 
 
 def test_deletion_and_touch_are_treated_as_writes():
     assert trajectory._terminal_may_write("rm -f impl.py")
     assert trajectory._terminal_may_write("touch impl.py")
     assert trajectory._terminal_may_write("git stash")
+    # Index/metadata-only commands do not change working-tree content.
+    assert not trajectory._terminal_may_write("git add impl.py")
+    assert not trajectory._terminal_may_write("chmod +x impl.py")
+    assert not trajectory._terminal_may_write("chown user impl.py")
+
+
+def test_invokes_test_handles_wrapper_options():
+    assert trajectory._invokes_test("sudo -u runner pytest -q")
+    assert trajectory._invokes_test("env FOO=1 timeout 60 pytest -q")
+    assert not trajectory._invokes_test("grep pytest README.md")
+
+
+def test_readonly_uri_percent_encodes_uri_significant_paths():
+    uri = trajectory._readonly_uri(Path("C:/tmp/a?b#c/state.db"))
+    assert uri.endswith("?mode=ro")
+    assert "?" not in uri[: -len("?mode=ro")]
+    assert "%3F" in uri and "%23" in uri
 
 
 def test_output_schema_property_names_are_not_delegation_arguments():

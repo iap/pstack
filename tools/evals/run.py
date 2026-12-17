@@ -60,6 +60,24 @@ RESTRICTED_TOOLSETS = "file,todo,clarify"
 CHECKOUT_SKILLS = str(ROOT / "skills")
 SKILL_SNAPSHOT = "eval-skills"
 PROJECT_TOKEN = "{PROJECT}"
+# The grading snapshot must be a real, killable OS process. SQLite's backup
+# API cannot be aborted from the same process: sqlite3_backup_step ignores both
+# the progress callback's return value and Connection.interrupt() (probed on
+# 3.11). Tests stub subprocess.run for the hermes child, so capture the real
+# one at import time.
+_REAL_SUBPROCESS_RUN = subprocess.run
+_REAL_TIMEOUT_EXPIRED = subprocess.TimeoutExpired
+_BACKUP_TIMEOUT_S = 30
+_BACKUP_SNIPPET = (
+    "import sqlite3, sys\n"
+    "src = sqlite3.connect(sys.argv[1], uri=True, timeout=5)\n"
+    "dst = sqlite3.connect(sys.argv[2])\n"
+    "try:\n"
+    "    src.backup(dst)\n"
+    "finally:\n"
+    "    dst.close()\n"
+    "    src.close()\n"
+)
 # Only OS/runtime and locale variables cross into an evaluated run. The agent
 # under test (and any prompt-injected pack case) must not inherit the
 # operator's ambient credentials: provider secrets come from the seeded home
@@ -351,6 +369,15 @@ def _is_plain_file(path: Path) -> bool:
     return stat.S_ISREG(st.st_mode) and st.st_nlink == 1 and not _is_link(path)
 
 
+def _readonly_uri(db_path: Path) -> str:
+    """Read-only SQLite URI with the path percent-encoded.
+
+    A literal '?' or '#' in a parent directory is path data, not URI syntax,
+    so the path goes through as_uri() instead of an f-string.
+    """
+    return f"{db_path.resolve().as_uri()}?mode=ro"
+
+
 def _copy_plain_file(src: Path, dst: Path) -> bool:
     """Copy *src* to *dst* through an open handle verified by fstat.
 
@@ -438,7 +465,7 @@ def _retain_trace(td: Path, dest: Path) -> str | None:
             skipped += 1
         else:
             staging_db = dest / "state.db-staging"
-            src = sqlite3.connect(f"file:{src_db}?mode=ro", uri=True, timeout=10)
+            src = sqlite3.connect(_readonly_uri(src_db), uri=True, timeout=10)
             try:
                 dst_conn = sqlite3.connect(staging_db)
                 try:
@@ -460,7 +487,7 @@ def _retain_trace(td: Path, dest: Path) -> str | None:
             src.close()
             # Verify the snapshot is a readable database before publishing.
             try:
-                check = sqlite3.connect(f"file:{staging_db}?mode=ro", uri=True)
+                check = sqlite3.connect(_readonly_uri(staging_db), uri=True)
                 try:
                     row = check.execute(
                         "SELECT count(*) FROM sqlite_master WHERE type='table'"
@@ -575,7 +602,7 @@ def child_model_evidence(home: Path) -> dict[str, str]:
     if not db.is_file():
         return evidence
     try:
-        with contextlib.closing(sqlite3.connect(f"file:{db}?mode=ro", uri=True)) as conn:
+        with contextlib.closing(sqlite3.connect(_readonly_uri(db), uri=True)) as conn:
             columns = _session_columns(conn)
             if "model" not in columns:
                 return evidence
@@ -622,7 +649,7 @@ def child_model_evidence(home: Path) -> dict[str, str]:
 def session_has_turns(db_path: Path) -> bool:
     """True only when the record holds both a user turn and an assistant turn."""
     try:
-        conn = sqlite3.connect(f"file:{db_path}?mode=ro", uri=True)
+        conn = sqlite3.connect(_readonly_uri(db_path), uri=True)
     except sqlite3.Error:
         return False
     try:
@@ -653,17 +680,17 @@ def snapshot_session_db(home: Path) -> tuple[Path | None, bool]:
     if not _is_plain_file(src_db):
         return None, True
     dest_dir = Path(tempfile.mkdtemp(prefix="pstack-grade-"))
+    dest_db = dest_dir / "state.db"
     try:
-        src = sqlite3.connect(f"file:{src_db}?mode=ro", uri=True, timeout=10)
-        try:
-            dst = sqlite3.connect(dest_dir / "state.db")
-            try:
-                src.backup(dst)
-            finally:
-                dst.close()
-        finally:
-            src.close()
-    except sqlite3.Error:
+        proc = _REAL_SUBPROCESS_RUN(
+            [sys.executable, "-c", _BACKUP_SNIPPET, _readonly_uri(src_db), str(dest_db)],
+            capture_output=True,
+            timeout=_BACKUP_TIMEOUT_S,
+        )
+    except (OSError, _REAL_TIMEOUT_EXPIRED):
+        cleanup(dest_dir)
+        return None, True
+    if proc.returncode != 0:
         cleanup(dest_dir)
         return None, True
     return dest_dir, False

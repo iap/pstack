@@ -1816,6 +1816,24 @@ def test_snapshot_session_db_refuses_a_corrupt_record(tmp_path):
     assert eval_run.snapshot_session_db(home) == (None, True)
 
 
+def test_snapshot_session_db_bounds_the_backup(monkeypatch, tmp_path):
+    home = tmp_path / "home"
+    home.mkdir()
+    _make_real_db(home / "state.db")
+
+    def timeout(argv, **kwargs):
+        raise eval_run._REAL_TIMEOUT_EXPIRED(argv, kwargs.get("timeout"))
+
+    monkeypatch.setattr(eval_run, "_REAL_SUBPROCESS_RUN", timeout)
+    assert eval_run.snapshot_session_db(home) == (None, True)
+
+    monkeypatch.setattr(
+        eval_run, "_REAL_SUBPROCESS_RUN",
+        lambda argv, **kwargs: eval_run.subprocess.CompletedProcess(argv, 1),
+    )
+    assert eval_run.snapshot_session_db(home) == (None, True)
+
+
 def test_run_case_grades_the_snapshot_not_the_live_db(monkeypatch, tmp_path):
     import subprocess
 
