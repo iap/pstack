@@ -160,8 +160,8 @@ def listing_contains(entries: object, name: str) -> bool:
     return False
 
 
-def listed(hermes: str, env: dict[str, str], timeout: int) -> bool:
-    """Whether the plugin is listed, failing closed on unusable output."""
+def listed(hermes: str, env: dict[str, str], timeout: int) -> bool | None:
+    """Whether the plugin is listed; None when the listing is unusable."""
     rc, out = run(
         [hermes, "plugins", "list", "--json", "--user"],
         env=env,
@@ -169,17 +169,18 @@ def listed(hermes: str, env: dict[str, str], timeout: int) -> bool:
         allow_fail=True,
     )
     if rc != 0:
-        return False
-    start = out.find("[")
-    if start < 0:
-        return False
+        return None
+    starts = [index for index in (out.find("["), out.find("{")) if index >= 0]
+    if not starts:
+        return None
     try:
-        # raw_decode tolerates trailing stderr text appended after the JSON.
-        parsed, _end = json.JSONDecoder().raw_decode(out[start:])
+        # raw_decode tolerates trailing stderr text after the JSON value.
+        parsed, _end = json.JSONDecoder().raw_decode(out[min(starts):])
     except json.JSONDecodeError:
-        # Unparsable output is not evidence that the plugin is listed: a log
-        # line or traceback mentioning the name must not satisfy the check.
-        return False
+        # Unparsable output is not evidence either way: a log line or
+        # traceback mentioning the name must not satisfy the check, and a
+        # broken command must not pass the post-remove check either.
+        return None
     return listing_contains(parsed, PLUGIN_NAME)
 
 
@@ -370,8 +371,10 @@ def main(argv: list[str] | None = None) -> int:
         install(hermes, env, args.identifier, args.ref, args.timeout)
         installed = find_installed(home)
         facts.update(assert_tree(installed, expected_for_assert))
-        if not listed(hermes, env, args.timeout):
-            raise StepFailed("plugin is not listed after install")
+        listing = listed(hermes, env, args.timeout)
+        if listing is not True:
+            reason = "listing unreadable" if listing is None else "not listed"
+            raise StepFailed(f"plugin is {reason} after install")
 
         print(f"[{next(step)}/{total}] hermes plugins doctor --ci")
         doctor = run(
@@ -394,8 +397,10 @@ def main(argv: list[str] | None = None) -> int:
             print(f"[{next(step)}/{total}] remove {PLUGIN_NAME}")
             run([hermes, "plugins", "remove", PLUGIN_NAME], env=env, timeout=args.timeout)
             assert_absent(home)
-            if listed(hermes, env, args.timeout):
-                raise StepFailed("plugin is still listed after remove")
+            listing = listed(hermes, env, args.timeout)
+            if listing is not False:
+                reason = "listing unreadable" if listing is None else "still listed"
+                raise StepFailed(f"plugin is {reason} after remove")
             facts["remove"] = "directory and listing entry gone"
 
             print(f"[{next(step)}/{total}] reinstall pinned @ {pinned_ref[:8]}")

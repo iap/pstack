@@ -257,8 +257,13 @@ def verify_all(packs_dir: Path = PACKS_DIR) -> list[str]:
 _WORK_MAX_AGE_S = 7 * 24 * 3600
 
 
-def _sweep_work_root(work_root: Path) -> None:
-    """Drop abandoned staging/backup trees older than a week."""
+def _sweep_work_root(work_root: Path, packs_dir: Path) -> None:
+    """Drop abandoned staging trees older than a week.
+
+    A ``<pack>-backup-<pid>`` directory is the only copy of its pack after an
+    interrupted swap, and its mtime is inherited from the renamed pack, so it
+    is never aged out while the pack directory is missing.
+    """
     if not work_root.is_dir():
         return
     now = time.time()
@@ -268,6 +273,12 @@ def _sweep_work_root(work_root: Path) -> None:
         except OSError:
             continue
         if not stale:
+            continue
+        backup = re.fullmatch(r"(.+)-backup-\d+", child.name)
+        if backup:
+            if not (packs_dir / backup.group(1)).exists():
+                continue
+        elif not re.fullmatch(r".+-staging-[^/\\]+", child.name):
             continue
         if eval_run._is_link(child):
             try:
@@ -435,7 +446,7 @@ def build_pack(pack: str, dataset: str, revision: str, license_name: str,
         if orphans:
             orphans.sort(reverse=True)
             orphans[0][1].replace(pack_dir)
-    _sweep_work_root(work_root)
+    _sweep_work_root(work_root, packs_dir)
     cases_dir = pack_dir / "cases"
     if eval_run._is_link(pack_dir) or eval_run._is_link(cases_dir):
         raise ValueError(f"pack destination {pack_dir} or its cases/ is a symlink; refusing")

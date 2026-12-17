@@ -15,6 +15,7 @@ import platform
 import re
 import shutil
 import sqlite3
+import stat
 import subprocess
 import sys
 import tempfile
@@ -87,6 +88,10 @@ def write_record(record: dict, path: Path) -> None:
             handle.write(payload)
             handle.flush()
             os.fsync(handle.fileno())
+        if path.exists():
+            # os.replace would otherwise give an existing private record the
+            # umask-derived mode of the new temp file.
+            os.chmod(temp, stat.S_IMODE(path.stat().st_mode))
         os.replace(temp, path)
     finally:
         temp.unlink(missing_ok=True)

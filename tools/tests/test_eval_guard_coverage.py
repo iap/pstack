@@ -10,7 +10,9 @@ import hashlib
 import importlib.util
 import json
 import os
+import shutil
 import subprocess
+import time
 from pathlib import Path
 
 import pytest
@@ -27,6 +29,7 @@ def _load(name, rel):
 
 
 hf_pack = _load("hf_pack_guards", "tools/evals/hf_pack.py")
+smoke = _load("smoke_guards", "tools/evals/smoke.py")
 eval_run = _load("eval_run_guards", "tools/evals/run.py")
 install_smoke = _load("install_smoke_guards", "tools/evals/install_smoke.py")
 
@@ -405,14 +408,10 @@ def test_recovery_restores_the_newest_exact_backup(tmp_path):
     new = work / "demo-backup-200"
     other = work / "demo-backup-9-backup-300"
     for path, marker, mtime in ((old, "from-old", 1), (new, "from-new", 2), (other, "from-other", 3)):
-        import shutil as _shutil
-
-        _shutil.copytree(pack_dir, path)
+        shutil.copytree(pack_dir, path)
         (path / f"{marker}.txt").write_text(marker, encoding="utf-8")
         os.utime(path, (mtime, mtime))
-    import shutil as _shutil
-
-    _shutil.rmtree(pack_dir)
+    shutil.rmtree(pack_dir)
 
     _build(tmp_path)
 
@@ -430,6 +429,35 @@ def test_rebuild_restricts_new_paths_to_the_old_root_mode(tmp_path):
     rebuilt = _build(tmp_path, rows=(3, 7))
 
     assert (rebuilt / "cases" / "hf-demo-2.json").stat().st_mode & 0o777 == 0o600
+
+
+@pytest.mark.skipif(os.name == "nt", reason="POSIX mode bits only")
+def test_write_record_preserves_an_existing_mode(tmp_path):
+    target = tmp_path / "record.json"
+    target.write_text("{}\n", encoding="utf-8")
+    target.chmod(0o600)
+
+    smoke.write_record({"ok": 1}, target)
+
+    assert target.stat().st_mode & 0o777 == 0o600
+
+
+def test_sweep_keeps_a_missing_packs_only_backup(tmp_path):
+    pack_dir = _build(tmp_path)
+    work = tmp_path / ".hf-pack-work"
+    work.mkdir()
+    stranded = work / "other-backup-123"
+    shutil.copytree(pack_dir, stranded)
+    stale_staging = work / "demo-staging-abc"
+    stale_staging.mkdir()
+    old = time.time() - hf_pack._WORK_MAX_AGE_S - 60
+    os.utime(stranded, (old, old))
+    os.utime(stale_staging, (old, old))
+
+    _build(tmp_path)
+
+    assert stranded.exists()  # the only copy of a missing pack
+    assert not stale_staging.exists()
 
 
 # ------------------------------------------------------------------- run

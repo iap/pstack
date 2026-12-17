@@ -265,7 +265,7 @@ def test_listed_requires_a_successful_parse(monkeypatch):
     monkeypatch.setattr(
         smoke, "run", lambda *a, **k: (1, "Error: plugin 'pstack' not found in any source")
     )
-    assert smoke.listed("hermes", {}, timeout=5) is False
+    assert smoke.listed("hermes", {}, timeout=5) is None
 
     monkeypatch.setattr(
         smoke, "run", lambda *a, **k: (0, '[{"name": "pstack"}]\nwarning: catalog unreachable')
@@ -273,9 +273,17 @@ def test_listed_requires_a_successful_parse(monkeypatch):
     assert smoke.listed("hermes", {}, timeout=5) is True
 
     monkeypatch.setattr(
+        smoke, "run", lambda *a, **k: (0, '{"plugins": [{"name": "pstack"}]}\nwarning: x')
+    )
+    assert smoke.listed("hermes", {}, timeout=5) is True
+
+    monkeypatch.setattr(
         smoke, "run", lambda *a, **k: (0, "[]\nwarning: pstack was removed")
     )
     assert smoke.listed("hermes", {}, timeout=5) is False
+
+    monkeypatch.setattr(smoke, "run", lambda *a, **k: (0, "Error: something broke"))
+    assert smoke.listed("hermes", {}, timeout=5) is None
 
 
 def test_pinned_refusal_is_the_refusal_sentence_only():
