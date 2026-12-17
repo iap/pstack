@@ -45,7 +45,7 @@ def pytest_configure(config):
     base = config.option.basetemp
     if base is None or _explicit_basetemp(config):
         return
-    default = Path(base)
+    default = Path(base).resolve()
     if default.name != ".pytest-tmp":
         return
     # pytest creates the basetemp itself but not its parents (fresh checkout:
