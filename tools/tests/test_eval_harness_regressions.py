@@ -134,7 +134,7 @@ def test_baseline_runner_error_is_data_not_a_gate_failure(monkeypatch):
     monkeypatch.setattr(
         run,
         "load_golden",
-        lambda *a, **k: [{"id": "demo", "prompt": "do it", "expect": {}}],
+        lambda *a, **k: [{"id": "demo", "prompt": "do it", "expect": {"must_mention": ["ok"]}}],
     )
     monkeypatch.setattr(
         run,
@@ -152,7 +152,7 @@ def test_skill_arm_runner_error_still_fails_the_sweep(monkeypatch):
     monkeypatch.setattr(
         run,
         "load_golden",
-        lambda *a, **k: [{"id": "demo", "prompt": "do it", "expect": {}}],
+        lambda *a, **k: [{"id": "demo", "prompt": "do it", "expect": {"must_mention": ["ok"]}}],
     )
     monkeypatch.setattr(
         run,
@@ -222,7 +222,7 @@ def test_baseline_only_sweep_with_errors_exits_nonzero(monkeypatch):
     monkeypatch.setattr(
         run,
         "load_golden",
-        lambda *a, **k: [{"id": "demo", "prompt": "do it", "expect": {}}],
+        lambda *a, **k: [{"id": "demo", "prompt": "do it", "expect": {"must_mention": ["ok"]}}],
     )
     monkeypatch.setattr(
         run,

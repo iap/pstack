@@ -295,6 +295,52 @@ def test_verify_all_fails_on_missing_packs_dir(tmp_path):
     assert hf_pack.verify_all(tmp_path / "typo") != []
 
 
+def test_validate_case_rejects_malformed_rubric_and_expect_fields():
+    base = {
+        "id": "x",
+        "prompt": "p",
+        "expect": {"must_mention": ["ok"]},
+        "fixtures": {"a.py": "x"},
+    }
+    assert eval_run.validate_case(base) is None
+    # A typo'd rubric key would otherwise verify and always pass.
+    assert "unknown expect key" in eval_run.validate_case(
+        {**base, "expect": {"must_mentions": ["ok"]}}
+    )
+    assert "must_mention" in eval_run.validate_case(
+        {**base, "expect": {"must_mention": "ok"}}
+    )
+    assert "must_not_match" in eval_run.validate_case(
+        {**base, "expect": {"must_not_match": [""]}}
+    )
+    assert "fixture 'a.py' content" in eval_run.validate_case(
+        {**base, "fixtures": {"a.py": 123}}
+    )
+    assert "belongs under expect" in eval_run.validate_case(
+        {**base, "files_changed": ["a.py"]}
+    )
+    assert "expect.files_changed entry 'nope.py'" in eval_run.validate_case(
+        {**base, "expect": {"files_changed": ["nope.py"]}}
+    )
+    assert "file_contains" in eval_run.validate_case(
+        {**base, "expect": {"file_contains": ["a.py"]}}
+    )
+    assert "file_contains" in eval_run.validate_case(
+        {**base, "expect": {"file_contains": [{"path": "a.py"}]}}
+    )
+    assert "escapes the project" in eval_run.validate_case(
+        {**base, "expect": {"file_contains": [{"path": "../a.py", "text": "x"}]}}
+    )
+    # A case with nothing gradeable can only ever pass on runner luck.
+    assert "can never fail" in eval_run.validate_case(
+        {"id": "x", "prompt": "p", "expect": {}}
+    )
+    # A pure process case is still valid.
+    assert eval_run.validate_case(
+        {"id": "x", "prompt": "p", "expect": {}, "process": {"gates": ["no_banned_tool"]}}
+    ) is None
+
+
 def test_validate_case_rejects_malformed_entries():
     assert eval_run.validate_case(["not", "an", "object"]) is not None
     bad = _case(1, id="hf-x-1", fixtures={"a.py": "x"}, verify_tests=[["nested"]])

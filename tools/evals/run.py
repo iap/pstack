@@ -159,22 +159,59 @@ def validate_case(case: dict) -> str | None:
         fixtures = {}
     if not isinstance(fixtures, dict):
         return f"{case_id}: fixtures must be an object"
-    for key in fixtures:
+    for key, content in fixtures.items():
         if not isinstance(key, str) or not key or Path(key).is_absolute():
             return f"{case_id}: fixture key {key!r} is not a relative path"
         if ".." in Path(key).parts:
             return f"{case_id}: fixture key {key!r} escapes the project"
-    for field in ("verify_tests", "files_changed"):
-        listed = case.get(field)
-        if listed is None:
-            continue
+        if not isinstance(content, str):
+            return f"{case_id}: fixture {key!r} content must be a string"
+    if "files_changed" in case:
+        return f"{case_id}: files_changed belongs under expect"
+    listed = case.get("verify_tests")
+    if listed is not None:
         if not isinstance(listed, list):
-            return f"{case_id}: {field} must be a list"
+            return f"{case_id}: verify_tests must be a list"
         for item in listed:
             if not isinstance(item, str):
-                return f"{case_id}: {field} entry {item!r} is not a string"
+                return f"{case_id}: verify_tests entry {item!r} is not a string"
             if item not in fixtures:
-                return f"{case_id}: {field} entry {item!r} is not in fixtures"
+                return f"{case_id}: verify_tests entry {item!r} is not in fixtures"
+    allowed_expect = {
+        "must_mention", "must_not_mention", "must_not_match", "gates",
+        "files_changed", "file_contains",
+    }
+    unknown_expect = sorted(str(key) for key in set(expect) - allowed_expect)
+    if unknown_expect:
+        return f"{case_id}: unknown expect key(s): {', '.join(unknown_expect)}"
+    for field in ("must_mention", "must_not_mention", "must_not_match", "gates"):
+        value = expect.get(field)
+        if value is None:
+            continue
+        if not isinstance(value, list) or not all(isinstance(v, str) and v for v in value):
+            return f"{case_id}: expect.{field} must be a list of non-empty strings"
+    changed = expect.get("files_changed")
+    if changed is not None:
+        if not isinstance(changed, list):
+            return f"{case_id}: expect.files_changed must be a list"
+        for item in changed:
+            if not isinstance(item, str):
+                return f"{case_id}: expect.files_changed entry {item!r} is not a string"
+            if item not in fixtures:
+                return f"{case_id}: expect.files_changed entry {item!r} is not in fixtures"
+    contains = expect.get("file_contains")
+    if contains is not None:
+        if not isinstance(contains, list):
+            return f"{case_id}: expect.file_contains must be a list"
+        for item in contains:
+            if not isinstance(item, dict) or set(item) != {"path", "text"}:
+                return f"{case_id}: expect.file_contains entries must be objects with path and text"
+            if not isinstance(item["path"], str) or not item["path"]:
+                return f"{case_id}: expect.file_contains path must be a non-empty string"
+            if not isinstance(item["text"], str) or not item["text"]:
+                return f"{case_id}: expect.file_contains text must be a non-empty string"
+            if Path(item["path"]).is_absolute() or ".." in Path(item["path"]).parts:
+                return f"{case_id}: expect.file_contains path {item['path']!r} escapes the project"
     process = case.get("process")
     if process is not None:
         if not isinstance(process, dict):
@@ -193,6 +230,16 @@ def validate_case(case: dict) -> str | None:
             problem = validate_tool_discipline_spec(process.get("tool_discipline"))
             if problem:
                 return f"{case_id}: {problem}"
+    has_rubric = any(
+        expect.get(field)
+        for field in (
+            "must_mention", "must_not_mention", "must_not_match", "gates",
+            "files_changed", "file_contains",
+        )
+    )
+    has_process = bool(process and process.get("gates"))
+    if not has_rubric and not has_process and not case.get("verify_tests"):
+        return f"{case_id}: case declares no rubric, process gate or verify_tests (it can never fail)"
     return None
 
 
@@ -1153,24 +1200,29 @@ def main(argv: list[str] | None = None) -> int:
             print(f"evals: cannot load pack cases: {exc}", file=sys.stderr)
             return 2
     else:
-        cases = load_golden(Path(args.golden))
-    # Duplicate rejection is pack-scoped (golden keeps its previous lenient
-    # behavior); non-dict entries are reported by validate_case below.
-    if args.pack:
-        seen_ids: set[str] = set()
-        for case in cases:
-            if not isinstance(case, dict):
-                continue
-            cid = case.get("id")
-            if isinstance(cid, str):
-                if cid in seen_ids:
-                    print(f"evals: duplicate case id: {cid}", file=sys.stderr)
-                    return 2
-                seen_ids.add(cid)
+        try:
+            cases = load_golden(Path(args.golden))
+        except (OSError, ValueError) as exc:
+            print(f"evals: cannot load golden cases: {exc}", file=sys.stderr)
+            return 2
+    # Duplicate ids merge in the summary and collide on the trace slot, so
+    # reject them for golden and packs alike.
+    seen_ids: set[str] = set()
+    for case in cases:
+        if not isinstance(case, dict):
+            continue
+        cid = case.get("id")
+        if isinstance(cid, str):
+            if cid in seen_ids:
+                print(f"evals: duplicate case id: {cid}", file=sys.stderr)
+                return 2
+            seen_ids.add(cid)
     wanted = [task.strip() for task in args.tasks.split(",") if task.strip()]
     if wanted:
-        cases = [case for case in cases if case.get("id") in wanted]
-        missing = sorted(set(wanted) - {case.get("id") for case in cases})
+        # Keep non-object entries so validation reports them instead of the
+        # filter crashing on `.get` or silently dropping malformed input.
+        cases = [case for case in cases if not isinstance(case, dict) or case.get("id") in wanted]
+        missing = sorted(set(wanted) - {case.get("id") for case in cases if isinstance(case, dict)})
         if missing:
             print(f"evals: unknown task id(s): {', '.join(missing)}", file=sys.stderr)
             return 2
@@ -1179,12 +1231,7 @@ def main(argv: list[str] | None = None) -> int:
         return 2
 
     for case in cases:
-        # Packs are snapshot-verified + fully validated; golden keeps its
-        # previous arms-only gate so existing cases that scoring treats
-        # leniently (missing expect, etc.) still run.
-        problem = validate_case(case) if args.pack else (
-            validate_case_arms(case) if isinstance(case, dict) else "case is not a JSON object"
-        )
+        problem = validate_case(case)
         if problem:
             print(f"evals: {problem}", file=sys.stderr)
             return 2

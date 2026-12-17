@@ -388,6 +388,40 @@ def test_main_rejects_a_golden_case_with_null_arms(tmp_path, capsys):
     assert "non-empty list" in capsys.readouterr().err
 
 
+def test_main_rejects_malformed_golden_json(tmp_path, capsys):
+    (tmp_path / "bad.json").write_text("{not json", encoding="utf-8")
+    assert eval_run.main(["--golden", str(tmp_path)]) == 2
+    assert "cannot load golden cases" in capsys.readouterr().err
+
+
+def test_main_rejects_duplicate_golden_ids(tmp_path, capsys):
+    case = {"id": "dup", "prompt": "p", "expect": {"must_mention": ["ok"]}}
+    (tmp_path / "a.json").write_text(json.dumps(case), encoding="utf-8")
+    (tmp_path / "b.json").write_text(json.dumps(case), encoding="utf-8")
+    assert eval_run.main(["--golden", str(tmp_path)]) == 2
+    assert "duplicate case id" in capsys.readouterr().err
+
+
+def test_main_rejects_a_golden_case_missing_its_prompt(tmp_path, capsys):
+    (tmp_path / "bad.json").write_text(
+        json.dumps({"id": "bad", "expect": {"must_mention": ["ok"]}}), encoding="utf-8"
+    )
+    assert eval_run.main(["--golden", str(tmp_path)]) == 2
+    assert "prompt must be a non-empty string" in capsys.readouterr().err
+
+
+def test_non_object_golden_entry_is_reported_not_a_crash(tmp_path, capsys):
+    (tmp_path / "bad.json").write_text(json.dumps([1, 2, 3]), encoding="utf-8")
+    assert eval_run.main(["--golden", str(tmp_path)]) == 2
+    assert "case is not a JSON object" in capsys.readouterr().err
+
+
+def test_tasks_filter_survives_a_non_object_golden_entry(tmp_path, capsys):
+    (tmp_path / "bad.json").write_text(json.dumps([1, 2, 3]), encoding="utf-8")
+    assert eval_run.main(["--golden", str(tmp_path), "--tasks", "x"]) == 2
+    assert "unknown task id" in capsys.readouterr().err
+
+
 def test_build_argv_skill_arm_preloads_skill():
     argv = eval_run.build_argv({"prompt": "do it", "skill": "poteto-mode"}, "hermes", "skill")
     assert argv == ["hermes", "-z", "do it", "--skills", "poteto-mode"]
