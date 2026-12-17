@@ -340,6 +340,23 @@ new information" (Loop budget) counts passes; "two re-review cycles per head
 SHA" counts Bot-A re-reviews inside one pass. The round ledger is the single
 ledger comment, updated in place, never a new comment per round.
 
+### Branch updates
+
+A strict up-to-date policy makes every open PR `BEHIND` as soon as anything
+merges. Update only when you are ready to proceed: the update moves the head
+and invalidates every SHA-bound verdict at once.
+
+- Merge the base into the branch (`gh pr update-branch <n>`), never rebase:
+  the ruleset requires signed commits, and a rebase rewrites the signed
+  commits while the update's merge commit is signed by GitHub.
+- After the update: wait for CI, refresh the ledger, re-run the patch-id check
+  (a changed patch voids the verdict), and re-run the gate.
+- Bot A re-reviews the new head automatically (bounded wait). Bot B does not -
+  its single trigger is spent - so record the stale-verdict disposition
+  (`Bot B verdict stale for current head (reviewed <sha>), findings drained,
+  no re-trigger`) instead of re-triggering.
+- Never update a parked PR: it restarts the review cycle for nothing.
+
 ## Triage matrix (adjudication)
 
 | Situation | Action | Evidence in the reply |
