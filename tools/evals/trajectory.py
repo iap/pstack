@@ -987,7 +987,14 @@ def _invokes_test(command: str) -> bool:
         text = _strip_wrappers(segment.strip())
         bare = text.strip("'\"")
         # A quoted payload can hide an assignment: bash -lc 'CI=1 pytest -q'.
-        bare = re.sub(r"^(?:[A-Za-z_][A-Za-z0-9_]*=\S+\s+)+", "", bare).strip("'\"")
+        # Strip one at a time: a repeated group around \S+ backtracks
+        # exponentially on long inputs (CodeQL py/redos).
+        while True:
+            stripped = re.sub(r"^[A-Za-z_][A-Za-z0-9_]*=\S+\s+", "", bare)
+            if stripped == bare:
+                break
+            bare = stripped
+        bare = bare.strip("'\"")
         # A non-running flag inside a quoted value is not a bare --help call;
         # only exclude it when the segment has no shell metacharacters.
         if TEST_COMMAND_PATTERN.match(bare) and not (
