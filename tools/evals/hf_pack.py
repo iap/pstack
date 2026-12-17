@@ -245,7 +245,7 @@ def verify_all(packs_dir: Path = PACKS_DIR) -> list[str]:
     for pack_dir in sorted(
         p for p in packs_dir.iterdir() if p.is_dir() and not p.name.startswith(".")
     ):
-        if pack_dir.is_symlink():
+        if eval_run._is_link(pack_dir):
             # build and `verify --pack` both refuse a symlinked destination;
             # verifying through one would hash a pack outside the root.
             problems.append(f"{pack_dir}: pack directory is a symlink; refusing")
