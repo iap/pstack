@@ -46,6 +46,9 @@ CASE_ID_RE = re.compile(r"^hf-([a-z0-9][a-z0-9-]*)-(\d+)$")
 # in the pack manifest `dataset` + this repo's pack README.
 LICENSES = {"MIT", "Apache-2.0", "CC-BY-4.0"}
 DATASETS_SERVER = "https://datasets-server.huggingface.co"
+# One row of JSON is small; cap the read so a hostile server cannot stream
+# an endless body (the socket timeout resets per chunk, not per response).
+_MAX_FETCH_BYTES = 8 * 1024 * 1024
 MANIFEST_NAME = "manifest.json"
 
 
@@ -126,8 +129,11 @@ def verify_pack(pack_dir: Path) -> list[str]:
     All reads stay inside the pack: a symlinked manifest or case file
     pointing outside is refused rather than followed.
     """
+    raw_manifest = pack_dir / MANIFEST_NAME
+    if raw_manifest.is_symlink():
+        return [f"{pack_dir}: manifest.json is a symlink; refusing to follow it"]
     manifest_path = _safe_relpath(pack_dir, MANIFEST_NAME)
-    if manifest_path is None or manifest_path.is_symlink() or not manifest_path.is_file():
+    if manifest_path is None or not manifest_path.is_file():
         return [f"{pack_dir}: manifest.json missing or not a plain file inside the pack"]
     try:
         manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
@@ -152,8 +158,15 @@ def verify_pack(pack_dir: Path) -> list[str]:
     for rel, expected_sha in sorted(listed.items()):
         path = _safe_relpath(pack_dir, rel)
         if path is None or not path.is_file():
+            # The inventory walk saw it, so it was a file a moment ago:
+            # it changed under us. Fail closed instead of skipping it.
+            problems.append(f"{pack}: listed file {rel} is not a plain file inside the pack")
             continue
-        actual = _sha256(path.read_bytes())
+        try:
+            actual = _sha256(path.read_bytes())
+        except OSError as exc:
+            problems.append(f"{pack}: {rel} unreadable: {exc}")
+            continue
         if actual != expected_sha:
             problems.append(f"{pack}: {rel} sha256 mismatch")
     cases_dir = pack_dir / "cases"
@@ -202,6 +215,11 @@ def verify_all(packs_dir: Path = PACKS_DIR) -> list[str]:
     for pack_dir in sorted(
         p for p in packs_dir.iterdir() if p.is_dir() and not p.name.startswith(".")
     ):
+        if pack_dir.is_symlink():
+            # build and `verify --pack` both refuse a symlinked destination;
+            # verifying through one would hash a pack outside the root.
+            problems.append(f"{pack_dir}: pack directory is a symlink; refusing")
+            continue
         problems.extend(verify_pack(pack_dir))
     return problems
 
@@ -258,15 +276,25 @@ def default_fetch_rows(dataset: str, revision: str, config: str, split: str,
         try:
             with open_fn(request, timeout=60) as response:
                 server_revision = response.headers.get("X-Revision") if response.headers else None
-                payload = json.loads(response.read().decode("utf-8"))
+                raw = response.read(_MAX_FETCH_BYTES + 1)
+                if len(raw) > _MAX_FETCH_BYTES:
+                    raise RuntimeError(
+                        f"datasets-server response exceeds {_MAX_FETCH_BYTES} bytes for {dataset}@{index}; refusing"
+                    )
+                payload = json.loads(raw.decode("utf-8"))
         except (urllib.error.URLError, TimeoutError, json.JSONDecodeError) as exc:
             raise RuntimeError(f"datasets-server fetch failed for {dataset}@{index}: {exc}") from exc
         if server_revision != revision:
             raise RuntimeError(
                 f"datasets-server revision {server_revision!r} != pinned {revision!r}; refusing"
             )
-        rows_in_payload = payload.get("rows") or []
-        if len(rows_in_payload) != 1 or "row" not in rows_in_payload[0]:
+        rows_in_payload = payload.get("rows") if isinstance(payload, dict) else None
+        if (
+            not isinstance(rows_in_payload, list)
+            or len(rows_in_payload) != 1
+            or not isinstance(rows_in_payload[0], dict)
+            or "row" not in rows_in_payload[0]
+        ):
             raise RuntimeError(f"datasets-server returned no single row for {dataset}@{index}")
         entry = rows_in_payload[0]
         if entry.get("row_idx") is not None and entry["row_idx"] != index:
@@ -375,6 +403,10 @@ def build_pack(pack: str, dataset: str, revision: str, license_name: str,
     import tempfile
 
     packs_dir.mkdir(parents=True, exist_ok=True)
+    # Re-check right before use: the earlier check and this creation must not
+    # be separable by a swap to a symlink.
+    if work_root.is_symlink():
+        raise ValueError(f"pack work root {work_root} is a symlink; refusing")
     work_root.mkdir(parents=True, exist_ok=True)
     staging_root = Path(tempfile.mkdtemp(prefix=f"{pack}-staging-", dir=work_root))
     staging = staging_root / pack
@@ -431,6 +463,12 @@ def main(argv: list[str] | None = None) -> int:
     build.add_argument("--rows", required=True, help="comma-separated row indices")
     build.add_argument("--config", default="")
     build.add_argument("--split", default="")
+    # Also accepted after the subcommand (docs show it there); SUPPRESS keeps
+    # the top-level default when the option is absent.
+    for parser in (verify, build):
+        parser.add_argument(
+            "--packs-dir", default=argparse.SUPPRESS, help="pack root (default: tools/evals/packs)"
+        )
     args = ap.parse_args(argv)
 
     packs_dir = Path(args.packs_dir)

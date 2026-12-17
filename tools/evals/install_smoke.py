@@ -32,6 +32,7 @@ import json
 import os
 import re
 import shutil
+import stat
 import subprocess
 import sys
 import tempfile
@@ -42,15 +43,17 @@ PLUGIN_NAME = "pstack"
 # A pinned-install refusal needs both the pin state and a refusal cue. A bare
 # "pin"/"pinned" appears in unrelated failures ("pinned dependency", "the pin
 # was removed") and must not be classified as the documented refusal.
-PINNED_REASON_RE = re.compile(r"\bpinned\b", re.IGNORECASE)
-PINNED_REFUSAL_CUE_RE = re.compile(
-    r"--ref|explicit|to (?:change|move) it|pinned install", re.IGNORECASE
-)
+PINNED_REFUSAL_RE = re.compile(r"Plugin '[^']+' is pinned\b", re.IGNORECASE)
 
 
 def is_pinned_install_refusal(out: str) -> bool:
-    text = out or ""
-    return bool(PINNED_REASON_RE.search(text) and PINNED_REFUSAL_CUE_RE.search(text))
+    """True only for the refusal sentence hermes actually prints.
+
+    A generic 'pinned' plus '--ref' co-occurrence excuses unrelated failures
+    (a pinned dependency, a dirty pin, a suggested retry command), so match
+    the refusal itself: ``Plugin '<name>' is pinned...``.
+    """
+    return bool(PINNED_REFUSAL_RE.search(out or ""))
 
 
 class StepFailed(Exception):
@@ -75,6 +78,7 @@ def run(
             timeout=timeout,
             env=env,
             cwd=str(ROOT),
+            stdin=subprocess.DEVNULL,
         )
     except FileNotFoundError as exc:
         raise StepFailed(f"cannot run {cmd[0]!r}: {exc}") from exc
@@ -85,6 +89,22 @@ def run(
         tail = out.strip().splitlines()[-12:]
         raise StepFailed(f"{' '.join(cmd)} exited {proc.returncode}:\n  " + "\n  ".join(tail))
     return proc.returncode, out
+
+
+def cleanup(path: Path) -> None:
+    """Remove a temp tree, surviving read-only files (Windows git objects)."""
+
+    def retry(func, target, _exc):
+        try:
+            os.chmod(target, stat.S_IWRITE)
+            func(target)
+        except OSError:
+            pass
+
+    if sys.version_info >= (3, 12):
+        shutil.rmtree(path, onexc=retry)
+    else:
+        shutil.rmtree(path, onerror=retry)
 
 
 def find_installed(home: Path) -> Path:
@@ -103,13 +123,24 @@ def count_skills(root: Path) -> int:
 
 
 def assert_absent(home: Path) -> None:
-    """The plugin directory and its manifest must be gone after a remove."""
+    """No copy of the plugin may survive a remove.
+
+    hermes parks trees a running process held (cache/plugin-pending-delete)
+    and stages ``.<name>.remove-*`` directories, so a leftover is recognized
+    by its manifest content, not only by a directory literally named pstack.
+    """
     stale = home / "plugins" / PLUGIN_NAME
     if stale.exists():
         raise StepFailed(f"remove left the install directory behind: {stale}")
     for manifest in home.rglob("plugin.json"):
         if manifest.parent.name == PLUGIN_NAME:
             raise StepFailed(f"remove left a manifest behind: {manifest}")
+        try:
+            data = json.loads(manifest.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            continue
+        if isinstance(data, dict) and data.get("name") == PLUGIN_NAME:
+            raise StepFailed(f"remove left a parked copy behind: {manifest}")
 
 
 def listing_contains(entries: object, name: str) -> bool:
@@ -130,18 +161,25 @@ def listing_contains(entries: object, name: str) -> bool:
 
 
 def listed(hermes: str, env: dict[str, str], timeout: int) -> bool:
-    _, out = run(
+    """Whether the plugin is listed, failing closed on unusable output."""
+    rc, out = run(
         [hermes, "plugins", "list", "--json", "--user"],
         env=env,
         timeout=timeout,
         allow_fail=True,
     )
+    if rc != 0:
+        return False
     start = out.find("[")
-    start = 0 if start < 0 else start
+    if start < 0:
+        return False
     try:
-        parsed = json.loads(out[start:])
+        # raw_decode tolerates trailing stderr text appended after the JSON.
+        parsed, _end = json.JSONDecoder().raw_decode(out[start:])
     except json.JSONDecodeError:
-        return PLUGIN_NAME in out
+        # Unparsable output is not evidence that the plugin is listed: a log
+        # line or traceback mentioning the name must not satisfy the check.
+        return False
     return listing_contains(parsed, PLUGIN_NAME)
 
 
@@ -180,6 +218,9 @@ def assert_tree(installed: Path, expected_skills: int | None) -> dict[str, str]:
 
 def installed_commit(installed: Path, timeout: float = 60) -> str:
     """Commit the installed clone sits on, or "" when it is not a git checkout."""
+    # A GIT_DIR/GIT_WORK_TREE/GIT_INDEX_FILE exported by a hook or CI step
+    # would redirect `git -C` to another repository; scrub GIT_* for this call.
+    env = {key: value for key, value in os.environ.items() if not key.upper().startswith("GIT_")}
     try:
         out = subprocess.run(
             ["git", "-C", str(installed), "rev-parse", "HEAD"],
@@ -187,8 +228,11 @@ def installed_commit(installed: Path, timeout: float = 60) -> str:
             text=True,
             timeout=timeout,
             check=False,
+            env=env,
         )
-    except (OSError, subprocess.SubprocessError):
+    except (OSError, subprocess.SubprocessError) as exc:
+        if isinstance(exc, subprocess.TimeoutExpired):
+            raise StepFailed(f"git rev-parse timed out after {timeout}s in {installed}") from exc
         return ""
     return (out.stdout or "").strip() if out.returncode == 0 else ""
 
@@ -198,6 +242,16 @@ def install(hermes: str, env: dict[str, str], identifier: str, ref: str, timeout
     if ref:
         cmd += ["--ref", ref]
     run(cmd, env=env, timeout=timeout)
+
+
+def _positive_int(value: str) -> int:
+    try:
+        number = int(value)
+    except ValueError as exc:
+        raise argparse.ArgumentTypeError(f"{value!r} is not an integer") from exc
+    if number <= 0:
+        raise argparse.ArgumentTypeError(f"{value!r} must be > 0")
+    return number
 
 
 def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
@@ -218,7 +272,7 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     ap.add_argument("--keep", action="store_true", help="keep the temp HERMES_HOME for inspection")
     ap.add_argument(
         "--timeout",
-        type=int,
+        type=_positive_int,
         default=1800,
         help="per-step subprocess timeout in seconds (default: 1800)",
     )
@@ -260,10 +314,20 @@ def main(argv: list[str] | None = None) -> int:
         print(f"install-smoke: cannot find {args.hermes!r} on PATH", file=sys.stderr)
         return 2
 
-    expected = count_skills(ROOT) or None
+    expected = count_skills(ROOT)
+    if not expected:
+        print("install-smoke: the source checkout ships no skills; refusing", file=sys.stderr)
+        return 2
+    # The installed target can be a --ref different from this checkout, so
+    # the exact count is only asserted when installing the local tree.
+    expected_for_assert = None if args.ref else expected
     tmp = Path(tempfile.mkdtemp(prefix="pstack-install-smoke-"))
     home = tmp / "home"
-    home.mkdir(parents=True)
+    try:
+        home.mkdir(parents=True)
+    except OSError:
+        cleanup(tmp)
+        raise
     scan_fixture = scan_fixture_applies(args.identifier)
     if scan_fixture:
         try:
@@ -275,34 +339,41 @@ def main(argv: list[str] | None = None) -> int:
                 file=sys.stderr,
             )
             if not args.keep:
-                shutil.rmtree(tmp, ignore_errors=True)
+                cleanup(tmp)
             return 2
         print(
             "WARNING install-smoke fixture: plugins.scan_on_install=false in the "
             "throwaway home (#399); fresh-default installability is NOT proven",
             file=sys.stderr,
         )
-    env = {**os.environ, "HERMES_HOME": str(home), "NO_COLOR": "1"}
+    env = {
+        **os.environ,
+        "HERMES_HOME": str(home),
+        "NO_COLOR": "1",
+        # Never let a git/GCM credential prompt hang a non-interactive run.
+        "GIT_TERMINAL_PROMPT": "0",
+        "GCM_INTERACTIVE": "never",
+    }
     facts: dict[str, str] = (
         {"scan_fixture": "disabled in fixture home only (#399)"} if scan_fixture else {}
     )
-    total = 6 if args.no_lifecycle else 8
+    steps = ["install", "doctor"]
+    if not args.no_lifecycle:
+        steps += ["remove", "reinstall", "update"]
+    if args.validate:
+        steps.append("validate")
+    total = len(steps)
+    step = iter(range(1, total + 1))
 
     try:
-        print(f"[1/{total}] install {args.identifier}{' @ ' + args.ref[:8] if args.ref else ''}")
+        print(f"[{next(step)}/{total}] install {args.identifier}{' @ ' + args.ref[:8] if args.ref else ''}")
         install(hermes, env, args.identifier, args.ref, args.timeout)
         installed = find_installed(home)
-        facts.update(assert_tree(installed, expected))
+        facts.update(assert_tree(installed, expected_for_assert))
         if not listed(hermes, env, args.timeout):
             raise StepFailed("plugin is not listed after install")
-        pinned_ref = args.ref or installed_commit(installed, args.timeout)
-        if not pinned_ref:
-            raise StepFailed(
-                "installed tree is not a git checkout, so there is no commit to re-pin; "
-                "pass --ref <sha> explicitly"
-            )
 
-        print(f"[2/{total}] hermes plugins doctor --ci")
+        print(f"[{next(step)}/{total}] hermes plugins doctor --ci")
         doctor = run(
             [hermes, "plugins", "doctor", PLUGIN_NAME, "--ci"], env=env, timeout=args.timeout
         )[1]
@@ -311,22 +382,29 @@ def main(argv: list[str] | None = None) -> int:
         )
 
         if args.no_lifecycle:
-            print(f"[3/{total}] lifecycle skipped (--no-lifecycle)")
+            print("[skipped] lifecycle (--no-lifecycle)")
         else:
-            print(f"[3/{total}] remove {PLUGIN_NAME}")
+            # The pin is only needed for the reinstall step.
+            pinned_ref = args.ref or installed_commit(installed, args.timeout)
+            if not pinned_ref:
+                raise StepFailed(
+                    "installed tree is not a git checkout, so there is no commit to re-pin; "
+                    "pass --ref <sha> explicitly"
+                )
+            print(f"[{next(step)}/{total}] remove {PLUGIN_NAME}")
             run([hermes, "plugins", "remove", PLUGIN_NAME], env=env, timeout=args.timeout)
             assert_absent(home)
             if listed(hermes, env, args.timeout):
                 raise StepFailed("plugin is still listed after remove")
             facts["remove"] = "directory and listing entry gone"
 
-            print(f"[4/{total}] reinstall pinned @ {pinned_ref[:8]}")
+            print(f"[{next(step)}/{total}] reinstall pinned @ {pinned_ref[:8]}")
             install(hermes, env, args.identifier, pinned_ref, args.timeout)
-            facts.update(assert_tree(find_installed(home), expected))
+            facts.update(assert_tree(find_installed(home), expected_for_assert))
             run([hermes, "plugins", "doctor", PLUGIN_NAME, "--ci"], env=env, timeout=args.timeout)
             facts["reinstall"] = f"pinned at {pinned_ref[:8]}"
 
-            print(f"[5/{total}] hermes plugins update")
+            print(f"[{next(step)}/{total}] hermes plugins update")
             rc, out = run(
                 [hermes, "plugins", "update", PLUGIN_NAME],
                 env=env,
@@ -344,11 +422,10 @@ def main(argv: list[str] | None = None) -> int:
             else:
                 facts["update"] = "applied"
             run([hermes, "plugins", "doctor", PLUGIN_NAME, "--ci"], env=env, timeout=args.timeout)
-            facts.update(assert_tree(find_installed(home), expected))
+            facts.update(assert_tree(find_installed(home), expected_for_assert))
 
         if args.validate:
-            label = f"[{5 if args.no_lifecycle else 6}/{total}]"
-            print(f"{label} validate.py --require-gold against the installed tree")
+            print(f"[{next(step)}/{total}] validate.py --require-gold against the installed tree")
             out = run(
                 [
                     sys.executable,
@@ -367,8 +444,14 @@ def main(argv: list[str] | None = None) -> int:
         print(f"\nFAIL {exc}", file=sys.stderr)
         print(f"     temp home: {home}{'' if args.keep else ' (removed)'}", file=sys.stderr)
         if not args.keep:
-            shutil.rmtree(tmp, ignore_errors=True)
+            cleanup(tmp)
         return 1
+    except BaseException:
+        # An unexpected failure (or Ctrl-C) must not leave the throwaway home
+        # behind; --keep is the explicit way to preserve it.
+        if not args.keep:
+            cleanup(tmp)
+        raise
 
     print("\nPASS install lifecycle")
     for key, value in facts.items():
@@ -376,7 +459,7 @@ def main(argv: list[str] | None = None) -> int:
     if args.keep:
         print(f"  home: {home}")
     else:
-        shutil.rmtree(tmp, ignore_errors=True)
+        cleanup(tmp)
     return 0
 
 

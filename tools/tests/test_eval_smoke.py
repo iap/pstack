@@ -69,6 +69,8 @@ class _Rows:
 
 class _SessionDb:
     def execute(self, sql):
+        if "PRAGMA table_info" in sql:
+            return _Rows([(0, "id"), (1, "model"), (2, "model_config")])
         if "source='oneshot'" in sql:
             return _Rows([("parent-1",)])
         return _Rows([("child-model", "[]")])
@@ -379,6 +381,8 @@ class _RoutingDb:
         self.pinned = pinned
 
     def execute(self, sql, *args):
+        if "PRAGMA table_info" in sql:
+            return _Rows([(0, "id"), (1, "model"), (2, "model_config")])
         if "FROM messages" in sql:
             task = {"goal": "Reply CHILD_OK"}
             if self.pinned:
@@ -441,3 +445,115 @@ def test_live_delegate_routing_inconclusive_without_recorded_pin(monkeypatch, tm
     check = smoke.live_delegate_routing(Path("root"), Path("active"), "hermes", "parent-model")
     assert check["status"] == "error"
     assert "inconclusive" in check["detail"]
+
+
+def test_write_record_is_atomic_on_failure(tmp_path, monkeypatch):
+    target = tmp_path / "record.json"
+    smoke.write_record({"ok": 1}, target)
+    before = target.read_text(encoding="utf-8")
+
+    def boom(_src, _dst):
+        raise OSError("disk full")
+
+    monkeypatch.setattr(smoke.os, "replace", boom)
+    with pytest.raises(OSError):
+        smoke.write_record({"ok": 2}, target)
+
+    assert target.read_text(encoding="utf-8") == before
+    assert list(tmp_path.iterdir()) == [target]
+
+
+def test_command_check_survives_undecodable_output(monkeypatch):
+    proc = subprocess.CompletedProcess(args=[], returncode=0, stdout=None, stderr=None)
+    monkeypatch.setattr(smoke.subprocess, "run", lambda *a, **k: proc)
+
+    entry = smoke.command_check("x", "deterministic", ["cmd"], Path("."))
+
+    assert entry["status"] == "pass"
+
+
+def test_command_check_timeout_is_an_error(monkeypatch):
+    def fake_run(*_a, **_k):
+        raise subprocess.TimeoutExpired("cmd", 1)
+
+    monkeypatch.setattr(smoke.subprocess, "run", fake_run)
+
+    entry = smoke.command_check("x", "deterministic", ["cmd"], Path("."))
+
+    assert entry["status"] == "error"
+
+
+def test_delegate_child_model_tolerates_older_schema(monkeypatch, tmp_path):
+    (tmp_path / "state.db").write_text("", encoding="utf-8")
+
+    class _OldSchemaDb:
+        def execute(self, sql):
+            if "PRAGMA table_info" in sql:
+                return _Rows([(0, "id"), (1, "model")])
+            if "source='oneshot'" in sql:
+                return _Rows([("parent-1",)])
+            return _Rows([("child-model",)])
+
+        def close(self):
+            pass
+
+    monkeypatch.setattr(smoke.sqlite3, "connect", lambda *a, **k: _OldSchemaDb())
+
+    # A missing model_config column means "unknown", not "unreadable".
+    assert smoke._delegate_child_model(tmp_path) == ("unknown", "")
+
+
+def test_delegate_child_model_missing_record_is_inconclusive(tmp_path):
+    _model, detail = smoke._delegate_child_model(tmp_path)
+
+    assert "missing" in detail
+
+
+def test_live_delegate_missing_record_is_an_error(monkeypatch):
+    proc = subprocess.CompletedProcess(args=[], returncode=0, stdout="OK", stderr="")
+    monkeypatch.setattr(smoke.subprocess, "run", lambda *a, **k: proc)
+    monkeypatch.setattr(smoke.run, "seed_home", lambda home, active, **kwargs: None)
+
+    check = smoke.live_delegate(Path("root"), Path("active"), "hermes", "model")
+
+    assert check["status"] == "error"
+
+
+def test_plugin_doctor_keeps_stdout_failure_line(tmp_path, monkeypatch):
+    root = tmp_path / "checkout"
+    (root / "skills" / "ok").mkdir(parents=True)
+    (root / "skills" / "ok" / "SKILL.md").write_text("x", encoding="utf-8")
+    proc = subprocess.CompletedProcess(
+        args=[],
+        returncode=1,
+        stdout="FAIL skills/foo: missing description\n",
+        stderr="install out of sync warning\n",
+    )
+    monkeypatch.setattr(smoke.subprocess, "run", lambda *a, **k: proc)
+
+    check = smoke.check_plugin_doctor(root, "hermes")
+
+    assert check["status"] == "fail"
+    assert "missing description" in check["detail"]
+    assert "out of sync" in check["detail"]
+
+
+def test_seed_home_baseline_fails_when_inherited_dir_is_dropped(tmp_path, monkeypatch):
+    active = tmp_path / "active"
+    (active / "skills").mkdir(parents=True)
+    (active / "config.yaml").write_text(
+        "skills:\n  external_dirs:\n    - " + str(tmp_path / "third-party") + "\n",
+        encoding="utf-8",
+    )
+    root = tmp_path / "checkout"
+    (root / "skills").mkdir(parents=True)
+
+    def dropping_seed(home, _active, **_kwargs):
+        (home / "config.yaml").write_text("skills:\n  external_dirs: []\n", encoding="utf-8")
+
+    monkeypatch.setattr(smoke.run, "seed_home", dropping_seed)
+
+    check = smoke.check_seed_home(root, active)
+
+    assert check["status"] == "fail"
+    assert "dropped inherited" in check["detail"]
