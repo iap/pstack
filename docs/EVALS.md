@@ -49,9 +49,11 @@ personal config and credentials out of the repository.
 ### Smoke checks
 
 `tools/evals/smoke.py` runs deterministic checks by default — package gates,
-baseline skill pruning, and synthetic trajectory cases. Live model-calling
-checks are opt-in and are never a required CI gate. Each check reports a tier;
-the command exits 0 only with no failures and no errors, exits 1 otherwise, and writes a JSON record when asked.
+baseline skill pruning, synthetic trajectory cases, and the shipped-skill
+activation fixture. Live model-calling checks are opt-in and are never a
+required CI gate. Each check reports a tier; a run that started
+exits 0 only with no failures and no errors, exits 1 otherwise, and writes a
+JSON record when asked (a usage error exits 2 before any check).
 
 ```sh
 uv run --frozen python tools/evals/smoke.py --json-out /tmp/smoke.json
@@ -59,9 +61,14 @@ uv run --frozen python tools/evals/smoke.py --live \
   --model tencent/hy4-flash:free --json-out /tmp/smoke-live.json
 ```
 
+`--hermes <path>` selects the launcher (a venv console script on some hosts),
+`--active-home` the home the isolated runs are seeded from, and `--root` the
+package tree (default: this checkout).
+
 Live results are nondeterministic: one live FAIL is a signal to re-run, not a
-verdict. The two probes make a few one-shot calls, so run them manually rather
-than in a loop; a provider 429 or timeout is a runner error, not a rubric fail,
+verdict. The three probes (activation, delegate, delegate_routing) make a few
+one-shot calls, so run them manually rather than in a loop; a provider 429 or
+timeout is a runner error, not a rubric fail,
 and must be recorded as such in the JSON record. Keep these probes out of CI.
 
 ### Dispatch a sweep in CI
@@ -107,8 +114,11 @@ uv run --frozen python tools/evals/hf_pack.py verify
 
 `verify` is offline and reads only files inside the pack. It checks the
 manifest schema, the revision and license rules, every SHA-256, strict
-file-set equality, the `hf-<pack>-<n>` case ids, and each case with
-`run.validate_case`. Without `--pack` it verifies every pack under the root.
+file-set equality (any symlink or junction inside the pack is refused),
+the `hf-<pack>-<n>` case ids bound to their file names, that the case count
+matches `rows`, and each case with
+`run.validate_case`. Without `--pack` it verifies every pack under the root;
+a missing root is an error, and dot-prefixed directories are build scratch.
 
 `verify` is the only pack step that runs in CI. The shipped packs are verified
 in the pytest tier, and no workflow fetches dataset rows.
@@ -122,7 +132,8 @@ uv run --frozen python tools/evals/run.py --model tencent/hy4-flash:free \
 
 `run.py` verifies the pack before it loads the cases, so a case that no longer
 matches the manifest never reaches a live sweep. `--packs-dir` overrides the
-pack root (default `tools/evals/packs`). Pack sweeps follow the live-run policy
+pack root (default `tools/evals/packs`) and is accepted before or after the
+subcommand. Pack sweeps follow the live-run policy
 above: one rep is a smoke signal, `--reps 3` comes before any delta claim, and a
 provider 429 or timeout is a runner error to re-run by hand, never a retry loop.
 
@@ -154,7 +165,7 @@ Manifest fields:
 | `built_at` | ISO-8601 UTC timestamp ending in `Z` |
 | `config`, `split` | dataset config and split used for the fetch |
 | `rows` | selected row indices, one case per row |
-| `files` | `{path, sha256}` for every pack file except `manifest.json`, sorted by path |
+| `files` | `{path, sha256}` for every pack file except `manifest.json` (`build` writes them sorted by path; `verify` does not require the order) |
 
 Manifest policy:
 
@@ -165,7 +176,9 @@ Manifest policy:
 - List and hash every pack file except `manifest.json`. `verify` rejects an
   unlisted file, a missing file, and a hash mismatch.
 - Treat a foreign or unverified pack as untrusted code, not data. `verify`
-  proves snapshot integrity, not content safety.
+  proves snapshot integrity, not content safety: sweeping a pack executes its
+  case fixtures and `verify_tests` locally, so never sweep a pack you have not
+  verified and trusted.
 - The verification skills from milestone #4
   ([benchmark-checklist](../skills/benchmark-checklist/SKILL.md),
   [principle-explain-the-number](../skills/principle-explain-the-number/SKILL.md),
