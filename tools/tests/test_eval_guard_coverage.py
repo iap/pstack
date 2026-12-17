@@ -104,7 +104,7 @@ def test_manifest_built_at_must_end_with_z(tmp_path):
     assert any("built_at" in p for p in problems)
 
 
-@pytest.mark.parametrize("rows", [[], [-1], ["3"]])
+@pytest.mark.parametrize("rows", [[], [-1], ["3"], [True]])
 def test_manifest_rows_shape_is_validated(tmp_path, rows):
     pack_dir = _build(tmp_path)
     _rewrite_manifest(pack_dir, lambda m: m.update(rows=rows))
@@ -350,6 +350,86 @@ def test_cli_refuses_symlinked_pack_that_escapes_the_root(tmp_path):
     _symlink(packs / "demo", outside)
 
     assert hf_pack.main(["--packs-dir", str(packs), "verify", "--pack", "demo"]) == 2
+
+
+def test_verify_reports_a_nul_path_instead_of_crashing(tmp_path):
+    pack_dir = _build(tmp_path)
+    _rewrite_manifest(pack_dir, lambda m: m["files"][0].update(path="a\u0000b"))
+
+    problems = hf_pack.verify_pack(pack_dir)
+
+    assert any("escapes the pack" in p for p in problems)
+
+
+def test_verify_refuses_an_unlisted_symlinked_directory(tmp_path):
+    pack_dir = _build(tmp_path)
+    outside = tmp_path / "outside-dir"
+    outside.mkdir()
+    (outside / "creds.txt").write_text("SECRET", encoding="utf-8")
+    _symlink(pack_dir / "evil", outside)
+
+    problems = hf_pack.verify_pack(pack_dir)
+
+    assert any("evil is a link" in p for p in problems)
+
+
+def test_verify_binds_the_case_id_to_its_file_name(tmp_path):
+    pack_dir = _build(tmp_path)
+    case_path = pack_dir / "cases" / "hf-demo-1.json"
+    case = json.loads(case_path.read_text(encoding="utf-8"))
+    case["id"] = "hf-demo-9"
+    payload = hf_pack._json_bytes(case)
+    case_path.write_bytes(payload)
+    _rewrite_manifest(
+        pack_dir,
+        lambda m: m["files"][0].update(sha256=hashlib.sha256(payload).hexdigest()),
+    )
+
+    problems = hf_pack.verify_pack(pack_dir)
+
+    assert any("does not match file name" in p for p in problems)
+
+
+def test_fetch_requires_the_row_idx_echo():
+    opener = _FakeOpener({"rows": [{"row": {"a": 1}}]}, REV)
+
+    with pytest.raises(RuntimeError, match="row_idx"):
+        hf_pack.default_fetch_rows("o/d", REV, "cfg", "train", [3], opener=opener)
+
+
+def test_recovery_restores_the_newest_exact_backup(tmp_path):
+    pack_dir = _build(tmp_path)
+    work = tmp_path / ".hf-pack-work"
+    work.mkdir()
+    old = work / "demo-backup-100"
+    new = work / "demo-backup-200"
+    other = work / "demo-backup-9-backup-300"
+    for path, marker, mtime in ((old, "from-old", 1), (new, "from-new", 2), (other, "from-other", 3)):
+        import shutil as _shutil
+
+        _shutil.copytree(pack_dir, path)
+        (path / f"{marker}.txt").write_text(marker, encoding="utf-8")
+        os.utime(path, (mtime, mtime))
+    import shutil as _shutil
+
+    _shutil.rmtree(pack_dir)
+
+    _build(tmp_path)
+
+    assert (pack_dir / "from-new.txt").exists()
+    assert not (pack_dir / "from-old.txt").exists()
+    assert not (pack_dir / "from-other.txt").exists()
+
+
+@pytest.mark.skipif(os.name == "nt", reason="POSIX mode bits only")
+def test_rebuild_restricts_new_paths_to_the_old_root_mode(tmp_path):
+    pack_dir = _build(tmp_path, rows=(3,))
+    (pack_dir / "cases" / "hf-demo-1.json").chmod(0o600)
+    pack_dir.chmod(0o700)
+
+    rebuilt = _build(tmp_path, rows=(3, 7))
+
+    assert (rebuilt / "cases" / "hf-demo-2.json").stat().st_mode & 0o777 == 0o600
 
 
 # ------------------------------------------------------------------- run
