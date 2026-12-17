@@ -106,9 +106,12 @@ comment that was not read, or any state above other than `CLEAN`/`WAIVED`.
   the bot's own classification or finding state. For Bot B, a resolved thread
   only proves that a resolve command was run - the bot does not judge the
   answer - so acceptance must come from the review body and be recorded as a
-  disposition in the ledger. An agent's self-assigned verdict is a claim, not
-  an acceptance. Summary-only findings count and have no thread: they are
-  covered by their ledger row.
+  disposition in the ledger. When a Bot B finding is fixed on a later head the
+  bot cannot re-review it (its trigger is spent): the maintainer's recorded
+  disposition in the ledger is the acceptance, naming the fixing commit and
+  the test. An agent's self-assigned verdict is a claim, not an acceptance.
+  Summary-only findings count and have no thread: they are covered by their
+  ledger row.
 - **Bot B's single run is completed and ledger-attested** (review type, run
   id, conclusion) **on the current head**, or there is a documented exemption
   (bot-authored no-seat) or a maintainer disposition for a stale run after
@@ -315,8 +318,8 @@ re-opens step 3.
 ### 5. Merge
 
 Only when every gate condition holds. Re-poll Bot A immediately before merge:
-a waiver is void the moment any Bot-A comment appears on the head, and a
-summary-only finding can appear in a comment nobody re-read.
+a waiver is void the moment any Bot-A review or finding appears on the head,
+and a summary-only finding can appear in a comment nobody re-read.
 
 ### Rounds
 
@@ -346,9 +349,11 @@ symptom is real but the recommendation is wrong, fix it differently and say so.
 
 ## Reply format
 
-Reply in the bot's thread, never as a standalone post (summary-only findings
-are the exception: evidence and disposition go in a ledger row linked to the
-summary comment - there is no thread for them).
+Reply in the bot's thread, never as a standalone post. Summary-only findings
+are the exception: post a top-level `@qodo` reply that links the summary
+comment (the only channel that lets Bot A classify it), then record the reply,
+the observed classification and the disposition in a ledger row linked to that
+summary comment - there is no thread to resolve.
 
 - **What** - `file:line` + a short quote of the finding.
 - **Why** - the reason tied to the contract, diff, or outdated hunk.
