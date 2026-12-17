@@ -73,7 +73,7 @@ Rules:
 - Leave exact-command comments unchanged when the bot requires the entire
   comment to be a command, such as `@coderabbitai resolve`. Attribute the
   accompanying evidence reply instead. Follow
-  [bot review command rules](bot-reviews.md#thread-resolution-mechanics-why-a-reply-alone-is-not-enough).
+  [bot review command rules](bot-reviews.md#thread-resolution-mechanics).
 - Do not add this footer to commit messages or another person's or bot's posts.
   When updating shared PR records, preserve others' content and bot-owned blocks.
 - It is post metadata only: it never edits `LICENSE`, `NOTICE.md`, or the
