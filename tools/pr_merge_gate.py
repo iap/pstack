@@ -73,8 +73,8 @@ QODO_REVIEW_MARKER_RE = re.compile(r"code review by qodo", re.IGNORECASE)
 QODO_UPDATED_UNTIL_RE = re.compile(r"review updated until commit", re.IGNORECASE)
 # A CodeRabbit success whose summary says skipped, failed, publication
 # error, summary-unpublished, no-files, or rate-limited is a no-op, not a
-# verdict (docs/agent/bot-reviews.md "SHA check"). Keep this list and the
-# SSOT list in sync.
+# verdict. This regex is the only no-op list; docs/agent/bot-reviews.md
+# points here instead of duplicating it.
 CODERABBIT_NOOP_RE = re.compile(
     r"\breview (?:was )?skipped\b|\breview failed\b|\bpublication error\b"
     r"|\bsummary could not be published\b|no (?:reviewable )?files|rate.?limit",

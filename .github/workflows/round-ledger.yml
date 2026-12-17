@@ -116,7 +116,7 @@ jobs:
             # Provenance-checked like the gate: only the coderabbitai app's
             # own review check counts; a same-named job from another app is
             # not CodeRabbit. Bucket vocabulary matches gh pr checks.
-            if cr_runs="$(gh api --paginate --slurp "repos/$OWNER/$REPO/commits/$HEAD/check-runs?per_page=100" 2>"$work/cr.err")"; then
+            if cr_runs="$(gh api --paginate --slurp "repos/$OWNER/$REPO/commits/$HEAD/check-runs?per_page=100&filter=all" 2>"$work/cr.err")"; then
               cr_display="$(jq -r --argjson pr "$PR" '
                 [.[].check_runs[]
                  | select(.app.slug == "coderabbitai" and (.name | ascii_downcase) == "coderabbit")
