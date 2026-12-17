@@ -26,8 +26,8 @@ contributor-facing short form and must stay consistent with this file;
    it, using the provider's declared SHA source (profile). An approval is not a
    verdict: it can be posted on a head the review never saw.
 5. **One writer per file** ([dev-ops.md](dev-ops.md)): delegated workers may
-   read, triage, and verify in parallel; only the branch owner edits, rebases,
-   and pushes.
+   read, triage, and verify in parallel; only the branch owner edits, updates
+   the branch, and pushes.
 
 ## Roles and provider assignments
 
@@ -150,7 +150,9 @@ the gate is satisfied: `CLEAN` is a ruleset fact (it says nothing about Bot-A
 triage, summary-only findings, the ledger, or Bot-B's findings);
 `BLOCKED` means a required rule is unmet - read the ruleset, do not guess;
 `UNSTABLE` never satisfies the gate - a failed non-required check is still a
-failed check, diagnose it; `DIRTY` needs a rebase and re-verification; `BEHIND`
+failed check, diagnose it; `DIRTY` needs the conflicts resolved by merging the
+base into the branch (never a rebase - see Branch updates) and re-verification;
+`BEHIND`
 needs an update, then re-run the SHA-bound checks and the gate.
 
 The `Master` ruleset requires signed commits, resolved review threads, seven
