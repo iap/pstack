@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import importlib.util
 import json
+import os
 import subprocess
 from pathlib import Path
 
@@ -557,3 +558,21 @@ def test_seed_home_baseline_fails_when_inherited_dir_is_dropped(tmp_path, monkey
 
     assert check["status"] == "fail"
     assert "dropped inherited" in check["detail"]
+
+
+def test_write_record_never_follows_a_planted_temp_link(tmp_path):
+    victim = tmp_path / "victim.txt"
+    victim.write_text("keep me", encoding="utf-8")
+    record_path = tmp_path / "smoke.json"
+    planted = record_path.with_name(f".{record_path.name}.tmp-{os.getpid()}")
+    try:
+        planted.symlink_to(victim)
+    except (OSError, NotImplementedError):
+        pytest.skip("symlinks are unavailable on this platform")
+
+    smoke.write_record({"ok": True}, record_path)
+
+    assert victim.read_text(encoding="utf-8") == "keep me"
+    assert json.loads(record_path.read_text(encoding="utf-8")) == {"ok": True}
+    if os.name == "posix":
+        assert record_path.stat().st_mode & 0o777 == 0o600

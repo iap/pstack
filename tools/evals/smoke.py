@@ -79,12 +79,18 @@ def resolve_root(path: Path) -> Path:
 
 
 def write_record(record: dict, path: Path) -> None:
-    """Write the record atomically: a reader never sees a truncated file."""
+    """Write the record atomically: a reader never sees a truncated file.
+
+    The temporary file is created with ``O_EXCL`` and a private mode, so a
+    planted symlink or pre-created file in the output directory is never
+    followed; an existing record keeps its mode.
+    """
     path.parent.mkdir(parents=True, exist_ok=True)
     payload = json.dumps(record, indent=2) + "\n"
-    temp = path.with_name(f".{path.name}.tmp-{os.getpid()}")
+    fd, temp_name = tempfile.mkstemp(dir=path.parent, prefix=f".{path.name}.tmp-")
+    temp = Path(temp_name)
     try:
-        with open(temp, "w", encoding="utf-8", newline="\n") as handle:
+        with os.fdopen(fd, "w", encoding="utf-8", newline="\n") as handle:
             handle.write(payload)
             handle.flush()
             os.fsync(handle.fileno())
