@@ -494,7 +494,9 @@ def test_validate_case_rejects_malformed_fields(overrides):
 
 
 def test_validate_case_rejects_absolute_fixture_key():
-    assert eval_run.validate_case(_run_case(fixtures={"C:/x.txt": "x"})) is not None
+    absolute = str(Path.cwd() / "x.txt")
+
+    assert eval_run.validate_case(_run_case(fixtures={absolute: "x"})) is not None
 
 
 def test_validate_case_rejects_non_string_files_changed_entry():
