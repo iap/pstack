@@ -656,11 +656,16 @@ the trigger intent *before* posting it, so a lost session cannot re-spend it):
 - round: N; manual updated: <ts> for head `<sha>`
 - triaged head: `<sha>` (Bot A reviewed `<sha>`)
 - Bot A: <clean|open N|wait until HH:MM>; re-review cycles on this head: N/2
-- Bot B trigger: NOT SPENT | SPENT `<review|full review>` comment <id> at <ts> on `<sha>`; recovery retry: unused|used
+- Bot B trigger: NOT SPENT | PENDING `<review|full review>` at <ts> on `<sha>` | SPENT `<review|full review>` comment <id> at <ts> on `<sha>`; recovery retry: unused|used
 - Bot B run: <run id> reviewed `<sha>` conclusion <x>; approval: <none|auto>
 - rate-limit ETA: <none|ts>
 - <os>/<agent> <bot> <file:line> - <verdict>: <evidence>
 ```
+
+Write `PENDING` immediately before posting the trigger. On resume, list the PR
+comments on that head: if the command is there, replace the row with `SPENT`
+and its comment id; if it is absent or the record is ambiguous, escalate -
+never repost, because the single slot may already be spent.
 
 When Bot A's bounded wait expires, add one standalone line
 `Qodo: no review on <sha>` - nothing after the SHA on that line - because that
