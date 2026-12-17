@@ -175,14 +175,25 @@ retried.
 
 **Stale blocking reviews.** The machine gate does not read review decisions,
 so a superseded `CHANGES_REQUESTED` from an earlier round does not block it -
-but GitHub branch rules and watch-pr still see it. When findings are fixed
-and threads resolved, ask the CODEOWNER to dismiss *that specific review* (an
-approval from someone else does not supersede another reviewer's blocking
-verdict) rather than re-requesting a routine review, and record the dismissal
-in the ledger. Dismiss only a review whose findings are each recorded fixed
-with a SHA; a bot's `CHANGES_REQUESTED` goes through that bot's own trigger,
-never a dismissal. Bot B's one trigger is spent, so fixes are not re-reviewed
-by Bot B.
+but GitHub branch rules and watch-pr still see it. A later `COMMENTED` review
+does not clear a change request (only an approval, a dismissal, or a new
+request-changes), and `dismiss_stale_reviews_on_push` dismisses stale
+*approvals*, not change requests. Check `gh pr view <n> --json
+reviewDecision,mergeStateStatus`: `BLOCKED` with `CHANGES_REQUESTED` is this
+case, and the ruleset's approval count does not matter. When findings are
+fixed and threads resolved, clear that specific review:
+
+- the CODEOWNER dismisses it - UI, or
+  `gh api --method PUT repos/$OWNER/$REPO/pulls/$PR/reviews/<review-id>/dismissals -f message='...' -f event=DISMISS`;
+- or the bot's own approval supersedes it (a whole-comment approve, or a
+  top-level resolve that submits one - observed on #461) - never treat that
+  approval as evidence of a clean review.
+
+Record `- stale CHANGES_REQUESTED <review id> on <sha>: <dismissed|superseded>
+at <ts>` in the ledger. Dismiss only a review whose findings are each recorded
+fixed with a SHA; a bot's `CHANGES_REQUESTED` goes through that bot's own
+trigger, never a dismissal. Bot B's one trigger is spent, so fixes are not
+re-reviewed by Bot B.
 
 ### The machine gate's contract
 
