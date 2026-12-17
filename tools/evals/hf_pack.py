@@ -26,6 +26,7 @@ import os
 import re
 import shutil
 import sys
+import time
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -46,6 +47,9 @@ CASE_ID_RE = re.compile(r"^hf-([a-z0-9][a-z0-9-]*)-(\d+)$")
 # in the pack manifest `dataset` + this repo's pack README.
 LICENSES = {"MIT", "Apache-2.0", "CC-BY-4.0"}
 DATASETS_SERVER = "https://datasets-server.huggingface.co"
+# One row of JSON is small; cap the read so a hostile server cannot stream
+# an endless body (the socket timeout resets per chunk, not per response).
+_MAX_FETCH_BYTES = 8 * 1024 * 1024
 MANIFEST_NAME = "manifest.json"
 
 
@@ -61,10 +65,14 @@ def _safe_relpath(pack_dir: Path, rel: str) -> Path | None:
     """Resolve a manifest path inside the pack, or None when it escapes."""
     if not isinstance(rel, str) or not rel or "\\" in rel:
         return None
-    candidate = (pack_dir / rel).resolve()
+    try:
+        candidate = (pack_dir / rel).resolve()
+    except (OSError, ValueError):
+        # e.g. an embedded NUL from JSON: a problem entry, never a crash.
+        return None
     try:
         candidate.relative_to(pack_dir.resolve())
-    except ValueError:
+    except (OSError, ValueError):
         return None
     return candidate
 
@@ -94,8 +102,10 @@ def validate_manifest(manifest: object, pack_dir: Path) -> list[str]:
     if not isinstance(built_at, str) or not built_at.endswith("Z"):
         problems.append(f"manifest built_at {built_at!r} must be ISO-8601 UTC with Z")
     rows = manifest.get("rows")
-    if not isinstance(rows, list) or not rows or not all(
-        isinstance(r, int) and r >= 0 for r in rows
+    if (
+        not isinstance(rows, list)
+        or not rows
+        or not all(type(r) is int and r >= 0 for r in rows)
     ):
         problems.append("manifest rows must be a non-empty list of non-negative indices")
     files = manifest.get("files")
@@ -126,8 +136,11 @@ def verify_pack(pack_dir: Path) -> list[str]:
     All reads stay inside the pack: a symlinked manifest or case file
     pointing outside is refused rather than followed.
     """
+    raw_manifest = pack_dir / MANIFEST_NAME
+    if eval_run._is_link(raw_manifest):
+        return [f"{pack_dir}: manifest.json is a symlink; refusing to follow it"]
     manifest_path = _safe_relpath(pack_dir, MANIFEST_NAME)
-    if manifest_path is None or manifest_path.is_symlink() or not manifest_path.is_file():
+    if manifest_path is None or not manifest_path.is_file():
         return [f"{pack_dir}: manifest.json missing or not a plain file inside the pack"]
     try:
         manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
@@ -139,11 +152,30 @@ def verify_pack(pack_dir: Path) -> list[str]:
 
     pack = manifest["pack"]
     listed = {entry["path"]: entry["sha256"] for entry in manifest["files"]}
-    on_disk = {
-        p.relative_to(pack_dir).as_posix()
-        for p in pack_dir.rglob("*")
-        if p.is_file() and p.relative_to(pack_dir).as_posix() != MANIFEST_NAME
-    }
+    on_disk: set[str] = set()
+    # A pack is a flat snapshot of regular files: any symlink or junction in it
+    # could hand a later consumer content that is outside the verified set.
+    def _walk_error(exc: OSError) -> None:
+        problems.append(f"{pack}: unreadable directory: {exc}")
+
+    for dirpath, dirnames, filenames in os.walk(
+        pack_dir, onerror=_walk_error, followlinks=False
+    ):
+        base = Path(dirpath)
+        for name in list(dirnames):
+            entry = base / name
+            if eval_run._is_link(entry):
+                problems.append(
+                    f"{pack}: {entry.relative_to(pack_dir).as_posix()} is a link; refusing"
+                )
+                dirnames.remove(name)  # never descend into it
+        for name in filenames:
+            entry = base / name
+            rel = entry.relative_to(pack_dir).as_posix()
+            if eval_run._is_link(entry):
+                problems.append(f"{pack}: {rel} is a link; refusing")
+            elif rel != MANIFEST_NAME:
+                on_disk.add(rel)
     for rel in sorted(set(listed) - on_disk):
         problems.append(f"{pack}: listed file {rel} is missing")
     for rel in sorted(on_disk - set(listed)):
@@ -152,15 +184,22 @@ def verify_pack(pack_dir: Path) -> list[str]:
     for rel, expected_sha in sorted(listed.items()):
         path = _safe_relpath(pack_dir, rel)
         if path is None or not path.is_file():
+            # The inventory walk saw it, so it was a file a moment ago:
+            # it changed under us. Fail closed instead of skipping it.
+            problems.append(f"{pack}: listed file {rel} is not a plain file inside the pack")
             continue
-        actual = _sha256(path.read_bytes())
+        try:
+            actual = _sha256(path.read_bytes())
+        except OSError as exc:
+            problems.append(f"{pack}: {rel} unreadable: {exc}")
+            continue
         if actual != expected_sha:
             problems.append(f"{pack}: {rel} sha256 mismatch")
     cases_dir = pack_dir / "cases"
-    case_paths = sorted(cases_dir.glob("*.json")) if cases_dir.is_dir() and not cases_dir.is_symlink() else []
+    case_paths = sorted(cases_dir.glob("*.json")) if cases_dir.is_dir() and not eval_run._is_link(cases_dir) else []
     for case_path in case_paths:
         contained = _safe_relpath(pack_dir, f"cases/{case_path.name}")
-        if contained is None or case_path.is_symlink():
+        if contained is None or eval_run._is_link(case_path):
             problems.append(f"{pack}: case {case_path.name} is not a plain file inside the pack")
             continue
         try:
@@ -176,6 +215,10 @@ def verify_pack(pack_dir: Path) -> list[str]:
         match = CASE_ID_RE.fullmatch(case_id)
         if not match or match.group(1) != pack:
             problems.append(f"{pack}: case id {case_id!r} is not hf-{pack}-<n>")
+        if case_id != case_path.stem:
+            problems.append(
+                f"{pack}: case id {case_id!r} does not match file name {case_path.name}"
+            )
         case_ids.append(case_id)
     duplicates = sorted({cid for cid in case_ids if case_ids.count(cid) > 1})
     for cid in duplicates:
@@ -202,8 +245,48 @@ def verify_all(packs_dir: Path = PACKS_DIR) -> list[str]:
     for pack_dir in sorted(
         p for p in packs_dir.iterdir() if p.is_dir() and not p.name.startswith(".")
     ):
+        if eval_run._is_link(pack_dir):
+            # build and `verify --pack` both refuse a symlinked destination;
+            # verifying through one would hash a pack outside the root.
+            problems.append(f"{pack_dir}: pack directory is a symlink; refusing")
+            continue
         problems.extend(verify_pack(pack_dir))
     return problems
+
+
+_WORK_MAX_AGE_S = 7 * 24 * 3600
+
+
+def _sweep_work_root(work_root: Path, packs_dir: Path) -> None:
+    """Drop abandoned staging trees older than a week.
+
+    A ``<pack>-backup-<pid>`` directory is the only copy of its pack after an
+    interrupted swap, and its mtime is inherited from the renamed pack, so it
+    is never aged out while the pack directory is missing.
+    """
+    if not work_root.is_dir():
+        return
+    now = time.time()
+    for child in work_root.iterdir():
+        try:
+            stale = now - child.stat().st_mtime > _WORK_MAX_AGE_S
+        except OSError:
+            continue
+        if not stale:
+            continue
+        backup = re.fullmatch(r"(.+)-backup-\d+", child.name)
+        if backup:
+            if not (packs_dir / backup.group(1)).exists():
+                continue
+        elif not re.fullmatch(r".+-staging-[^/\\]+", child.name):
+            continue
+        if eval_run._is_link(child):
+            try:
+                child.unlink()
+            except OSError:
+                pass
+        elif child.is_dir():
+            shutil.rmtree(child, ignore_errors=True)
 
 
 def _carry_modes(old_pack: Path, new_pack: Path) -> None:
@@ -231,6 +314,21 @@ def _carry_modes(old_pack: Path, new_pack: Path) -> None:
                     new_path.chmod(target)
             except OSError:
                 pass
+    # Paths only in the rebuilt pack keep their umask mode unless restricted to
+    # the old pack root's mode (the documented default for new paths).
+    root_mode = _mode(old_pack)
+    for new_path in [new_pack, *sorted(new_pack.rglob("*"))]:
+        rel = new_path.relative_to(new_pack)
+        old_path = old_pack / rel if str(rel) != "." else old_pack
+        if old_path.exists():
+            continue
+        try:
+            current = _mode(new_path)
+            target = root_mode & current
+            if target != current:
+                new_path.chmod(target)
+        except OSError:
+            pass
 
 
 def default_fetch_rows(dataset: str, revision: str, config: str, split: str,
@@ -258,20 +356,30 @@ def default_fetch_rows(dataset: str, revision: str, config: str, split: str,
         try:
             with open_fn(request, timeout=60) as response:
                 server_revision = response.headers.get("X-Revision") if response.headers else None
-                payload = json.loads(response.read().decode("utf-8"))
+                raw = response.read(_MAX_FETCH_BYTES + 1)
+                if len(raw) > _MAX_FETCH_BYTES:
+                    raise RuntimeError(
+                        f"datasets-server response exceeds {_MAX_FETCH_BYTES} bytes for {dataset}@{index}; refusing"
+                    )
+                payload = json.loads(raw.decode("utf-8"))
         except (urllib.error.URLError, TimeoutError, json.JSONDecodeError) as exc:
             raise RuntimeError(f"datasets-server fetch failed for {dataset}@{index}: {exc}") from exc
         if server_revision != revision:
             raise RuntimeError(
                 f"datasets-server revision {server_revision!r} != pinned {revision!r}; refusing"
             )
-        rows_in_payload = payload.get("rows") or []
-        if len(rows_in_payload) != 1 or "row" not in rows_in_payload[0]:
+        rows_in_payload = payload.get("rows") if isinstance(payload, dict) else None
+        if (
+            not isinstance(rows_in_payload, list)
+            or len(rows_in_payload) != 1
+            or not isinstance(rows_in_payload[0], dict)
+            or "row" not in rows_in_payload[0]
+        ):
             raise RuntimeError(f"datasets-server returned no single row for {dataset}@{index}")
         entry = rows_in_payload[0]
-        if entry.get("row_idx") is not None and entry["row_idx"] != index:
+        if entry.get("row_idx") != index:
             raise RuntimeError(
-                f"datasets-server returned row_idx {entry['row_idx']!r} for requested {index}; refusing"
+                f"datasets-server returned row_idx {entry.get('row_idx')!r} for requested {index}; refusing"
             )
         fetched.append(entry["row"])
     return fetched
@@ -315,20 +423,35 @@ def build_pack(pack: str, dataset: str, revision: str, license_name: str,
         staged_cases.append((f"cases/{case_id}.json", _json_bytes(case)))
     pack_dir = packs_dir / pack
     work_root = packs_dir / ".hf-pack-work"
-    if work_root.is_symlink():
+    if eval_run._is_link(work_root):
         raise ValueError(f"pack work root {work_root} is a symlink; refusing")
     if not pack_dir.exists():
         # Interrupted-swap recovery: restore the stranded snapshot from the
         # work dir BEFORE collecting sidecars, so its files are preserved.
-        for orphan in sorted(work_root.glob(f"{pack}-backup-*")) if work_root.is_dir() else []:
-            if orphan.is_dir() and not orphan.is_symlink():
-                orphan.replace(pack_dir)
-                break
+        # Match the exact backup name (a pack may itself be named
+        # "demo-backup-9") and restore the newest one.
+        backup_re = re.compile(rf"^{re.escape(pack)}-backup-\d+$")
+        orphans = []
+        if work_root.is_dir():
+            for orphan in work_root.iterdir():
+                if (
+                    backup_re.fullmatch(orphan.name)
+                    and orphan.is_dir()
+                    and not eval_run._is_link(orphan)
+                ):
+                    try:
+                        orphans.append((orphan.stat().st_mtime, orphan))
+                    except OSError:
+                        continue
+        if orphans:
+            orphans.sort(reverse=True)
+            orphans[0][1].replace(pack_dir)
+    _sweep_work_root(work_root, packs_dir)
     cases_dir = pack_dir / "cases"
-    if pack_dir.is_symlink() or cases_dir.is_symlink():
+    if eval_run._is_link(pack_dir) or eval_run._is_link(cases_dir):
         raise ValueError(f"pack destination {pack_dir} or its cases/ is a symlink; refusing")
     for existing in cases_dir.glob("*.json") if cases_dir.is_dir() else []:
-        if existing.is_symlink() or _safe_relpath(pack_dir, f"cases/{existing.name}") is None:
+        if eval_run._is_link(existing) or _safe_relpath(pack_dir, f"cases/{existing.name}") is None:
             raise ValueError(f"existing case file {existing} escapes the pack; refusing")
     # Preserve non-case files a maintainer placed in the pack (e.g. fixtures/
     # sidecars) in the new inventory instead of orphaning them unlisted.
@@ -340,7 +463,7 @@ def build_pack(pack: str, dataset: str, revision: str, license_name: str,
             rel = path.relative_to(pack_dir).as_posix()
             if rel == MANIFEST_NAME or rel.startswith("cases/"):
                 continue
-            if path.is_symlink():
+            if eval_run._is_link(path):
                 raise ValueError(f"sidecar {path} is a symlink; refusing to read through it")
             if not path.is_file():
                 continue
@@ -375,6 +498,10 @@ def build_pack(pack: str, dataset: str, revision: str, license_name: str,
     import tempfile
 
     packs_dir.mkdir(parents=True, exist_ok=True)
+    # Re-check right before use: the earlier check and this creation must not
+    # be separable by a swap to a symlink.
+    if eval_run._is_link(work_root):
+        raise ValueError(f"pack work root {work_root} is a symlink; refusing")
     work_root.mkdir(parents=True, exist_ok=True)
     staging_root = Path(tempfile.mkdtemp(prefix=f"{pack}-staging-", dir=work_root))
     staging = staging_root / pack
@@ -431,6 +558,12 @@ def main(argv: list[str] | None = None) -> int:
     build.add_argument("--rows", required=True, help="comma-separated row indices")
     build.add_argument("--config", default="")
     build.add_argument("--split", default="")
+    # Also accepted after the subcommand (docs show it there); SUPPRESS keeps
+    # the top-level default when the option is absent.
+    for parser in (verify, build):
+        parser.add_argument(
+            "--packs-dir", default=argparse.SUPPRESS, help="pack root (default: tools/evals/packs)"
+        )
     args = ap.parse_args(argv)
 
     packs_dir = Path(args.packs_dir)

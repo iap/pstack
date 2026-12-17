@@ -246,3 +246,74 @@ def test_run_reports_configured_timeout(monkeypatch):
     monkeypatch.setattr(smoke.subprocess, "run", raise_timeout)
     with pytest.raises(smoke.StepFailed, match=r"timed out after 77s"):
         smoke.run(["hermes"], env={}, timeout=77)
+
+
+def test_run_is_non_interactive(monkeypatch):
+    captured = {}
+
+    def fake_run(cmd, **kwargs):
+        captured.update(kwargs)
+        return subprocess.CompletedProcess(cmd, 0, "", "")
+
+    monkeypatch.setattr(smoke.subprocess, "run", fake_run)
+    smoke.run(["hermes"], env={}, timeout=5)
+
+    assert captured["stdin"] is subprocess.DEVNULL
+
+
+def test_listed_requires_a_successful_parse(monkeypatch):
+    monkeypatch.setattr(
+        smoke, "run", lambda *a, **k: (1, "Error: plugin 'pstack' not found in any source")
+    )
+    assert smoke.listed("hermes", {}, timeout=5) is None
+
+    monkeypatch.setattr(
+        smoke, "run", lambda *a, **k: (0, '[{"name": "pstack"}]\nwarning: catalog unreachable')
+    )
+    assert smoke.listed("hermes", {}, timeout=5) is True
+
+    monkeypatch.setattr(
+        smoke, "run", lambda *a, **k: (0, '{"plugins": [{"name": "pstack"}]}\nwarning: x')
+    )
+    assert smoke.listed("hermes", {}, timeout=5) is True
+
+    monkeypatch.setattr(
+        smoke, "run", lambda *a, **k: (0, "[]\nwarning: pstack was removed")
+    )
+    assert smoke.listed("hermes", {}, timeout=5) is False
+
+    monkeypatch.setattr(smoke, "run", lambda *a, **k: (0, "Error: something broke"))
+    assert smoke.listed("hermes", {}, timeout=5) is None
+
+
+def test_pinned_refusal_is_the_refusal_sentence_only():
+    assert not smoke.is_pinned_install_refusal(
+        "Failed to reinstall pinned dependency: connection timed out; retry with --ref abc123"
+    )
+    assert not smoke.is_pinned_install_refusal("error: pinned checkout is dirty; run git checkout --ref")
+    assert smoke.is_pinned_install_refusal(
+        "Plugin 'pstack' is pinned at abc123, refusing to move without --force"
+    )
+
+
+def test_assert_absent_sees_a_parked_copy(tmp_path):
+    parked = tmp_path / "cache" / "plugin-pending-delete" / "pstack-1" / "plugin"
+    parked.mkdir(parents=True)
+    (parked / "plugin.json").write_text('{"name": "pstack"}', encoding="utf-8")
+
+    with pytest.raises(smoke.StepFailed, match="parked copy"):
+        smoke.assert_absent(tmp_path)
+
+
+def test_installed_commit_surfaces_timeout(monkeypatch):
+    def raise_timeout(*args, **kwargs):
+        raise subprocess.TimeoutExpired(cmd="git", timeout=7)
+
+    monkeypatch.setattr(smoke.subprocess, "run", raise_timeout)
+    with pytest.raises(smoke.StepFailed, match="timed out"):
+        smoke.installed_commit(Path("."), timeout=7)
+
+
+def test_parse_args_rejects_non_positive_timeout():
+    with pytest.raises(SystemExit):
+        smoke.parse_args(["--timeout", "0"])

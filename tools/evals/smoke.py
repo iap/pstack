@@ -15,6 +15,7 @@ import platform
 import re
 import shutil
 import sqlite3
+import stat
 import subprocess
 import sys
 import tempfile
@@ -78,8 +79,28 @@ def resolve_root(path: Path) -> Path:
 
 
 def write_record(record: dict, path: Path) -> None:
+    """Write the record atomically: a reader never sees a truncated file.
+
+    The temporary file is created with ``O_EXCL`` and a private mode, so a
+    planted symlink or pre-created file in the output directory is never
+    followed; an existing record keeps its mode.
+    """
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(json.dumps(record, indent=2) + "\n", encoding="utf-8")
+    payload = json.dumps(record, indent=2) + "\n"
+    fd, temp_name = tempfile.mkstemp(dir=path.parent, prefix=f".{path.name}.tmp-")
+    temp = Path(temp_name)
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8", newline="\n") as handle:
+            handle.write(payload)
+            handle.flush()
+            os.fsync(handle.fileno())
+        if path.exists():
+            # os.replace would otherwise give an existing private record the
+            # umask-derived mode of the new temp file.
+            os.chmod(temp, stat.S_IMODE(path.stat().st_mode))
+        os.replace(temp, path)
+    finally:
+        temp.unlink(missing_ok=True)
 
 
 def is_runner_error(text: str) -> bool:
@@ -99,10 +120,15 @@ def first_line(text: str) -> str:
 
 def command_check(name: str, tier: str, argv: list[str], cwd: Path, timeout: int = 300) -> dict:
     try:
-        proc = subprocess.run(argv, cwd=cwd, capture_output=True, text=True, timeout=timeout)
+        proc = subprocess.run(
+            argv, cwd=cwd, capture_output=True, text=True,
+            encoding="utf-8", errors="replace", timeout=timeout,
+        )
     except (OSError, subprocess.TimeoutExpired) as exc:
-        return result(name, tier, "fail", f"could not run {argv[0]}: {exc}")
-    detail = (proc.stdout + proc.stderr).strip().splitlines()
+        # The harness could not run the command: that is an error, not a
+        # verdict about the package.
+        return result(name, tier, "error", f"could not run {argv[0]}: {exc}")
+    detail = ((proc.stdout or "") + (proc.stderr or "")).strip().splitlines()
     tail = detail[-1] if detail else "no output"
     status = "pass" if proc.returncode == 0 else "fail"
     return result(name, tier, status, f"rc={proc.returncode} {tail[:300]}")
@@ -122,11 +148,12 @@ def check_plugin_doctor(root: Path, hermes: str) -> dict:
     """
     name, tier = "plugin_doctor", "deterministic"
     try:
-        with tempfile.TemporaryDirectory(prefix="pstack-smoke-doctor-") as tmp:
+        with tempfile.TemporaryDirectory(prefix="pstack-smoke-doctor-", ignore_cleanup_errors=True) as tmp:
             staged = stage_package_copy(root, Path(tmp) / "pkg")
             proc = subprocess.run(
                 [hermes, "plugins", "doctor", str(staged), "--ci"],
-                cwd=root, capture_output=True, text=True, timeout=180,
+                cwd=root, capture_output=True, text=True,
+                encoding="utf-8", errors="replace", timeout=180,
             )
     except (OSError, subprocess.TimeoutExpired) as exc:
         return result(name, tier, "fail", f"could not run doctor: {exc}")
@@ -136,7 +163,7 @@ def check_plugin_doctor(root: Path, hermes: str) -> dict:
         # likewise become a failed check with a record, not a crash that
         # skips the remaining checks and the --json-out summary.
         return result(name, tier, "fail", f"staging refused: {exc}")
-    lines = [line.strip() for line in proc.stdout.splitlines() if line.strip()]
+    lines = [line.strip() for line in (proc.stdout or "").splitlines() if line.strip()]
     interesting = next(
         (line for line in reversed(lines)
          if "OK:" in line or "ERROR" in line or "manifest:" in line),
@@ -144,21 +171,14 @@ def check_plugin_doctor(root: Path, hermes: str) -> dict:
     )
     if proc.returncode != 0:
         # A hermes that dies before doctor speaks (env activation, import
-        # traceback, repair instruction) reports only on stderr; surface
-        # its last line. Keep the stdout verdict (even a generic ERROR)
-        # when one exists by appending, and truncate the stdout part so
-        # the stderr tail survives the detail cap. Successful runs keep
-        # ignoring stderr: the host-install warning there is not the
-        # doctor verdict.
-        stderr_lines = [line.strip() for line in proc.stderr.splitlines() if line.strip()]
+        # traceback, repair instruction) reports only on stderr. Keep the
+        # stdout verdict and append the stderr tail within one shared budget,
+        # so neither stream is lost.
+        stderr_lines = [line.strip() for line in (proc.stderr or "").splitlines() if line.strip()]
         if stderr_lines:
-            has_verdict = any(key in interesting for key in ("OK:", "ERROR", "manifest:"))
             tail = stderr_lines[-1]
-            if has_verdict:
-                budget = max(0, 300 - len(tail) - 3)
-                interesting = f"{interesting[:budget]} | {tail}"
-            else:
-                interesting = tail
+            budget = max(0, 300 - len(tail) - 3)
+            interesting = f"{interesting[:budget]} | {tail}" if interesting else tail
     status = "pass" if proc.returncode == 0 else "fail"
     return result(name, tier, status, f"rc={proc.returncode} {interesting[:300]}")
 
@@ -166,16 +186,35 @@ def check_plugin_doctor(root: Path, hermes: str) -> dict:
 def check_seed_home(root: Path, active: Path) -> dict:
     name, tier = "seed_home_baseline", "deterministic"
     try:
-        with tempfile.TemporaryDirectory(prefix="pstack-smoke-home-") as tmp:
+        with tempfile.TemporaryDirectory(prefix="pstack-smoke-home-", ignore_cleanup_errors=True) as tmp:
             home = Path(tmp)
             run.seed_home(home, active, register_checkout_skills=False, skills_root=root)
             config = home / "config.yaml"
-            data = yaml.safe_load(config.read_text(encoding="utf-8")) if config.is_file() else {}
+            if not config.is_file():
+                return result(name, tier, "error", "seed_home wrote no config.yaml")
+            data = yaml.safe_load(config.read_text(encoding="utf-8")) or {}
             dirs = (data.get("skills") or {}).get("external_dirs") or []
             checkout = (root / "skills").resolve()
             snapshot = (home / run.SKILL_SNAPSHOT).resolve()
-            if any(Path(str(d)).resolve() in (checkout, snapshot) for d in dirs) or snapshot.exists():
+            resolved = [Path(str(d)).resolve() for d in dirs]
+            if any(path in (checkout, snapshot) for path in resolved) or snapshot.exists():
                 return result(name, tier, "fail", "baseline registered checkout skills")
+            # An inherited dir must survive: passing because every external
+            # dir was dropped is over-pruning, not a baseline.
+            active_config = active / "config.yaml"
+            inherited = []
+            if active_config.is_file():
+                active_data = yaml.safe_load(active_config.read_text(encoding="utf-8")) or {}
+                inherited = [
+                    Path(str(d)).resolve()
+                    for d in ((active_data.get("skills") or {}).get("external_dirs") or [])
+                    if Path(str(d)).resolve() not in (checkout, snapshot)
+                ]
+            dropped = [str(path) for path in inherited if path not in resolved]
+            if dropped:
+                return result(
+                    name, tier, "fail", "baseline dropped inherited external dir(s): " + ", ".join(dropped[:3])
+                )
     except Exception as exc:  # a smoke failure must be visible, not silent
         return result(name, tier, "fail", f"seed_home: {exc}")
     return result(name, tier, "pass", "no checkout skills in baseline")
@@ -193,28 +232,36 @@ def check_trajectory_negative() -> dict:
         {"name": "delegate_task", "args": {"tasks": [{"meta": {"generalPurpose": True}}]}, "exit_code": 0}
     ]
     banned = [{"name": "delegate_task", "args": {"subagent_type": "general"}, "exit_code": 0}]
-    with tempfile.TemporaryDirectory(prefix="pstack-smoke-proj-") as tmp:
+    banned_name = (
+        sorted(trajectory.BANNED_TOOL_NAMES)[0] if trajectory.BANNED_TOOL_NAMES else "task"
+    )
+    banned_tool = [{"name": banned_name, "args": {}, "exit_code": 0}]
+    with tempfile.TemporaryDirectory(prefix="pstack-smoke-proj-", ignore_cleanup_errors=True) as tmp:
         project = Path(tmp)
-    def grade(calls, final, gates, spec=None):
-        expectations = {"gates": gates}
-        if spec is not None:
-            expectations["tool_discipline"] = spec
-        return trajectory.grade(expectations, calls, final, project)
-    read_call = [{"name": "read_file", "args": {"path": "a.py"}, "exit_code": 0}]
-    cases = [
-        ("strict pytest passes", grade(strict, "All tests pass.", ["verification_present"])[0]["status"] == "pass"),
-        ("piped pytest unavailable", grade(masked, "All tests pass.", ["verification_present"])[0]["status"] == "unavailable"),
-        ("missing record unavailable", grade(None, "All tests pass.", ["verification_present"])[0]["status"] == "unavailable"),
-        ("bare claim fails", grade([], "All tests pass.", ["verify_before_claim"])[0]["status"] == "fail"),
-        ("delegate accepted", grade(delegate, "", ["no_banned_tool"])[0]["status"] == "pass"),
-        ("nested banned key fails", grade(nested, "", ["no_banned_tool"])[0]["status"] == "fail"),
-        ("deep banned key fails", grade(deep, "", ["no_banned_tool"])[0]["status"] == "fail"),
-        ("top-level banned key fails", grade(banned, "", ["no_banned_tool"])[0]["status"] == "fail"),
-        ("discipline required passes", grade(read_call, "", ["tool_discipline"], {"required_tools": ["read_file"]})[0]["status"] == "pass"),
-        ("discipline forbidden fails", grade(read_call, "", ["tool_discipline"], {"forbidden_tools": ["read_file"]})[0]["status"] == "fail"),
-        ("discipline no-tools fails on call", grade(read_call, "", ["tool_discipline"], {"require_no_tools": True})[0]["status"] == "fail"),
-    ]
-    failures = [label for label, good in cases if not good]
+
+        def grade(calls, final, gates, spec=None):
+            expectations = {"gates": gates}
+            if spec is not None:
+                expectations["tool_discipline"] = spec
+            return trajectory.grade(expectations, calls, final, project)
+
+        read_call = [{"name": "read_file", "args": {"path": "a.py"}, "exit_code": 0}]
+        cases = [
+            ("strict pytest passes", grade(strict, "All tests pass.", ["verification_present"])[0]["status"] == "pass"),
+            ("piped pytest unavailable", grade(masked, "All tests pass.", ["verification_present"])[0]["status"] == "unavailable"),
+            ("missing record unavailable", grade(None, "All tests pass.", ["verification_present"])[0]["status"] == "unavailable"),
+            ("bare claim fails", grade([], "All tests pass.", ["verify_before_claim"])[0]["status"] == "fail"),
+            ("delegate accepted", grade(delegate, "", ["no_banned_tool"])[0]["status"] == "pass"),
+            ("nested banned key fails", grade(nested, "", ["no_banned_tool"])[0]["status"] == "fail"),
+            ("deep banned key fails", grade(deep, "", ["no_banned_tool"])[0]["status"] == "fail"),
+            ("top-level banned key fails", grade(banned, "", ["no_banned_tool"])[0]["status"] == "fail"),
+            ("banned tool name fails", grade(banned_tool, "", ["no_banned_tool"])[0]["status"] == "fail"),
+            ("no delegate call fails", grade([], "", ["no_banned_tool"])[0]["status"] == "fail"),
+            ("discipline required passes", grade(read_call, "", ["tool_discipline"], {"required_tools": ["read_file"]})[0]["status"] == "pass"),
+            ("discipline forbidden fails", grade(read_call, "", ["tool_discipline"], {"forbidden_tools": ["read_file"]})[0]["status"] == "fail"),
+            ("discipline no-tools fails on call", grade(read_call, "", ["tool_discipline"], {"require_no_tools": True})[0]["status"] == "fail"),
+        ]
+        failures = [label for label, good in cases if not good]
     if failures:
         return result(name, tier, "fail", "false verdicts: " + ", ".join(failures))
     return result(name, tier, "pass", f"{len(cases)} negative cases default-deny")
@@ -243,7 +290,7 @@ def live_activation(root: Path, active: Path, hermes: str, model: str) -> dict:
     except (OSError, UnicodeError) as exc:
         return result(name, tier, "error", f"could not read shipped skill: {exc}")
     prompt = "Quote verbatim the first Non-negotiables sentence from poteto-mode. Answer with only that sentence."
-    with tempfile.TemporaryDirectory(prefix="pstack-smoke-activation-") as tmp:
+    with tempfile.TemporaryDirectory(prefix="pstack-smoke-activation-", ignore_cleanup_errors=True) as tmp:
         home = Path(tmp)
         try:
             run.seed_home(home, active, register_checkout_skills=True, skills_root=root)
@@ -255,15 +302,16 @@ def live_activation(root: Path, active: Path, hermes: str, model: str) -> dict:
             snapshot_dir = (home / run.SKILL_SNAPSHOT).resolve()
             if not any(Path(str(d)).resolve() == snapshot_dir for d in dirs):
                 return result(name, tier, "fail", "eval snapshot not registered in isolated home")
-            env = {**os.environ, "HERMES_HOME": str(home), "HERMES_SUPERVISED_CHILD": "1"}
+            env = run.build_env(home)
             proc = subprocess.run(
                 [hermes, "-s", "poteto-mode", "-z", prompt, "-m", model],
-                capture_output=True, text=True, timeout=420, env=env,
+                capture_output=True, text=True, encoding="utf-8", errors="replace",
+                timeout=420, env=env,
             )
         except (OSError, RuntimeError, yaml.YAMLError, subprocess.TimeoutExpired) as exc:
             return result(name, tier, "error", f"one-shot runner error: {exc}")
-    output = proc.stdout + proc.stderr
-    if is_runner_error(output):
+    output = (proc.stdout or "") + (proc.stderr or "")
+    if proc.returncode != 0 and is_runner_error(output):
         hit = runner_error_line(output)
         return result(name, tier, "error", f"rc={proc.returncode} provider/timeout: {hit[:300]}")
     matched = ACTIVATION_QUOTE in output
@@ -272,32 +320,42 @@ def live_activation(root: Path, active: Path, hermes: str, model: str) -> dict:
 
 
 def _delegate_child_model(home: Path) -> tuple[str, str]:
-    """(child model or "unknown", error detail) from the seeded session DB."""
+    """(child model or "unknown", error detail) from the seeded session DB.
+
+    A second element that is non-empty means the record could not be inspected
+    (missing/unreadable DB, no parent row): that is inconclusive, not evidence
+    that delegation did not happen.
+    """
     db = home / "state.db"
     try:
         has_db = db.is_file()
     except OSError as exc:
         return "unknown", f"session record unreadable: {exc}"
     if not has_db:
-        return "unknown", ""
+        return "unknown", f"session record missing at {db}"
     try:
         with contextlib.closing(sqlite3.connect(f"{db.resolve().as_uri()}?mode=ro", uri=True)) as conn:
+            columns = {row[1] for row in conn.execute("PRAGMA table_info(sessions)").fetchall()}
+            select = "model" + (", model_config" if "model_config" in columns else "")
             parent = conn.execute(
                 "SELECT id FROM sessions WHERE source='oneshot' ORDER BY started_at DESC LIMIT 1"
             ).fetchone()
             children = conn.execute(
-                "SELECT model, model_config FROM sessions WHERE source='subagent' ORDER BY started_at DESC"
+                f"SELECT {select} FROM sessions WHERE source='subagent' ORDER BY started_at DESC"
             ).fetchall()
-        if parent:
-            for child_name, config in children:
-                try:
-                    meta = json.loads(config or "{}")
-                except (TypeError, ValueError):
-                    continue
-                if not isinstance(meta, dict):
-                    continue
-                if meta.get("_delegate_from") == parent[0] and child_name:
-                    return child_name, ""
+        if parent is None:
+            return "unknown", "no oneshot parent session in the record"
+        for row in children:
+            child_name = row[0]
+            config = row[1] if len(row) > 1 else None
+            try:
+                meta = json.loads(config or "{}")
+            except (TypeError, ValueError):
+                continue
+            if not isinstance(meta, dict):
+                continue
+            if meta.get("_delegate_from") == parent[0] and child_name:
+                return child_name, ""
     except sqlite3.Error as exc:
         return "unknown", f"session record unreadable: {exc}"
     return "unknown", ""
@@ -330,20 +388,22 @@ def live_delegate_routing(root: Path, active: Path, hermes: str, model: str) -> 
         f"tasks=[{{'goal': 'Reply with exactly CHILD_OK and nothing else.', 'model': '{decoy}'}}]. "
         "Then report the child reply in one line."
     )
-    with tempfile.TemporaryDirectory(prefix="pstack-smoke-routing-") as tmp:
+    with tempfile.TemporaryDirectory(prefix="pstack-smoke-routing-", ignore_cleanup_errors=True) as tmp:
         home = Path(tmp)
         try:
             run.seed_home(home, active, register_checkout_skills=False, skills_root=root)
             expected = _seeded_delegation_model(home) or model
-            env = {**os.environ, "HERMES_HOME": str(home), "HERMES_SUPERVISED_CHILD": "1"}
+            env = run.build_env(home)
             proc = subprocess.run(
                 [hermes, "-z", prompt, "-m", model],
-                capture_output=True, text=True, timeout=500, env=env,
+                capture_output=True, text=True, encoding="utf-8", errors="replace",
+                timeout=500, env=env,
             )
         except (OSError, RuntimeError, yaml.YAMLError, subprocess.TimeoutExpired) as exc:
             return result(name, tier, "error", f"delegate runner error: {exc}")
-        if is_runner_error(proc.stdout + proc.stderr):
-            hit = runner_error_line(proc.stdout + proc.stderr)
+        combined = (proc.stdout or "") + (proc.stderr or "")
+        if proc.returncode != 0 and is_runner_error(combined):
+            hit = runner_error_line(combined)
             return result(name, tier, "error", f"rc={proc.returncode} provider/timeout: {hit[:300]}")
         calls = trajectory.load_tool_calls(home / "state.db")
         delegate_calls = (
@@ -367,7 +427,7 @@ def live_delegate_routing(root: Path, active: Path, hermes: str, model: str) -> 
             )
         child_model, db_error = _delegate_child_model(home)
         if db_error:
-            status = "fail"
+            status = "error"
             detail = db_error
         else:
             status = "pass" if proc.returncode == 0 and child_model == expected else "fail"
@@ -378,23 +438,24 @@ def live_delegate_routing(root: Path, active: Path, hermes: str, model: str) -> 
 def live_delegate(root: Path, active: Path, hermes: str, model: str) -> dict:
     name, tier = "delegate", "live"
     prompt = "Use delegate_task exactly once with a trivial read-only goal: ask the child to reply with OK. Then report the child reply in one line."
-    with tempfile.TemporaryDirectory(prefix="pstack-smoke-delegate-") as tmp:
+    with tempfile.TemporaryDirectory(prefix="pstack-smoke-delegate-", ignore_cleanup_errors=True) as tmp:
         home = Path(tmp)
         try:
             run.seed_home(home, active, register_checkout_skills=False, skills_root=root)
-            env = {**os.environ, "HERMES_HOME": str(home), "HERMES_SUPERVISED_CHILD": "1"}
+            env = run.build_env(home)
             proc = subprocess.run(
                 [hermes, "-z", prompt, "-m", model],
-                capture_output=True, text=True, timeout=500, env=env,
+                capture_output=True, text=True, encoding="utf-8", errors="replace",
+                timeout=500, env=env,
             )
         except (OSError, RuntimeError, yaml.YAMLError, subprocess.TimeoutExpired) as exc:
             return result(name, tier, "error", f"delegate runner error: {exc}")
-        if is_runner_error(proc.stdout + proc.stderr):
-            hit = runner_error_line(proc.stdout + proc.stderr)
+        if proc.returncode != 0 and is_runner_error((proc.stdout or "") + (proc.stderr or "")):
+            hit = runner_error_line((proc.stdout or "") + (proc.stderr or ""))
             return result(name, tier, "error", f"rc={proc.returncode} provider/timeout: {hit[:300]}")
         child_model, db_error = _delegate_child_model(home)
         if db_error:
-            return result(name, tier, "fail", db_error)
+            return result(name, tier, "error", db_error)
     status = "pass" if proc.returncode == 0 and child_model != "unknown" else "fail"
     return result(name, tier, status, f"rc={proc.returncode} child_model={child_model}")
 
@@ -402,8 +463,11 @@ def live_delegate(root: Path, active: Path, hermes: str, model: str) -> dict:
 def host_metadata(root: Path, hermes: str) -> dict:
     version = "unknown"
     try:
-        proc = subprocess.run([hermes, "--version"], capture_output=True, text=True, timeout=60)
-        version = first_line(proc.stdout or proc.stderr)
+        proc = subprocess.run(
+            [hermes, "--version"], capture_output=True, text=True,
+            encoding="utf-8", errors="replace", timeout=60,
+        )
+        version = first_line((proc.stdout or "") + (proc.stderr or ""))
     except (OSError, subprocess.TimeoutExpired):
         pass
     return {

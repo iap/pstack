@@ -11,22 +11,26 @@ Goal: measure whether the pstack **method** works, not just that files parse.
    Weekly/manual only — cost and latency make per-PR gating wrong.
 3. **Fresh-agent docs eval**: a docs-only agent completes a trivial change
    without missing-context questions (run after instruction rewrites).
-4. **Installed-user lifecycle** (`install_smoke.py`): clean `HERMES_HOME`,
-   install the published package, `hermes plugins doctor --ci`, assert the
-   shipped tree (every skill, `skills/poteto-mode/scripts/` with `orch` + `watch-pr`, single bun lockfile, model panel),
+4. **Installed-user lifecycle** (`install_smoke.py`): throwaway `HERMES_HOME`
+   (pre-seeded with `plugins.scan_on_install=false` for the canonical source,
+   #399), install the published package, `hermes plugins doctor --ci`, assert
+   the shipped tree (skill count equals the source checkout, `skills/poteto-mode/scripts/` with `orch` + `watch-pr`, `package.json` + `bun.lock`, `config/models.json`),
    then `plugins remove` and assert the directory and listing entry are gone,
-   reinstall pinned to the installed commit, and `plugins update` — re-asserting
+   reinstall pinned to the installed commit, and `plugins update` (a documented
+   pinned-install refusal counts as a pass) — re-asserting
    the tree after each stop. Catches the class behind #168 and #169, which no
-   static gate can see. Needs the `hermes` CLI; no provider credentials.
+   static gate can see. Needs the `hermes` CLI and network access for the
+   clone; no provider credentials.
 
 ## Run
 
 ```sh
 python3 tools/evals/run.py          # live hermes runs, weekly/manual
 python3 tools/evals/install_smoke.py                # full lifecycle: install, remove, reinstall, update
-python3 tools/evals/install_smoke.py --timeout 1800 # per-step timeout (default 1800 s)
+python3 tools/evals/install_smoke.py --timeout 1800 # per-step timeout (default 1800 s, must be > 0)
 python3 tools/evals/install_smoke.py --no-lifecycle # install + doctor only
-python3 tools/evals/install_smoke.py --keep         # keep the temp HERMES_HOME
+python3 tools/evals/install_smoke.py --ref <sha>    # pin every install (needed when the tree is not a git checkout)
+python3 tools/evals/install_smoke.py --validate tools/validate.py --keep
 uv run --frozen pytest -q tools/tests/test_evals.py tools/tests/test_install_smoke.py
 ```
 
@@ -135,12 +139,15 @@ uv run --frozen python tools/evals/hf_pack.py build --pack <name> \
   --rows 0,1,2 --config <config> --split <split>
 ```
 
-`--packs-dir` overrides the pack root (default `tools/evals/packs`). `verify`
-is offline and is the only pack step that runs in CI, through pytest. `build`
-never runs in CI. The manifest pins `dataset`, `revision` (40-character
+`--packs-dir` overrides the pack root (default `tools/evals/packs`); it is
+accepted before or after the subcommand. `verify` is offline and is the only
+pack step that runs in CI, through pytest. `build` never runs in CI. `verify`
+exits 0 when clean, 1 on any problem, and 2 for a usage error (bad pack name,
+a pack that escapes the root); `build` exits 0 or 2. The manifest pins `dataset`, `revision` (40-character
 lowercase SHA), `license` (`MIT`, `Apache-2.0`, or `CC-BY-4.0`, from the
 dataset card), `config`, `split`, `rows`, `built_at`, and `{path, sha256}` for
-every file except `manifest.json`. Case ids are `hf-<pack>-<n>`, one per row.
+every file except `manifest.json` (`build` writes the entries sorted by path;
+`verify` does not require the order). Case ids are `hf-<pack>-<n>`, one per row.
 `docs/EVALS.md` has the workflow and the live-run policy.
 
 ## Known limitation: oneshot cwd
