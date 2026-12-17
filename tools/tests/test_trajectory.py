@@ -1474,6 +1474,24 @@ def test_binding_accepts_a_subdir_workdir_for_the_exact_target(tmp_path):
     )
 
 
+def test_binding_rejects_a_symlinked_workdir_for_an_exact_target(tmp_path):
+    project = tmp_path / "project"
+    project.mkdir()
+    elsewhere = tmp_path / "elsewhere"
+    (elsewhere / "tests").mkdir(parents=True)
+    (elsewhere / "tests" / "test_a.py").write_text("# other\n", encoding="utf-8")
+    try:
+        (project / "tests").symlink_to(elsewhere / "tests", target_is_directory=True)
+    except OSError:
+        pytest.skip("symlinks unavailable")
+    exp = ["tests/test_a.py"]
+    # Lexically base/test_a.py is the declared path, but the workdir is a link
+    # to another checkout: no execution-time evidence.
+    assert not trajectory._segment_covers_expected(
+        "pytest -q test_a.py", exp, project, workdir=str(project / "tests")
+    )
+
+
 def test_binding_case_variant_alias_gets_no_credit(tmp_path):
     declared_dir = tmp_path / "Tests"
     declared_dir.mkdir()
@@ -1767,6 +1785,9 @@ def test_invokes_test_handles_wrapper_options():
     assert trajectory._invokes_test("bash -lc 'pytest -q'")
     assert trajectory._invokes_test("/bin/bash -c 'CI=1 pytest -q'")
     assert not trajectory._invokes_test("grep pytest README.md")
+    # A wrapper must not bridge to an echoed argument.
+    assert not trajectory._invokes_test("sudo echo pytest")
+    assert not trajectory._invokes_test("timeout 10 echo pytest")
 
 
 def test_readonly_uri_percent_encodes_uri_significant_paths():

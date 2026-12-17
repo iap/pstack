@@ -794,9 +794,15 @@ def _segment_covers_expected(
         for tok in positionals:
             core = token_core(tok)
             if "/" not in core and "\\" not in core:
-                if project is not None and _norm_joined(base, core) == declared:
+                if (
+                    project is not None
+                    and base is not None
+                    and _norm_joined(base, core) == declared
+                    and not _has_symlink_below(project, Path(base) / core)
+                ):
                     # The operand is the exact declared file even though the
-                    # workdir is a subdirectory of the project.
+                    # workdir is a subdirectory of the project. A symlinked
+                    # workdir or operand is not execution-time evidence.
                     return True
                 same_cwd = (
                     base is None
@@ -964,21 +970,50 @@ def _verify_before_claim(
     }
 
 
-_WRAPPER_PREFIX = re.compile(
-    r"^(?:(?:\S*[\\/])?(?:bash|sh|zsh)\s+-[a-z]*c\s+"
-    r"|(?:sudo|time|nice|stdbuf|timeout|env)\b[^|;&]*?\s+"
-    r"(?=(?:python|node|bash|sh|zsh|pytest|py\.test|npm|bun|yarn|pnpm|cargo|go|make|uv)\b)"
-    r"|[A-Za-z_][A-Za-z0-9_]*=\S+\s+)"
-)
+_WRAPPER_WORDS = {"sudo", "time", "nice", "stdbuf", "timeout", "env"}
+_WRAPPER_VALUE_OPTS = {
+    "sudo": {"-u", "-g", "-C", "-D", "-h", "-p", "-r", "-t", "-T", "-U"},
+    "nice": {"-n"},
+    "stdbuf": {"-i", "-o", "-e"},
+    "timeout": {"-k", "-s"},
+    "env": {"-u"},
+}
+_ASSIGNMENT_RE = re.compile(r"[A-Za-z_][A-Za-z0-9_]*=\S+")
+_SHELL_FLAG_RE = re.compile(r"-[a-z]*c")
+_SHELL_RE = re.compile(r"(?:\S*[\\/])?(?:bash|sh|zsh)")
 
 
 def _strip_wrappers(text: str) -> str:
-    """Strip leading shell wrappers and their options (`sudo -u runner pytest`)."""
-    while True:
-        stripped = _WRAPPER_PREFIX.sub("", text, count=1)
-        if stripped == text:
-            return text
-        text = stripped
+    """Strip leading assignments and known wrappers with their options.
+
+    Token-based on purpose: a regex bridging wrapper and runner by arbitrary
+    words would treat `sudo echo pytest` as a test invocation, and nested
+    quantifiers around ``\\S+`` backtrack badly (CodeQL py/redos).
+    """
+    tokens = text.split()
+    while tokens:
+        head = tokens[0]
+        if _ASSIGNMENT_RE.fullmatch(head):
+            tokens.pop(0)
+        elif head in _WRAPPER_WORDS:
+            wrapper = tokens.pop(0)
+            while tokens and tokens[0].startswith("-"):
+                opt = tokens.pop(0)
+                if opt in _WRAPPER_VALUE_OPTS.get(wrapper, set()) and tokens:
+                    tokens.pop(0)
+            if wrapper in ("timeout", "nice") and tokens and re.fullmatch(
+                r"-?\d+(?:\.\d+)?[smhd]?", tokens[0]
+            ):
+                tokens.pop(0)
+        elif _SHELL_RE.fullmatch(head):
+            rest = tokens[1:]
+            if rest and _SHELL_FLAG_RE.fullmatch(rest[0]):
+                tokens = rest[1:]
+            else:
+                break
+        else:
+            break
+    return " ".join(tokens)
 
 
 def _invokes_test(command: str) -> bool:
