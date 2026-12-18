@@ -38,6 +38,19 @@ def test_score_missing_and_forbidden():
     assert any("verify" in line for line in failures)
 
 
+def test_validate_case_rejects_invalid_must_not_match_regex():
+    case = _case()
+    case["expect"] = {"must_not_match": ["("]}
+    problem = eval_run.validate_case(case)
+    assert problem is not None
+    assert "demo" in problem
+    assert "must_not_match" in problem
+    assert "(" in problem
+
+    case["expect"] = {"must_not_match": [r"failed\s+to"]}
+    assert eval_run.validate_case(case) is None
+
+
 def test_setup_profiles_rubric_rejects_failed_write_mentioning_file():
     # Structural completion signal must not pass when the write failed:
     # failure wording near pstack-models.json is a must_not_match.

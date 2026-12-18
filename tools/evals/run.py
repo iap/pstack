@@ -212,6 +212,15 @@ def validate_case(case: dict) -> str | None:
             for entry in value:
                 if not any(part.strip() for part in entry.split("|")):
                     return f"{case_id}: expect.{field} entry {entry!r} has no effective alternative"
+        if field == "must_not_match":
+            for pattern in value:
+                try:
+                    re.compile(pattern)
+                except re.error as exc:
+                    return (
+                        f"{case_id}: expect.must_not_match pattern {pattern!r} "
+                        f"is not a valid regex: {exc}"
+                    )
     if "files_changed" in expect:
         changed = expect["files_changed"]
         if not isinstance(changed, list):

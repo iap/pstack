@@ -177,6 +177,40 @@ def test_plugin_doctor_reports_staging_refusal_as_failed_check(tmp_path):
     assert "staging refused" in entry["detail"]
 
 
+@pytest.mark.parametrize(
+    "failure",
+    [OSError("hermes not found"), subprocess.TimeoutExpired("hermes", 180)],
+)
+def test_plugin_doctor_launch_and_timeout_are_errors(tmp_path, monkeypatch, failure):
+    root = tmp_path / "checkout"
+    (root / "skills" / "ok").mkdir(parents=True)
+    (root / "plugin.json").write_text("{}", encoding="utf-8")
+
+    def fake_run(argv, **kwargs):
+        raise failure
+
+    monkeypatch.setattr(smoke.subprocess, "run", fake_run)
+    entry = smoke.check_plugin_doctor(root, "hermes")
+
+    assert entry["status"] == "error"
+    assert "could not run doctor" in entry["detail"]
+
+
+def test_plugin_doctor_staging_oserror_is_a_failed_check(tmp_path, monkeypatch):
+    root = tmp_path / "checkout"
+    (root / "skills" / "ok").mkdir(parents=True)
+    (root / "plugin.json").write_text("{}", encoding="utf-8")
+
+    def fail_stage(*args, **kwargs):
+        raise OSError("disk full")
+
+    monkeypatch.setattr(smoke, "stage_package_copy", fail_stage)
+    entry = smoke.check_plugin_doctor(root, "hermes")
+
+    assert entry["status"] == "fail"
+    assert "staging refused" in entry["detail"]
+
+
 def test_plugin_doctor_surfaces_stderr_with_error_verdict(tmp_path, monkeypatch):
     root = tmp_path / "checkout"
     (root / "skills" / "ok").mkdir(parents=True)

@@ -1006,6 +1006,111 @@ def test_vocab_map_earlier_t9_assignment_is_shadowed_by_later(tmp_path):
     assert check_docs.check_vocab_map(root) == []
 
 
+def test_vocab_map_flags_subscript_assignment_to_gate_collection(tmp_path):
+    validate = VOCAB_VALIDATE + (
+        '\nHERMES_ADAPTATION_BANS["sneaky"] = "why"\n'
+    )
+    root = _vocab_tree(tmp_path, validate=validate)
+
+    problems = check_docs.check_vocab_map(root)
+
+    assert any("HERMES_ADAPTATION_BANS" in p for p in problems)
+
+
+def test_vocab_map_flags_delete_from_gate_collection(tmp_path):
+    validate = VOCAB_VALIDATE + (
+        '\ndel HERMES_ADAPTATION_BANS["persona:"]\n'
+    )
+    root = _vocab_tree(tmp_path, validate=validate)
+
+    problems = check_docs.check_vocab_map(root)
+
+    assert any("HERMES_ADAPTATION_BANS" in p for p in problems)
+
+
+def test_vocab_map_flags_mutating_method_call_on_gate_collection(tmp_path):
+    validate = VOCAB_VALIDATE + (
+        '\nHERMES_ADAPTATION_BANS.update({"sneaky": "why"})\n'
+    )
+    root = _vocab_tree(tmp_path, validate=validate)
+
+    problems = check_docs.check_vocab_map(root)
+
+    assert any("HERMES_ADAPTATION_BANS" in p for p in problems)
+
+
+def test_vocab_map_unknown_method_on_gate_collection_fails_closed(tmp_path):
+    validate = VOCAB_VALIDATE + (
+        '\nHERMES_ADAPTATION_BANS.setdefault("sneaky", "why")\n'
+    )
+    root = _vocab_tree(tmp_path, validate=validate)
+
+    problems = check_docs.check_vocab_map(root)
+
+    assert any("HERMES_ADAPTATION_BANS" in p for p in problems)
+
+
+def test_vocab_map_allows_read_only_method_on_gate_collection(tmp_path):
+    validate = VOCAB_VALIDATE + (
+        '\n_seen = HERMES_ADAPTATION_BANS.get("persona:")\n'
+    )
+    root = _vocab_tree(tmp_path, validate=validate)
+
+    assert check_docs.check_vocab_map(root) == []
+
+
+def test_vocab_map_flags_t9_method_mutation_in_nested_helper(tmp_path):
+    validate = VOCAB_VALIDATE + (
+        '    def helper():\n        nonlocal t9_toks\n'
+        '        t9_toks.update({"extra": "why"})\n'
+    )
+    root = _vocab_tree(tmp_path, validate=validate)
+
+    problems = check_docs.check_vocab_map(root)
+
+    assert any("t9_toks" in p for p in problems)
+
+
+def test_vocab_map_ignores_shadowed_local_gate_mutation(tmp_path):
+    validate = VOCAB_VALIDATE + (
+        '\ndef local_only():\n    HERMES_ADAPTATION_BANS = {}\n'
+        '    HERMES_ADAPTATION_BANS.update({"local": "why"})\n'
+    )
+    root = _vocab_tree(tmp_path, validate=validate)
+
+    assert check_docs.check_vocab_map(root) == []
+
+
+def test_release_packaging_flags_unsupported_shell_expansion(tmp_path):
+    _write(
+        tmp_path / ".github" / "workflows" / "release.yml",
+        'run: |\n  zip -r pstack-"${TAG_NAME}".zip "$PACKAGE_FILES"\n',
+    )
+    problems = check_docs.check_release_sources(tmp_path)
+
+    assert any("unsupported shell expansion" in p for p in problems)
+
+
+def test_release_packaging_flags_backtick_expansion(tmp_path):
+    _write(
+        tmp_path / ".github" / "workflows" / "release.yml",
+        'run: |\n  zip -r pstack-"${TAG_NAME}".zip `git ls-files`\n',
+    )
+    problems = check_docs.check_release_sources(tmp_path)
+
+    assert any("unsupported shell expansion" in p for p in problems)
+
+
+def test_release_packaging_bad_quote_fails_closed(tmp_path):
+    _write(
+        tmp_path / ".github" / "workflows" / "release.yml",
+        'run: |\n  zip -r pstack-"${TAG_NAME}".zip "unterminated\n',
+    )
+    problems = check_docs.check_release_sources(tmp_path)
+
+    assert any("cannot parse packaged paths" in p for p in problems)
+
+
 def test_repository_vocabulary_map_is_clean():
     assert check_docs.check_vocab_map(Path(check_docs.ROOT)) == []
 

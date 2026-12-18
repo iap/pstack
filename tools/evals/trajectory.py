@@ -562,15 +562,30 @@ _NARROWING_OPTS = {
     "--nf", "--new-first", "--co", "--collect-only", "--pyargs",
 }
 _VALUE_OPTS = _NARROWING_OPTS | {
-    "--ignore", "--ignore-glob", "-p", "--rootdir", "--junitxml", "-o",
-    "--override-ini", "--basetemp", "--dist", "-n", "--numprocesses",
+    "--ignore", "--ignore-glob", "-p", "--plugin", "--rootdir", "--junitxml",
+    "-o", "--override-ini", "--basetemp", "--dist", "-n", "--numprocesses",
     "--timeout", "--reruns", "--durations", "--confcutdir", "--maxfail",
+    "-c", "--config-file", "--tb", "--capture", "--color", "-r", "-W",
+    "--junit-prefix",
 }
 _IGNORE_OPTS = {"--ignore", "--ignore-glob"}
+# Options that can rewrite configuration/plugin selection and therefore change
+# what is collected: config file, addopts/testpaths, conftest loading, plugins.
+_CONFIG_OPTS = {
+    "-c", "--config-file", "-o", "--override-ini", "-p", "--plugin",
+    "--rootdir", "--confcutdir", "--noconftest",
+}
+# Boolean flags that cannot change which tests are collected.
+_SAFE_FLAGS = {
+    "-q", "--quiet", "-v", "--verbose", "-x", "--exitfirst", "-s", "-l",
+    "--showlocals", "--no-header", "--no-summary", "--disable-warnings",
+    "--strict-markers", "--strict-config", "--no-fold-only", "--",
+}
 
 
 def _parse_test_segment(segment: str):
-    """Split a strict test segment into (positionals, narrowing, ignore_values).
+    """Split a strict test segment into
+    (positionals, narrowing, ignore_values, untrusted_selection).
 
     Option values are parsed token-by-token so a declared filename that
     appears only as an --ignore value (or behind -k/-m/lf selectors) never covers.
@@ -578,6 +593,9 @@ def _parse_test_segment(segment: str):
     (workdir arg, else the fixture project) and compared with the declared fixture paths;
     a slashless token matches by basename only under the project-cwd assumption.
     Bare discovery (no positionals, no narrowing options, no --ignore values, no foreign workdir) covers the whole suite.
+    Configuration/plugin options and unrecognized options set
+    ``untrusted_selection`` because they can alter what is collected; those
+    commands fail closed rather than being credited.
 
     Path case is preserved in positional tokens so that comparison against filesystem paths
     remains accurate on case-insensitive systems (macOS).
@@ -585,6 +603,7 @@ def _parse_test_segment(segment: str):
     positionals: list[str] = []
     ignore_values: list[str] = []
     narrowing = False
+    untrusted_selection = False
     # Split without lowercasing to preserve path case for proper comparison against filesystem paths.
     # Lowercase tokens only when comparing against known option sets.
     tokens = segment.split()
@@ -612,6 +631,10 @@ def _parse_test_segment(segment: str):
         if lower_tok.startswith("--") and "=" in tok:
             opt = lower_tok.partition("=")[0]
             val = tok.partition("=")[2]
+            if opt in _CONFIG_OPTS or (
+                opt not in _VALUE_OPTS and opt not in _SAFE_FLAGS
+            ):
+                untrusted_selection = True
             if opt in _NARROWING_OPTS:
                 narrowing = True
             if opt in _IGNORE_OPTS:
@@ -619,25 +642,44 @@ def _parse_test_segment(segment: str):
             i += 1
             continue
         if lower_tok in _VALUE_OPTS:
+            if lower_tok in _CONFIG_OPTS:
+                untrusted_selection = True
             if lower_tok in _NARROWING_OPTS:
                 narrowing = True
             if lower_tok in _IGNORE_OPTS and i + 1 < len(tokens):
                 ignore_values.append(tokens[i + 1])
             i += 2
             continue
+        if lower_tok in _CONFIG_OPTS:
+            untrusted_selection = True
+            i += 1
+            continue
+        if lower_tok in _SAFE_FLAGS:
+            i += 1
+            continue
         if lower_tok.startswith("-") and not lower_tok.startswith("--") and len(tok) > 2:
-            # Attached short-option value, e.g. -kfoo or -munit.
-            if lower_tok[:2] in _VALUE_OPTS:
-                if lower_tok[:2] in _NARROWING_OPTS:
-                    narrowing = True
+            # Attached short-option value, e.g. -kfoo, -munit, -cevil.ini or
+            # -pno:cacheprovider.
+            prefix = lower_tok[:2]
+            if prefix in _CONFIG_OPTS:
+                untrusted_selection = True
+            elif prefix in _NARROWING_OPTS:
+                narrowing = True
+            elif prefix in _VALUE_OPTS:
+                pass
+            elif not all(f"-{ch}" in _SAFE_FLAGS for ch in lower_tok[1:]):
+                untrusted_selection = True
             i += 1
             continue
         if lower_tok.startswith("-"):
+            # Unknown options fail closed instead of falling back to bare
+            # discovery: this flag could affect collection.
+            untrusted_selection = True
             i += 1
             continue
         positionals.append(tok)  # Keep original case of path tokens
         i += 1
-    return positionals, narrowing, ignore_values
+    return positionals, narrowing, ignore_values, untrusted_selection
 
 
 def _norm_joined(base: Path | None, rel: str) -> str:
@@ -746,9 +788,13 @@ def _segment_covers_expected(
     fixture *project*) and compared with the declared fixture paths;
     a slashless token matches by basename only under the project-cwd
     assumption. Bare discovery (no positionals, no narrowing options,
-    no --ignore values, no foreign workdir) covers the whole suite.
+    no --ignore values, no config/plugin/unknown options, no foreign workdir)
+    covers the whole suite. Configuration/plugin and unknown options fail
+    closed because they can change what is collected.
     """
-    positionals, narrowing, ignore_values = _parse_test_segment(segment)
+    positionals, narrowing, ignore_values, untrusted_selection = _parse_test_segment(segment)
+    if untrusted_selection:
+        return False
     workdir_path = Path(workdir) if workdir else None
     base = workdir_path if workdir_path is not None else project
 
