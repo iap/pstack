@@ -222,6 +222,33 @@ describe("stale takeover and the orphaned installer", () => {
   );
 
   test.skipIf(process.platform === "win32")(
+    "a healthy holder times out with a plain message",
+    async () => {
+      breakInstallKey();
+      const lockDirectory = `${installKeyPath}.lock`;
+      const holder = Bun.spawn([
+        process.execPath,
+        "--eval",
+        "setTimeout(() => {}, 30000)",
+      ]);
+      try {
+        Bun.spawnSync(["mkdir", "-p", lockDirectory]);
+        writeFileSync(join(lockDirectory, "pid"), `${holder.pid}\n`, "utf8");
+        await expect(
+          ensureDependenciesInstalled({ installKeyPath, lockWaitMs: 300 })
+        ).rejects.toThrow(/timed out waiting for another bun install/);
+        await expect(
+          ensureDependenciesInstalled({ installKeyPath, lockWaitMs: 100 })
+        ).rejects.not.toThrow(/could not be inspected|never registered/);
+      } finally {
+        holder.kill("SIGKILL");
+        await holder.exited;
+      }
+    },
+    20_000
+  );
+
+  test.skipIf(process.platform === "win32")(
     "a pending marker defers takeover until the lock wait expires",
     async () => {
       // Age is not proof of death (a dead holder removed Bun's timeout), so a

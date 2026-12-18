@@ -360,11 +360,15 @@ function acquireInstallLock(
       if (takeover === "retry") continue;
     }
     if (Date.now() >= deadline) {
-      const installer = readInstallerRecord(lockDirectory);
+      // Only a stale lock we could not take over needs the installer detail:
+      // a healthy holder is simply still installing.
+      const installer = lockIsStale(state)
+        ? readInstallerRecord(lockDirectory)
+        : ({ kind: "none" } as InstallerRecord);
       const detail =
         installer.kind === "pending"
           ? "; a previous installer's pid was never registered - check for a running bun install and remove the lock when clear"
-          : installer.kind === "pid"
+          : installer.kind === "pid" && probeInstaller(installer.pid) === "unknown"
             ? `; its installer pid ${installer.pid} could not be inspected`
             : "";
       throw new Error(
