@@ -27,7 +27,11 @@ const HOW_TO_READ_MARKERS = [
 ];
 const PERF_ITEMS = ["Metric.", "Probe.", "Baseline.", "Rule."];
 const BOX = /^\s*- \[[ x]\] (.*)$/;
-const FENCE = /^\s{0,3}(`{3,}|~{3,})/;
+// CommonMark: an opening fence is indented 0-3 SPACES (a tab is 4 columns
+// and starts an indented code block), and a closing fence is the same
+// character, at least as long, with only trailing whitespace after it.
+const FENCE = /^[ ]{0,3}(`{3,}|~{3,})/;
+const CLOSER = /^[ ]{0,3}(`{3,}|~{3,})\s*$/;
 
 const file = process.argv[2];
 if (!file) {
@@ -56,7 +60,7 @@ let fence = null;
 for (let i = start; i < raw.length; i++) {
 	const text = raw[i];
 	const n = i + 1;
-	const run = text.match(FENCE)?.[1];
+	const run = text.match(fence === null ? FENCE : CLOSER)?.[1];
 	let delimiter = false;
 	if (run) {
 		delimiter = true;

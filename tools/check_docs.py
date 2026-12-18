@@ -454,10 +454,17 @@ def check_release_sources(root: Path = ROOT) -> list[str]:
         return ["release.yml: no zip invocation found; the packaging check cannot run"]
     for match in matches:
         try:
-            tokens = shlex.split(match.group("paths"), comments=True)
+            tokens = shlex.split(match.group("paths"), comments=False)
         except ValueError as exc:
             problems.append(f"release.yml: cannot parse packaged paths: {exc}")
             continue
+        # A `#` starts a comment only at a word boundary: bash passes
+        # `skills/#missing-path` through as one argument, so cut at the first
+        # token that STARTS with `#` rather than dropping the rest of a word.
+        for index, token in enumerate(tokens):
+            if token.startswith("#"):
+                tokens = tokens[:index]
+                break
         for token in tokens:
             token = token.strip().rstrip("/")
             if not token:

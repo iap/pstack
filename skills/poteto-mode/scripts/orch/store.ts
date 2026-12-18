@@ -1550,26 +1550,34 @@ export function localFrontier(repo: string): readonly FrontierPr[] {
       killSignal: "SIGKILL",
     });
 
-  let currentBranch: string;
+  // Full refs only: a short name is ambiguous when a local branch is named
+  // like a remote-tracking ref (a local `origin/main` prints as
+  // `heads/origin/main`), and `refs/heads/<short>` would then be a bad ref.
+  let currentRef: string;
   try {
-    currentBranch = runGit(["rev-parse", "--abbrev-ref", "HEAD"]).trim();
+    currentRef = runGit(["symbolic-ref", "--quiet", "HEAD"]).trim();
   } catch (error) {
-    throw new UserError(
-      `git rev-parse HEAD failed: ${gitFailureDetail(error)}`
-    );
+    if (isNotAncestorExit(error)) {
+      currentRef = ""; // detached HEAD: no branch owns the checkout
+    } else {
+      throw new UserError(
+        `git symbolic-ref HEAD failed: ${gitFailureDetail(error)}`
+      );
+    }
   }
 
-  let allBranches: string[];
+  let allBranchRefs: string[];
   try {
-    allBranches = runGit(["branch", "--format=%(refname:short)"])
+    allBranchRefs = runGit(["for-each-ref", "--format=%(refname)", "refs/heads/"])
       .split("\n")
       .map((b) => b.trim())
       .filter((b) => b.length > 0);
   } catch (error) {
     throw new UserError(
-      `git branch listing failed: ${gitFailureDetail(error)}`
+      `git for-each-ref refs/heads/ failed: ${gitFailureDetail(error)}`
     );
   }
+  const displayName = (ref: string): string => ref.replace(/^refs\/heads\//, "");
 
   const isAncestor = (ancestor: string, descendant: string): boolean => {
     const args = ["merge-base", "--is-ancestor", ancestor, descendant];
@@ -1587,14 +1595,13 @@ export function localFrontier(repo: string): readonly FrontierPr[] {
   };
 
   const stackBranches: string[] = [];
-  for (const branch of allBranches) {
-    if (branch === currentBranch) {
-      stackBranches.push(branch);
+  for (const ref of allBranchRefs) {
+    if (ref === currentRef) {
+      stackBranches.push(ref);
       continue;
     }
-    const ref = `refs/heads/${branch}`;
     if (isAncestor(ref, "HEAD") || isAncestor("HEAD", ref)) {
-      stackBranches.push(branch);
+      stackBranches.push(ref);
     }
   }
 
@@ -1606,7 +1613,7 @@ export function localFrontier(repo: string): readonly FrontierPr[] {
   for (const branch of stackBranches) {
     let count: number;
     try {
-      count = Number(runGit(["rev-list", "--count", `refs/heads/${branch}`]).trim());
+      count = Number(runGit(["rev-list", "--count", branch]).trim());
     } catch (error) {
       throw new UserError(
         `git rev-list --count ${branch} failed: ${gitFailureDetail(error)}`
@@ -1629,11 +1636,11 @@ export function localFrontier(repo: string): readonly FrontierPr[] {
   const result: FrontierPr[] = [];
   for (const branch of stackBranches) {
     try {
-      const sha = runGit(["rev-parse", `refs/heads/${branch}`]).trim();
-      result.push({ pr: 0, branches: branch, sha, state: "OPEN" });
+      const sha = runGit(["rev-parse", branch]).trim();
+      result.push({ pr: 0, branches: displayName(branch), sha, state: "OPEN" });
     } catch (error) {
       throw new UserError(
-        `git rev-parse refs/heads/${branch} failed: ${gitFailureDetail(error)}`
+        `git rev-parse ${branch} failed: ${gitFailureDetail(error)}`
       );
     }
   }
@@ -1914,10 +1921,14 @@ export function openStore(
       },
       peek: async () => {
         ensureOpen();
+        // An uninitialized store is an error, not an empty inbox; only a
+        // missing inbox directory in an initialized store reads as empty.
+        await requiredFile(join(store, "units.tsv"));
         return (await readPointers(join(store, "inbox"))) ?? [];
       },
       count: async () => {
         ensureOpen();
+        await requiredFile(join(store, "units.tsv"));
         return ((await readPointers(join(store, "inbox"))) ?? []).length;
       },
     },

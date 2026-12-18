@@ -2061,3 +2061,15 @@ def test_protected_pytest_argv_hardens_config_loading(monkeypatch, tmp_path):
     assert "-P" in argv
     assert "--noconftest" in argv
     assert argv[argv.index("-c") + 1].endswith("pytest.ini")
+
+
+def test_validate_case_rejects_oversized_regex_repetition():
+    # re.compile raises OverflowError (not re.error) for a repetition count
+    # above 2**32-1; it must be a case-specific validation problem.
+    case = {
+        "id": "overflow",
+        "prompt": "p",
+        "expect": {"must_not_match": ["a{4294967296}"]},
+    }
+    problem = eval_run.validate_case(case)
+    assert problem is not None and "overflow" in problem

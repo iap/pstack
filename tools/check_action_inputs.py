@@ -37,6 +37,7 @@ from __future__ import annotations
 import argparse
 import base64
 import functools
+import re
 import shutil
 import subprocess
 import sys
@@ -46,6 +47,33 @@ import urllib.request
 from pathlib import Path
 
 import yaml
+
+
+class _ActionsLoader(yaml.SafeLoader):
+    """YAML as GitHub Actions reads it: `on`, `yes`, `no`, `off` stay strings.
+
+    PyYAML's YAML 1.1 resolver turns a bare `on:` job key (and an input id
+    `on`) into the boolean True, which then fails the identifier type checks.
+    Only true/false (any case) remain booleans here.
+    """
+
+
+_ACTIONS_BOOL = re.compile(r"^(?:true|True|TRUE|false|False|FALSE)$")
+_ActionsLoader.yaml_implicit_resolvers = {
+    first: [
+        (tag, regexp)
+        for tag, regexp in resolvers
+        if tag != "tag:yaml.org,2002:bool"
+    ]
+    for first, resolvers in yaml.SafeLoader.yaml_implicit_resolvers.items()
+}
+_ActionsLoader.add_implicit_resolver(
+    "tag:yaml.org,2002:bool", _ACTIONS_BOOL, list("tTfF")
+)
+
+
+def _load_yaml(text: str) -> object:
+    return yaml.load(text, Loader=_ActionsLoader)
 
 ROOT = Path(__file__).resolve().parents[1]
 RAW_BASE = "https://raw.githubusercontent.com/"
@@ -273,7 +301,7 @@ def iter_usages(root: Path):
     for path in targets:
         rel = path.relative_to(root).as_posix()
         try:
-            doc = yaml.safe_load(path.read_text(encoding="utf-8"))
+            doc = _load_yaml(path.read_text(encoding="utf-8"))
         except (yaml.YAMLError, OSError, UnicodeDecodeError) as exc:
             yield rel, -1, None, exc
             continue
@@ -313,7 +341,7 @@ def declared_inputs(root: Path, uses: str, fetch) -> set[str] | None:
         for name in ("action.yml", "action.yaml"):
             candidate = action_dir / name
             if candidate.is_file():
-                doc = yaml.safe_load(candidate.read_text(encoding="utf-8"))
+                doc = _load_yaml(candidate.read_text(encoding="utf-8"))
                 return _declared_input_ids(doc, str(candidate))
         raise ValueError(f"no action.yml next to {uses}")
     if uses.startswith("docker://"):
@@ -332,7 +360,7 @@ def declared_inputs(root: Path, uses: str, fetch) -> set[str] | None:
             RAW_URL.format(repo=repo, ref=ref, name=f"{prefix}{name}"), ref=ref
         )
         if body is not None:
-            doc = yaml.safe_load(body)
+            doc = _load_yaml(body)
             return _declared_input_ids(doc, f"{repo}@{ref}/{prefix}{name}")
     raise ValueError(f"no action.yml or action.yaml at {repo}@{ref}")
 

@@ -14,12 +14,23 @@ export const HOST_ENV_SCRUB_KEYS = [
   "GH_REPO",
 ] as const;
 
+// Command-scoped Git config (git -c / GIT_CONFIG_COUNT + KEY/VALUE pairs)
+// can rewrite URLs (url.*.insteadOf) and redirect repository discovery, so
+// it is scrubbed with the same rule as the env overrides above. On-disk
+// configuration is untouched.
+const COMMAND_SCOPED_CONFIG = /^GIT_CONFIG_(?:COUNT|PARAMETERS|KEY_\d+|VALUE_\d+)$/;
+
 export function hostEnv(
   overrides: HostEnvironment = {}
 ): HostEnvironment {
   const env: HostEnvironment = { ...process.env };
-  for (const key of HOST_ENV_SCRUB_KEYS) {
-    delete env[key];
+  for (const key of Object.keys(env)) {
+    if (
+      COMMAND_SCOPED_CONFIG.test(key) ||
+      (HOST_ENV_SCRUB_KEYS as readonly string[]).includes(key)
+    ) {
+      delete env[key];
+    }
   }
   return { ...env, ...overrides };
 }

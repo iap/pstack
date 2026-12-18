@@ -405,3 +405,30 @@ def test_docker_action_is_skipped(tmp_path):
     code, report = check_action_inputs.check(tmp_path, fetch=lambda *_args, **_kw: None)
     assert code == 0
     assert any("skip:" in line for line in report)
+
+def test_unquoted_on_identifiers_stay_strings(tmp_path):
+    # YAML 1.1 turns a bare `on` into the boolean True; GitHub Actions reads
+    # it as the string "on", so the checker must too (job key and input id).
+    _write_action(
+        tmp_path,
+        "demo",
+        {"on": {"description": "on", "required": False}},
+        [{"shell": "bash", "run": "true"}],
+    )
+    d = tmp_path / ".github" / "workflows"
+    d.mkdir(parents=True)
+    (d / "t.yml").write_text(
+        "on: push\n"
+        "jobs:\n"
+        "  on:\n"
+        "    runs-on: ubuntu-latest\n"
+        "    steps:\n"
+        "      - uses: ./.github/actions/demo\n"
+        "        with:\n"
+        "          on: value\n",
+        encoding="utf-8",
+    )
+    results = list(check_action_inputs.iter_usages(tmp_path))
+    assert len(results) == 1, results
+    assert results[0][2] == "./.github/actions/demo"
+    assert results[0][3] == {"on": "value"}, results

@@ -104,15 +104,19 @@ function readInstallLock(lockDirectory: string): InstallLockState {
 function lockIsStale(state: InstallLockState): boolean {
   if (state.ino === undefined) return false;
   if (state.pid === undefined || state.pid === process.pid) return true;
-  if (state.mtimeMs !== undefined && Date.now() - state.mtimeMs > LOCK_WAIT_MS) {
-    return true;
-  }
   try {
     process.kill(state.pid, 0);
+    // A live holder keeps its lock however old it is: a process paused after
+    // acquisition must never be reclaimed by age, or two installers could
+    // run at once. The waiter reaches its own timeout instead.
     return false;
   } catch (error) {
-    return errorCode(error) === "ESRCH";
+    if (errorCode(error) === "ESRCH") return true;
+    if (errorCode(error) === "EPERM") return false; // exists, another user
   }
+  // Liveness is undeterminable: fall back to age so a wedged lock cannot
+  // block forever.
+  return state.mtimeMs !== undefined && Date.now() - state.mtimeMs > LOCK_WAIT_MS;
 }
 
 function isContention(error: unknown): boolean {

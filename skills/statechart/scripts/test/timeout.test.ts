@@ -155,3 +155,27 @@ test("Lean version probe timeout kills a stalled child and rejects with the time
     fs.rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test("envTimeoutMs rejects values outside the setTimeout range", async () => {
+  const { envTimeoutMs } = await import("../kill.ts");
+  const saved = {
+    probe: process.env.STATECHART_TOOL_TIMEOUT_MS,
+    all: process.env.STATECHART_TIMEOUT_MS,
+  };
+  try {
+    delete process.env.STATECHART_TIMEOUT_MS;
+    for (const raw of ["3000000000", "0.5", "abc", "0", "-1"]) {
+      process.env.STATECHART_TOOL_TIMEOUT_MS = raw;
+      assert.equal(envTimeoutMs("STATECHART_TOOL_TIMEOUT_MS", 120_000), 120_000, raw);
+    }
+    process.env.STATECHART_TOOL_TIMEOUT_MS = "2147483647";
+    assert.equal(envTimeoutMs("STATECHART_TOOL_TIMEOUT_MS", 120_000), 2_147_483_647);
+    process.env.STATECHART_TOOL_TIMEOUT_MS = "2500";
+    assert.equal(envTimeoutMs("STATECHART_TOOL_TIMEOUT_MS", 120_000), 2500);
+  } finally {
+    if (saved.probe === undefined) delete process.env.STATECHART_TOOL_TIMEOUT_MS;
+    else process.env.STATECHART_TOOL_TIMEOUT_MS = saved.probe;
+    if (saved.all === undefined) delete process.env.STATECHART_TIMEOUT_MS;
+    else process.env.STATECHART_TIMEOUT_MS = saved.all;
+  }
+});

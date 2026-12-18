@@ -216,7 +216,7 @@ def validate_case(case: dict) -> str | None:
             for pattern in value:
                 try:
                     re.compile(pattern)
-                except re.error as exc:
+                except (re.error, OverflowError) as exc:
                     return (
                         f"{case_id}: expect.must_not_match pattern {pattern!r} "
                         f"is not a valid regex: {exc}"

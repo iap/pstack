@@ -20,6 +20,7 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { delimiter, join } from "node:path";
+import { hostEnv } from "../host-env.ts";
 import {
   NotFoundError,
   UserError,
@@ -111,7 +112,13 @@ function git({
   args: readonly string[];
   repo: string;
 }): string {
-  const result = Bun.spawnSync(["git", "-C", repo, ...args]);
+  // Fixture setup must not inherit GIT_DIR/GIT_* overrides from the parent
+  // (hooks, CI): with an inherited GIT_DIR, `init` would not create .git under
+  // the fixture and later config writes would land in the other repository.
+  // Tests that deliberately set an override do it on the command under test.
+  const result = Bun.spawnSync(["git", "-C", repo, ...args], {
+    env: hostEnv() as Record<string, string>,
+  });
   if (result.exitCode !== 0) {
     throw new Error(
       `git ${args.join(" ")} failed: ${result.stderr.toString()}`

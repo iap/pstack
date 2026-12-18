@@ -4,12 +4,18 @@ export const DEFAULT_TOOL_TIMEOUT_MS = 120_000;
 export const DEFAULT_RUN_TIMEOUT_MS = 30 * 60_000;
 const KILL_TIMEOUT_MS = 5_000;
 
+// setTimeout overflows above 2^31-1 ms (it fires almost immediately instead),
+// so a configured value must be a positive integer inside the timer range.
+const MAX_TIMER_MS = 2 ** 31 - 1;
+
 export function envTimeoutMs(name: string, fallbackMs: number): number {
   for (const key of [name, "STATECHART_TIMEOUT_MS"]) {
     const raw = process.env[key]?.trim();
     if (!raw) continue;
     const value = Number(raw);
-    if (Number.isFinite(value) && value > 0) return value;
+    if (Number.isInteger(value) && value > 0 && value <= MAX_TIMER_MS) {
+      return value;
+    }
   }
   return fallbackMs;
 }

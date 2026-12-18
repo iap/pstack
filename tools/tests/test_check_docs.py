@@ -1604,3 +1604,16 @@ def test_shipped_bot_does_not_join_a_list_item(tmp_path):
 def test_shipped_bot_does_not_join_an_ordered_list_item(tmp_path):
     _write(tmp_path / "skills" / "demo" / "SKILL.md", "Ask the Bot\n1. Check the result.\n")
     assert check_docs.check_shipped_bot_vocabulary(tmp_path) == []
+
+
+def test_release_packaging_hash_inside_a_word_is_not_a_comment(tmp_path):
+    # bash passes `plugin.json#missing` as one argument; only a `#` at a word
+    # boundary starts a comment.
+    _write(tmp_path / "plugin.json", "{}\n")
+    _write(
+        tmp_path / ".github" / "workflows" / "release.yml",
+        'run: |\n  zip -r pstack-"${TAG_NAME}".zip plugin.json#missing README.md # trailing comment\n',
+    )
+    problems = check_docs.check_release_sources(tmp_path)
+    assert any("plugin.json#missing" in item for item in problems)
+    assert not any("trailing" in item for item in problems)

@@ -7,6 +7,13 @@
 # Usage: worktree-audit.sh [repo-path]   (defaults to the current repo)
 set -u
 unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_OBJECT_DIRECTORY GIT_ALTERNATE_OBJECT_DIRECTORIES GIT_COMMON_DIR GIT_NAMESPACE GH_REPO
+# Command-scoped Git config can rewrite URLs (url.*.insteadOf) too.
+while IFS= read -r entry; do
+	key=${entry%%=*}
+	case "$key" in
+	GIT_CONFIG_COUNT | GIT_CONFIG_PARAMETERS | GIT_CONFIG_KEY_* | GIT_CONFIG_VALUE_*) unset "$key" ;;
+	esac
+done < <(env)
 
 # F10-F12 fix: GNU coreutils vs BSD/macOS mtime + epoch conversion.
 if stat -c '%Y' / >/dev/null 2>&1; then

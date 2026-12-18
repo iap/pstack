@@ -117,22 +117,22 @@ describe("check-plan.mjs", () => {
     expect(result.stderr).not.toContain("mid-sentence colon");
   });
 
-  test("ignores prose rules inside indented backtick fences and on the closing fence", () => {
+  test("ignores prose rules inside indented backtick fences and on the fence lines", () => {
     const block = [
-      "  ```text",
+      "  ```text: an info string is not prose",
       "   Title: This has \u2013 a dash, \u201ccurly quotes\u201d, and colon: yes",
-      "  ```ignored: closing line",
+      "  ```",
     ].join("\n");
     const result = check(plan({ extra: block }));
     expect(result.status).toBe(0);
     expect(result.stderr).toBe("");
   });
 
-  test("ignores prose rules inside indented tilde fences and on the closing fence", () => {
+  test("ignores prose rules inside indented tilde fences and on the fence lines", () => {
     const block = [
-      "   ~~~text",
+      "   ~~~text: an info string is not prose",
       "   Title: This has \u2014 a dash, \u2018curly quotes\u2019, and colon: yes",
-      "   ~~~ignored: closing line",
+      "   ~~~",
     ].join("\n");
     const result = check(plan({ extra: block }));
     expect(result.status).toBe(0);
