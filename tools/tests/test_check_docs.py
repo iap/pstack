@@ -1606,6 +1606,25 @@ def test_shipped_bot_does_not_join_an_ordered_list_item(tmp_path):
     assert check_docs.check_shipped_bot_vocabulary(tmp_path) == []
 
 
+def test_release_packaging_comment_with_apostrophe_still_parses(tmp_path):
+    _write(tmp_path / "plugin.json", "{}\n")
+    _write(
+        tmp_path / ".github" / "workflows" / "release.yml",
+        "run: |\n  zip -r pstack-\"${TAG_NAME}\".zip plugin.json # don't remove\n",
+    )
+    assert check_docs.check_release_sources(tmp_path) == []
+
+
+def test_release_packaging_quoted_hash_path_is_not_a_comment(tmp_path):
+    _write(tmp_path / "plugin.json", "{}\n")
+    _write(
+        tmp_path / ".github" / "workflows" / "release.yml",
+        "run: |\n  zip -r pstack-\"${TAG_NAME}\".zip plugin.json \"#missing\"\n",
+    )
+    problems = check_docs.check_release_sources(tmp_path)
+    assert any("#missing" in item for item in problems)
+
+
 def test_release_packaging_hash_inside_a_word_is_not_a_comment(tmp_path):
     # bash passes `plugin.json#missing` as one argument; only a `#` at a word
     # boundary starts a comment.

@@ -442,6 +442,44 @@ def check_portable_trunk_refs(root: Path = ROOT) -> list[str]:
     return problems
 
 
+def _strip_shell_comment(text: str) -> str:
+    """Cut a `#` comment only where bash starts one: at an unquoted word start.
+
+    `foo#bar` is one argument, a `#` inside quotes or after a backslash is an
+    ordinary character (`# don't remove` must not break shlex on the
+    apostrophe), and only a `#` beginning a word starts a comment.
+    """
+    quote = ""
+    at_word_start = True
+    index = 0
+    while index < len(text):
+        ch = text[index]
+        if quote == "'":
+            if ch == "'":
+                quote = ""
+        elif quote == '"':
+            if ch == "\\":
+                index += 2
+                continue
+            if ch == '"':
+                quote = ""
+        elif ch == "\\":
+            index += 2
+            at_word_start = False
+            continue
+        elif ch in ("'", '"'):
+            quote = ch
+            at_word_start = False
+        elif ch == "#" and at_word_start:
+            return text[:index]
+        elif ch.isspace():
+            at_word_start = True
+        else:
+            at_word_start = False
+        index += 1
+    return text
+
+
 def check_release_sources(root: Path = ROOT) -> list[str]:
     workflow = root / ".github" / "workflows" / "release.yml"
     if not workflow.is_file():
@@ -454,17 +492,12 @@ def check_release_sources(root: Path = ROOT) -> list[str]:
         return ["release.yml: no zip invocation found; the packaging check cannot run"]
     for match in matches:
         try:
-            tokens = shlex.split(match.group("paths"), comments=False)
+            tokens = shlex.split(
+                _strip_shell_comment(match.group("paths")), comments=False
+            )
         except ValueError as exc:
             problems.append(f"release.yml: cannot parse packaged paths: {exc}")
             continue
-        # A `#` starts a comment only at a word boundary: bash passes
-        # `skills/#missing-path` through as one argument, so cut at the first
-        # token that STARTS with `#` rather than dropping the rest of a word.
-        for index, token in enumerate(tokens):
-            if token.startswith("#"):
-                tokens = tokens[:index]
-                break
         for token in tokens:
             token = token.strip().rstrip("/")
             if not token:
