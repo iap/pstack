@@ -895,6 +895,35 @@ describe("CodeRabbit cross-identity, provenanceAttempted, and databaseId orderin
     ]);
     expect(classifyPr(cleared).kind).toBe("ready");
   });
+
+  it("falls back to startedAt when only one run has a databaseId", async () => {
+    const cleared = await snapshotWith([
+      passingCheck("ci"),
+      skippedCheck("CodeRabbit", {
+        appSlug: "coderabbitai",
+        startedAt: "2026-01-01T00:01:00Z",
+        databaseId: 99,
+      }),
+      passingCheck("CodeRabbit", {
+        appSlug: "coderabbitai",
+        startedAt: "2026-01-01T00:09:00Z",
+      }),
+    ]);
+    expect(classifyPr(cleared).kind).toBe("ready");
+    const blocked = await snapshotWith([
+      passingCheck("ci"),
+      passingCheck("CodeRabbit", {
+        appSlug: "coderabbitai",
+        startedAt: "2026-01-01T00:01:00Z",
+        databaseId: 99,
+      }),
+      skippedCheck("CodeRabbit", {
+        appSlug: "coderabbitai",
+        startedAt: "2026-01-01T00:09:00Z",
+      }),
+    ]);
+    expect(classifyPr(blocked)).toMatchObject(skippedBlocker);
+  });
 });
 
 describe("CodeRabbit through the real parsers", () => {

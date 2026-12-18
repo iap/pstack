@@ -2,6 +2,7 @@ import { describe, expect, it } from "bun:test";
 import { mkdir, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { delimiter, join } from "node:path";
+import { HOST_ENV_SCRUB_KEYS } from "../host-env.ts";
 import {
   ChecksUnavailable,
   GhGitHubReader,
@@ -640,6 +641,83 @@ describe("fast-path CodeRabbit augmentation from the GraphQL rollup", () => {
         }),
       ])
     ).toContain("second");
+  });
+
+  it("orders mixed databaseId runs by startedAt and rollup order", async () => {
+    const node = (extra: Record<string, unknown>) => {
+      const mapped = mapRollupNode({
+        __typename: "CheckRun",
+        name: "CodeRabbit",
+        status: "COMPLETED",
+        conclusion: "SUCCESS",
+        title: "run",
+        checkSuite: { app: { slug: "coderabbitai" } },
+        ...extra,
+      });
+      if (mapped === null) throw new Error("expected a rollup check");
+      return mapped;
+    };
+    const winnerDescription = async (
+      rollupChecks: readonly ReturnType<typeof node>[]
+    ) => {
+      const reader = fakeReader({
+        fastPath: {
+          kind: "checks",
+          checks: [passingCheck("ci"), fastCoderabbit()],
+        },
+        rollupPages: [{ checks: rollupChecks, endCursor: null }],
+      });
+      const read = await resolveChecks(reader, context);
+      const coderabbit = read.checks.filter(
+        (check) => check.name === "CodeRabbit"
+      );
+      expect(coderabbit).toHaveLength(1);
+      return coderabbit[0].description;
+    };
+    // A missing databaseId is not -Infinity: startedAt decides instead.
+    expect(
+      await winnerDescription([
+        node({
+          databaseId: 99,
+          startedAt: "2026-01-01T00:01:00Z",
+          title: "older-with-id",
+        }),
+        node({
+          databaseId: undefined,
+          startedAt: "2026-01-01T00:09:00Z",
+          title: "newer-without-id",
+        }),
+      ])
+    ).toContain("newer-without-id");
+    expect(
+      await winnerDescription([
+        node({
+          databaseId: undefined,
+          startedAt: "2026-01-01T00:09:00Z",
+          title: "newer-without-id",
+        }),
+        node({
+          databaseId: 99,
+          startedAt: "2026-01-01T00:01:00Z",
+          title: "older-with-id",
+        }),
+      ])
+    ).toContain("newer-without-id");
+    // Equal startedAt falls through to rollup order, not the present id.
+    expect(
+      await winnerDescription([
+        node({
+          databaseId: 99,
+          startedAt: "2026-01-01T00:09:00Z",
+          title: "first-with-id",
+        }),
+        node({
+          databaseId: undefined,
+          startedAt: "2026-01-01T00:09:00Z",
+          title: "second-without-id",
+        }),
+      ])
+    ).toContain("second-without-id");
   });
 
   it("keeps distinct app-bucket coderabbit identities while dropping superseded same-bucket runs", async () => {
@@ -1283,6 +1361,35 @@ describe("command execution", () => {
     const result = await run(["git", "--version"], 60_000);
     expect(result.code).toBe(0);
     expect(result.stdout).toContain("git version");
+  });
+
+  it("scrubs inherited Git and GH environment overrides from spawned children", async () => {
+    const original = new Map<string, string | undefined>(
+      HOST_ENV_SCRUB_KEYS.map((key) => [key, process.env[key]])
+    );
+    try {
+      for (const key of HOST_ENV_SCRUB_KEYS) {
+        process.env[key] = `/poison/${key}`;
+      }
+      const result = await run([
+        process.execPath,
+        "-e",
+        "process.stdout.write(JSON.stringify(process.env))",
+      ]);
+      expect(result.code).toBe(0);
+      const env = JSON.parse(result.stdout) as Record<string, string>;
+      for (const key of HOST_ENV_SCRUB_KEYS) {
+        expect(env[key]).toBeUndefined();
+      }
+    } finally {
+      for (const [key, value] of original) {
+        if (value === undefined) {
+          delete process.env[key];
+        } else {
+          process.env[key] = value;
+        }
+      }
+    }
   });
 
   it.skipIf(process.platform === "win32")(

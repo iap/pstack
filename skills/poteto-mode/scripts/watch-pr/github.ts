@@ -1,4 +1,6 @@
 import { spawn } from "node:child_process";
+import { hostEnv } from "../host-env.ts";
+import { isLaterRun } from "./checks-order.ts";
 import type * as T from "./types.ts";
 import { nonEmpty, parsePrNumber } from "./types.ts";
 export const REVIEW_THREADS_QUERY =
@@ -55,6 +57,7 @@ export function run(
 ): Promise<CommandResult> {
   return new Promise((resolve, reject) => {
     const child = spawn(argv[0], argv.slice(1), {
+      env: hostEnv(),
       stdio: ["ignore", "pipe", "pipe"],
       // A hung gh (dead TLS connection, credential prompt) must not wedge the
       // watcher: --timeout is only evaluated between poll steps, never while a
@@ -907,18 +910,9 @@ function latestCoderabbitPerIdentity(
       byIdentity.set(key, { check, index });
       return;
     }
-    const candidateId = check.databaseId ?? Number.NEGATIVE_INFINITY;
-    const currentId =
-      current.check.databaseId ?? Number.NEGATIVE_INFINITY;
-    let candidateLater: boolean;
-    if (candidateId !== currentId) {
-      candidateLater = candidateId > currentId;
-    } else if ((check.startedAt ?? "") !== (current.check.startedAt ?? "")) {
-      candidateLater = (check.startedAt ?? "") > (current.check.startedAt ?? "");
-    } else {
-      candidateLater = index > current.index;
+    if (isLaterRun(check, current.check, index, current.index)) {
+      byIdentity.set(key, { check, index });
     }
-    if (candidateLater) byIdentity.set(key, { check, index });
   });
   return [...byIdentity.values()]
     .sort((a, b) => a.index - b.index)
