@@ -314,6 +314,8 @@ def evaluate(
     ledger_required: bool = True,
     pr_state: str | None = None,
     is_draft: bool = False,
+    merge_state: str | None = None,
+    review_decision: str | None = None,
 ) -> list[str]:
     """Return the blocking problems; empty means the machine-checkable gate is clean.
 
@@ -324,6 +326,25 @@ def evaluate(
     forever, and a later SKIPPED still supersedes an earlier SUCCESS.
     """
     problems: list[str] = []
+    if review_decision and review_decision.upper() == "CHANGES_REQUESTED":
+        problems.append(
+            "a review requests changes - address it or dismiss that specific stale "
+            "review (docs/agent/bot-reviews.md, Stale blocking reviews)"
+        )
+    state = (merge_state or "").upper()
+    if state == "BLOCKED":
+        problems.append(
+            "GitHub reports the merge as BLOCKED (stale change request, required "
+            "approval for unattributed changes, or a required check) - review "
+            "content alone is not merge eligibility"
+        )
+    elif state == "DIRTY":
+        problems.append("the branch conflicts with its base - update it first")
+    elif state == "BEHIND":
+        problems.append(
+            "the branch is behind its base and this repo requires up-to-date "
+            "branches - update it (merge the base in, never rebase)"
+        )
     if pr_state is not None and pr_state.upper() != "OPEN":
         # A merged or closed PR is not a merge candidate; a mistyped number
         # must not look green.
@@ -607,10 +628,11 @@ def fetch(
     pr: int, repo: str
 ) -> tuple[
     list[dict], str, int, str | None, str | None, str | None, bool, bool, str, bool,
+    str | None, str | None,
 ]:
     """Read the head's check runs and the PR body through `gh`."""
     view = subprocess.run(
-        ["gh", "pr", "view", str(pr), "--repo", repo, "--json", "headRefOid,body"],
+        ["gh", "pr", "view", str(pr), "--repo", repo, "--json", "headRefOid,body,mergeStateStatus,reviewDecision"],
         capture_output=True,
         text=True,
         encoding="utf-8",
@@ -621,6 +643,11 @@ def fetch(
     if view.returncode != 0:
         raise RuntimeError((view.stderr or view.stdout).strip()[:400])
     meta = json.loads(view.stdout)
+    # Point-in-time eligibility snapshot; the head re-check below catches a
+    # moved head, and GitHub recomputes these asynchronously (UNKNOWN is common
+    # right after a push, so only BLOCKED/DIRTY/BEHIND are treated as problems).
+    merge_state = str(meta.get("mergeStateStatus") or "") or None
+    review_decision = str(meta.get("reviewDecision") or "") or None
 
     sha = meta.get("headRefOid") or ""
     if not sha:
@@ -747,6 +774,8 @@ def fetch(
         ledger_required,
         pr_state,
         is_draft,
+        merge_state,
+        review_decision,
     )
 
 
@@ -793,6 +822,8 @@ def main(argv: list[str] | None = None) -> int:
             ledger_required = False
             pr_state = None
             is_draft = False
+            merge_state = None
+            review_decision = None
         else:
             (
                 runs,
@@ -805,6 +836,8 @@ def main(argv: list[str] | None = None) -> int:
                 ledger_required,
                 pr_state,
                 is_draft,
+                merge_state,
+                review_decision,
             ) = fetch(args.pr, args.repo)
     except (OSError, RuntimeError, subprocess.SubprocessError, json.JSONDecodeError) as exc:
         print(f"merge-gate: cannot read PR #{args.pr}: {exc}", file=sys.stderr)
@@ -822,6 +855,8 @@ def main(argv: list[str] | None = None) -> int:
         ledger_required=ledger_required,
         pr_state=pr_state,
         is_draft=is_draft,
+        merge_state=merge_state,
+        review_decision=review_decision,
     )
     if offline and not args.allow_incomplete:
         problems.append(
