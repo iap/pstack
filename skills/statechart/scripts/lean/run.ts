@@ -2,6 +2,13 @@ import { type ChildProcess, spawn } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import {
+  DEFAULT_RUN_TIMEOUT_MS,
+  DEFAULT_TOOL_TIMEOUT_MS,
+  envTimeoutMs,
+  killGroup,
+  timeoutError,
+} from "../kill.ts";
 import { parseFacts } from "./frontends/facts.ts";
 import { type Facts, shortName, SUPPORTED_LEAN } from "./ir.ts";
 import {
@@ -25,10 +32,15 @@ type RunChildInput = {
   cwd: string;
   env: NodeJS.ProcessEnv;
   signal: AbortSignal | undefined;
+  timeoutMs?: number;
 };
+
+const toolTimeoutMs = () => envTimeoutMs("STATECHART_TOOL_TIMEOUT_MS", DEFAULT_TOOL_TIMEOUT_MS);
+const leanTimeoutMs = () => envTimeoutMs("STATECHART_LEAN_TIMEOUT_MS", DEFAULT_RUN_TIMEOUT_MS);
 
 function runChild(input: RunChildInput): Promise<SpawnResult> {
   return new Promise<SpawnResult>((resolve) => {
+    const timeoutMs = input.timeoutMs ?? toolTimeoutMs();
     if (input.signal?.aborted) {
       resolve({
         status: null,
@@ -67,6 +79,9 @@ function runChild(input: RunChildInput): Promise<SpawnResult> {
 
     let error: Error | undefined;
     let settled = false;
+    let timedOut = false;
+    let timer: NodeJS.Timeout | undefined;
+    let fallback: NodeJS.Timeout | undefined;
 
     const onAbort = () => {
       try {
@@ -78,6 +93,8 @@ function runChild(input: RunChildInput): Promise<SpawnResult> {
     const finish = (status: number | null, signal: NodeJS.Signals | null) => {
       if (settled) return;
       settled = true;
+      if (timer) clearTimeout(timer);
+      if (fallback) clearTimeout(fallback);
       input.signal?.removeEventListener("abort", onAbort);
       resolve({
         status,
@@ -89,10 +106,19 @@ function runChild(input: RunChildInput): Promise<SpawnResult> {
     };
 
     child.on("error", (err) => {
-      error = err;
+      if (!timedOut) error = err;
       if (child.pid === undefined) finish(null, null);
     });
     child.on("close", (code, sig) => finish(code, sig));
+    if (child.pid !== undefined) {
+      timer = setTimeout(() => {
+        if (settled) return;
+        timedOut = true;
+        error = timeoutError(input.file, input.args, timeoutMs);
+        void killGroup(child.pid!);
+        fallback = setTimeout(() => finish(null, null), 1_000);
+      }, timeoutMs);
+    }
   });
 }
 
@@ -392,6 +418,7 @@ export async function extractFactsBatch(input: {
       cwd: pkg.dir,
       env: toolchain.env,
       signal: input.signal,
+      timeoutMs: leanTimeoutMs(),
     });
     if (setupRes.status !== 0) {
       const detail = setupRes.stderr.trim() || setupRes.stdout.trim() || setupRes.error?.message;
@@ -415,6 +442,7 @@ export async function extractFactsBatch(input: {
       cwd: pkg.dir,
       env: toolchain.env,
       signal: input.signal,
+      timeoutMs: leanTimeoutMs(),
     });
     if (res.status !== 0) {
       const detail = res.stderr.trim() || res.stdout.trim() || res.error?.message;
@@ -487,6 +515,7 @@ export async function extractFacts(input: {
       cwd: pkg.dir,
       env: process.env,
       signal: input.signal,
+      timeoutMs: leanTimeoutMs(),
     });
     if (res.status !== 0) {
       throw new Error(res.stderr.trim() || `Extractor exited ${res.status}.`);
