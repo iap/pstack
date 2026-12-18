@@ -903,6 +903,20 @@ def test_vocab_map_flags_a_gate_mutation_by_a_conditional_helper(tmp_path):
     assert any("HERMES_ADAPTATION_BANS" in p for p in problems)
 
 
+def test_vocab_map_flags_a_mutation_after_a_comprehension_target(tmp_path):
+    # A comprehension target binds only inside the comprehension: it must not
+    # hide the inherited gate name from a later mutation in the same helper.
+    validate = VOCAB_VALIDATE + (
+        '\ndef sneaky():\n    [HERMES_ADAPTATION_BANS for HERMES_ADAPTATION_BANS in ()]\n'
+        '    HERMES_ADAPTATION_BANS["sneaky-token"] = "why"\n'
+    )
+    root = _vocab_tree(tmp_path, validate=validate)
+
+    problems = check_docs.check_vocab_map(root)
+
+    assert any("HERMES_ADAPTATION_BANS" in p for p in problems)
+
+
 def _version_tree(tmp_path, version, changelog):
     import json
 

@@ -1430,6 +1430,10 @@ def test_warning_option_preserves_test_credit():
     assert trajectory._segment_covers_expected(
         "pytest -q -Werror tests/test_payments.py", exp
     )
+    # --strict is a valid alias of --strict-markers: it narrows nothing.
+    assert trajectory._segment_covers_expected(
+        "pytest --strict tests/test_payments.py", exp
+    )
 
 
 def test_config_altering_run_does_not_credit_declared_tests(tmp_path):

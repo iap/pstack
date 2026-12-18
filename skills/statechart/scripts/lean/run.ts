@@ -6,6 +6,7 @@ import {
   DEFAULT_RUN_TIMEOUT_MS,
   DEFAULT_TOOL_TIMEOUT_MS,
   envTimeoutMs,
+  KILL_GRACE_MS,
   killGroup,
   timeoutError,
 } from "../kill.ts";
@@ -115,8 +116,11 @@ function runChild(input: RunChildInput): Promise<SpawnResult> {
         if (settled) return;
         timedOut = true;
         error = timeoutError(input.file, input.args, timeoutMs);
-        void killGroup(child.pid!);
-        fallback = setTimeout(() => finish(null, null), 1_000);
+        fallback = setTimeout(() => finish(null, null), KILL_GRACE_MS);
+        void killGroup(child.pid!).finally(() => {
+          if (fallback !== undefined) clearTimeout(fallback);
+          finish(null, null);
+        });
       }, timeoutMs);
     }
   });

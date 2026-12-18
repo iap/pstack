@@ -3,6 +3,9 @@ import { spawn, spawnSync } from "node:child_process";
 export const DEFAULT_TOOL_TIMEOUT_MS = 120_000;
 export const DEFAULT_RUN_TIMEOUT_MS = 30 * 60_000;
 const KILL_TIMEOUT_MS = 5_000;
+// How long a timeout handler waits for the process tree before settling
+// anyway: killGroup can spend KILL_TIMEOUT_MS waiting on taskkill.
+export const KILL_GRACE_MS = KILL_TIMEOUT_MS + 1_000;
 
 // setTimeout overflows above 2^31-1 ms (it fires almost immediately instead),
 // so a configured value must be a positive integer inside the timer range.

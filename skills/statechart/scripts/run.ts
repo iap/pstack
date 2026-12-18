@@ -13,6 +13,7 @@ import {
   DEFAULT_RUN_TIMEOUT_MS,
   DEFAULT_TOOL_TIMEOUT_MS,
   envTimeoutMs,
+  KILL_GRACE_MS,
   killGroup,
   timeoutError,
 } from "./kill.ts";
@@ -128,11 +129,15 @@ const runChild = (file: string, args: string[], options: RunChildOptions) =>
     if (child.pid !== undefined) {
       timer = setTimeout(() => {
         timedOut = true;
-        void killGroup(child.pid!);
-        fallback = setTimeout(
-          () => finish({ status: null, stdout: "", stderr: "", error: timeout() }),
-          1_000,
-        );
+        const settleTimeout = () =>
+          finish({ status: null, stdout: "", stderr: "", error: timeout() });
+        // Settle only after the process tree is gone (killGroup can wait on
+        // taskkill), with a fallback that covers its bounded wait.
+        fallback = setTimeout(settleTimeout, KILL_GRACE_MS);
+        void killGroup(child.pid!).finally(() => {
+          if (fallback !== undefined) clearTimeout(fallback);
+          settleTimeout();
+        });
       }, timeoutMs);
     }
   });
@@ -255,8 +260,11 @@ const runToFiles = (file: string, args: string[], options: RunToFilesOptions) =>
       timer = setTimeout(() => {
         expired = true;
         error = timeout();
-        void killGroup(child.pid!);
-        fallback = setTimeout(() => settle(null), 1_000);
+        fallback = setTimeout(() => settle(null), KILL_GRACE_MS);
+        void killGroup(child.pid!).finally(() => {
+          if (fallback !== undefined) clearTimeout(fallback);
+          settle(null);
+        });
       }, timeoutMs);
     }
   });

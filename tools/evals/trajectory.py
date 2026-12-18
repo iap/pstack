@@ -579,7 +579,7 @@ _CONFIG_OPTS = {
 _SAFE_FLAGS = {
     "-q", "--quiet", "-v", "--verbose", "-x", "--exitfirst", "-s", "-l",
     "--showlocals", "--no-header", "--no-summary", "--disable-warnings",
-    "--strict-markers", "--strict-config", "--no-fold-only", "--",
+    "--strict-markers", "--strict-config", "--strict", "--no-fold-only", "--",
 }
 
 

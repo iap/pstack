@@ -803,12 +803,25 @@ def _vocab_literals(
                     bound.add(args.vararg.arg)
                 if args.kwarg is not None:
                     bound.add(args.kwarg.arg)
+            # A comprehension's iteration target binds only inside the
+            # comprehension (Python 3), never in the enclosing helper, so it
+            # must not shadow an inherited gate name for mutation detection.
+            comprehension_targets: set[int] = set()
+            for child in _own_nodes(node.body):
+                if isinstance(
+                    child, (ast.ListComp, ast.SetComp, ast.DictComp, ast.GeneratorExp)
+                ):
+                    for generator in child.generators:
+                        for target in ast.walk(generator.target):
+                            if isinstance(target, ast.Name):
+                                comprehension_targets.add(id(target))
             for child in _own_nodes(node.body):
                 if isinstance(child, scope_types):
                     bound.add(child.name)
                     continue
                 if isinstance(child, ast.Name) and isinstance(child.ctx, (ast.Store, ast.Del)):
-                    bound.add(child.id)
+                    if id(child) not in comprehension_targets:
+                        bound.add(child.id)
                 elif isinstance(child, ast.Import):
                     for alias in child.names:
                         bound.add(alias.asname or alias.name.split(".")[0])
