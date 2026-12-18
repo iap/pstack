@@ -80,7 +80,7 @@ non-Boolean JSON value as unconfirmed until the config is corrected.
    assumption that policy changed; contact your administrator for an
    approved installation path.
 2. Retry the concrete command, e.g.
-   `hermes plugins install iap/pstack-hermes --enable` (or the update /
+   `hermes plugins install iap/pstack-hermes --enable --yes-deps` (or the update /
    pinned-reinstall variant below), with the same `-p <profile>` prefix
    used in the check above if any.
 3. Restore immediately, whether the retry succeeded or failed:
@@ -92,14 +92,21 @@ non-Boolean JSON value as unconfirmed until the config is corrected.
    an administrator decision, not this workaround.
 
 ```sh
-hermes plugins install iap/pstack-hermes --enable
+hermes plugins install iap/pstack-hermes --enable --yes-deps
 ```
+
+`--yes-deps` is required in non-interactive shells (scripts, SSH, agent-run
+installs): this package is content-only and declares no runtime Python
+dependencies, but Hermes treats the repository `pyproject.toml` dev-dependency
+group as plugin dependencies and otherwise skips the dependency install and
+leaves the plugin disabled ("dependency install skipped (non-interactive)").
+In an interactive terminal the consent prompt can be answered instead.
 
 Unpinned installs update with `hermes plugins update pstack`. Pinned installs
 are immutable and must be reinstalled with a new SHA and `--force`:
 
 ```sh
-hermes plugins install iap/pstack-hermes --ref <40-char-commit-sha> --force --enable
+hermes plugins install iap/pstack-hermes --ref <40-char-commit-sha> --force --enable --yes-deps
 ```
 
 GitHub Releases record the package SHA for each immutable root install.

@@ -23,7 +23,7 @@
 
 One box is one unit of work. Every box names the evidence that checks it. A nested box is a sub-step of the box above it. Check a box only when its evidence exists, a file, a log line, a screenshot, a test run, or a SHA. The body is a how-to. The appendices explain and record.
 
-The program runs `skills/poteto-mode/playbooks/<execution playbook>.md`. <Who merges, and which PR ids are the operator's items that stop at merge-ready.>
+The program runs the `<execution playbook>` playbook from the installed pstack package (`<skill dir>/playbooks/<execution playbook>.md`). <Who merges, and which PR ids are the operator's items that stop at merge-ready.>
 
 Tests alone are not sufficient verification. A PR is verified only when its unit, live, and perf boxes are all checked.
 
@@ -36,11 +36,9 @@ Tests alone are not sufficient verification. A PR is verified only when its unit
 - [ ] Resolve the trunk remote from the main worktree's configured upstream only when its configured merge ref is that remote's default; treat `.` as local and otherwise fall back to the first configured remote. Discover the current default from that remote, not a cached HEAD alias: derive `<repository>` from `git remote get-url <trunk-remote>` and query `gh repo view <repository> --json defaultBranchRef`, or use `git ls-remote --symref <trunk-remote> HEAD`. Fetch it with `git fetch <trunk-remote> +refs/heads/<branch>:refs/remotes/<trunk-remote>/<branch>` and use the fetched `refs/remotes/<trunk-remote>/<branch>` for every read below. Re-resolve and fetch at program start and every tick. Stop with an incomplete verdict if discovery or fetch fails, even when a cached ref resolves; do not run the trunk reads. Never assume a branch or remote name, and never use bare `HEAD`, `refs/heads/...` or the current checkout as trunk.
 - [ ] Read these from trunk at program start. Re-read them at every tick after re-resolving and fetching the default.
   - [ ] Pin the trunk commit once per tick with `git rev-parse --verify refs/remotes/<trunk-remote>/<branch>^{commit}` and record that SHA in the tick's decision trail. Read every trunk file below from that SHA with `git show <trunk-sha>:<path>` so one tick cannot mix versions if another worktree updates the shared ref mid-read.
-  - [ ] `git show <trunk-sha>:skills/poteto-mode/playbooks/<execution playbook>.md`
-  - [ ] `git show <trunk-sha>:skills/swarm/SKILL.md`
+  - [ ] Read from the installed package, never the target repo's trunk (the pstack package is not in the target repo): `<skill dir>/playbooks/<execution playbook>.md`, `<skill dir>/../swarm/SKILL.md`, and `<skill dir>/playbooks/opening-a-pr.md`, where `<skill dir>` is the poteto-mode skill directory that loaded this plan's playbook.
   - [ ] Read the installed control skill at `<control skill path>`. When it is unavailable, mark the live verdict incomplete.
-  - [ ] `git show <trunk-sha>:skills/poteto-mode/playbooks/opening-a-pr.md`
-  - [ ] `git show <trunk-sha>:skills/<each other leaf skill the program uses>`
+  - [ ] Read `<skill dir>/../<each other leaf skill the program uses>/SKILL.md` from the same installed package.
 - [ ] Arm the 30-minute audit tick. In a local session, a recurring hermes cron job that delivers the tick prompt. In a local root, a wake chain arms each tick as a recurring hermes cron job whose delivery re-wakes this session. Never leave the cadence to memory.
 - [ ] Use this tick prompt, verbatim. "Re-read the execution playbook from trunk and the armed `goal.md` from the store. Audit the operation against both and fix drift in this tick. Probe every active lane and judge progress by side effects only. Stand down a stuck lane and dispatch its replacement now. Then post a short status message to the operator in chat only when the audit found a tracked change that no earlier status message reported, such as a PR opened, a code-ready head, a round launched or closed, a verdict, a merge, a stuck agent and the action taken, a blocker added or cleared, or a decision only the operator can make. Name every such change and nothing else. Do not repeat a table, the merged list, or an unchanged blocker. If the audit found none, end the turn with no reply text. Either way, log this tick's row in your decision trail. The row names the items reported, or none."
 - [ ] On the operator's hold or stand-down, send every owner a zero-writes order at once.
