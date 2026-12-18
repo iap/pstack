@@ -764,7 +764,7 @@ def check_conflict_markers(pkg: Path, rep: Report, tracked: set[str] | None = No
             continue
         for lineno, line in enumerate(text.splitlines(), 1):
             if line.startswith(markers):
-                bad.append(f"{rel}:{lineno}:{line[:12]}")
+                bad.append(f"{rel_posix}:{lineno}:{line[:12]}")
     if bad:
         rep.fail(f"conflict markers present in generated output: {bad}")
     else:
