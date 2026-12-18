@@ -145,9 +145,10 @@ block. The machine gate itself does not block on a skipped Bot-B check - it
 exits 0 and prints a stderr advisory when a Bot-B run exists without a clean
 verdict - so this is a rule the human gate must hold.
 
-`mergeStateStatus` decides only whether the merge button works, never whether
-the gate is satisfied: `CLEAN` is a ruleset fact (it says nothing about Bot-A
-triage, summary-only findings, the ledger, or Bot-B's findings);
+`mergeStateStatus` is a merge-eligibility fact the gate now reads - `BLOCKED`,
+`DIRTY` and `BEHIND` fail it - but it never means the gate is satisfied:
+`CLEAN` says nothing about Bot-A triage, summary-only findings, the ledger, or
+Bot-B's findings;
 `BLOCKED` means a required rule is unmet - read the ruleset, do not guess;
 `UNSTABLE` never satisfies the gate - a failed non-required check is still a
 failed check, diagnose it; `DIRTY` needs the conflicts resolved by merging the
@@ -175,9 +176,9 @@ Bot-B review object plus the Bot-A polling SHA check, re-run
 (`gh pr merge --match-head-commit <sha>`). A second failure is diagnosed, not
 retried.
 
-**Stale blocking reviews.** The machine gate does not read review decisions,
-so a superseded `CHANGES_REQUESTED` from an earlier round does not block it -
-but GitHub branch rules and watch-pr still see it. A later `COMMENTED` review
+**Stale blocking reviews.** The machine gate reads `reviewDecision` and the
+merge state, so a superseded `CHANGES_REQUESTED` from an earlier round blocks
+it (`BLOCKED`) just as GitHub branch rules and watch-pr do. A later `COMMENTED` review
 does not clear a change request (only an approval, a dismissal, or a new
 request-changes), and `dismiss_stale_reviews_on_push` dismisses stale
 *approvals*, not change requests. Check `gh pr view <n> --json
