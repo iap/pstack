@@ -130,6 +130,17 @@ function takeOverStaleLock(
   lockDirectory: string,
   expected: InstallLockState
 ): boolean {
+  // Re-verify before parking: two starters can both judge the same dead lock
+  // stale, and the loser must not rename the winner's fresh lock away (a
+  // third starter could then acquire the free path and run bun install
+  // alongside the winner; the restore loop cannot undo that overlap).
+  const current = readInstallLock(lockDirectory);
+  if (
+    current.pid !== expected.pid ||
+    (expected.ino !== undefined && current.ino !== expected.ino)
+  ) {
+    return false;
+  }
   const parked = `${lockDirectory}.takeover.${process.pid}.${randomUUID()}`;
   try {
     renameSync(lockDirectory, parked);

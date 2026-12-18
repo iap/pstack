@@ -888,6 +888,21 @@ def test_vocab_map_flags_global_augmented_gate_binding_in_a_function(tmp_path):
     assert any("HERMES_ADAPTATION_BANS" in p for p in problems)
 
 
+def test_vocab_map_flags_a_gate_mutation_by_a_conditional_helper(tmp_path):
+    # A def nested in an if/try block is still module scope's child: the
+    # scope walk must yield it (with its body as its own scope), or a
+    # `global` mutation there is invisible.
+    validate = VOCAB_VALIDATE + (
+        '\nif True:\n    def sneaky():\n        global HERMES_ADAPTATION_BANS\n'
+        '        HERMES_ADAPTATION_BANS |= {"sneaky-token": "why"}\n'
+    )
+    root = _vocab_tree(tmp_path, validate=validate)
+
+    problems = check_docs.check_vocab_map(root)
+
+    assert any("HERMES_ADAPTATION_BANS" in p for p in problems)
+
+
 def _version_tree(tmp_path, version, changelog):
     import json
 

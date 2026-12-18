@@ -579,7 +579,27 @@ async function acquireLock(
 
   const acquired = await acquire();
 
+  const isAcquiredInstance = (instance: LockInstance | null): boolean =>
+    instance !== null &&
+    instance.holder === acquired.holder &&
+    instance.ino === acquired.ino &&
+    instance.mtimeMs === acquired.mtimeMs;
+
   return async (): Promise<void> => {
+    // Never park a lock we do not own. A --force takeover may have replaced
+    // it; renaming first would leave the path free for a third writer to run
+    // alongside the new holder, and restoring the lock afterward cannot undo
+    // those overlapping writes. If the identity no longer matches, release is
+    // a no-op and the current holder releases its own lock.
+    let current: LockInstance | null = null;
+    try {
+      current = await readLockInstance(path);
+    } catch {
+      return;
+    }
+    if (!isAcquiredInstance(current)) {
+      return;
+    }
     const parked = `${path}.release.${pid}.${randomUUID()}`;
     try {
       await rename(path, parked);
@@ -589,14 +609,11 @@ async function acquireLock(
       }
       throw error;
     }
+    // Re-verify the parked file: a takeover between the check above and the
+    // rename is the only remaining window, and it gets the lock restored.
     let sameInstance = false;
     try {
-      const parkedInstance = await readLockInstance(parked);
-      sameInstance =
-        parkedInstance !== null &&
-        parkedInstance.holder === acquired.holder &&
-        parkedInstance.ino === acquired.ino &&
-        parkedInstance.mtimeMs === acquired.mtimeMs;
+      sameInstance = isAcquiredInstance(await readLockInstance(parked));
     } catch {
       sameInstance = false;
     }
@@ -775,9 +792,6 @@ async function readPointers(
 async function ensureInbox(store: string): Promise<string> {
   await requiredFile(join(store, "units.tsv"));
   const inbox = join(store, "inbox");
-  if (await exists(inbox)) {
-    return inbox;
-  }
   const entries = await readdir(store, { withFileTypes: true });
   const drains = entries
     .filter(
@@ -785,16 +799,39 @@ async function ensureInbox(store: string): Promise<string> {
     )
     .map((entry) => entry.name)
     .sort();
-  if (drains.length === 1) {
-    await rename(join(store, drains[0] ?? ""), inbox);
-    return inbox;
-  }
+  const drain = drains.length === 1 ? join(store, drains[0] ?? "") : null;
   if (drains.length > 1) {
     throw new UserError(
       `store has multiple leftover inbox drains (${drains.join(", ")}); refusing to recover one`
     );
   }
-  await mkdir(inbox);
+  if (!(await exists(inbox))) {
+    if (drain !== null) {
+      await rename(drain, inbox);
+      return inbox;
+    }
+    await mkdir(inbox);
+    return inbox;
+  }
+  if (drain !== null) {
+    // A crash after drain() recreated inbox/ but before it removed the parked
+    // directory leaves both behind: merge the parked pointers back so they
+    // are not skipped forever. A pointer already moved is left alone.
+    for (const name of await readdir(drain)) {
+      const target = join(inbox, name);
+      if (await exists(target)) {
+        continue;
+      }
+      try {
+        await rename(join(drain, name), target);
+      } catch (error) {
+        if (errorCode(error) !== "ENOENT") {
+          throw error;
+        }
+      }
+    }
+    await rm(drain, { recursive: true, force: true });
+  }
   return inbox;
 }
 

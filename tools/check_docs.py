@@ -726,14 +726,12 @@ def _vocab_literals(
                 yield node
                 if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
                     continue  # nested scope: its body is not this scope's nodes
-                children = [
-                    child
-                    for child in ast.iter_child_nodes(node)
-                    if not isinstance(
-                        child, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)
-                    )
-                ]
-                stack.extend(reversed(children))
+                # Push every child, INCLUDING nested scopes: a def inside an
+                # `if`/`try` block must still be yielded (and walked as its own
+                # scope), or a conditional helper could mutate a gate constant
+                # unseen. The `continue` above keeps a scope's body out of
+                # this scope's nodes.
+                stack.extend(reversed(list(ast.iter_child_nodes(node))))
 
         def _root_gate(node: ast.AST) -> str | None:
             while True:

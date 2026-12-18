@@ -27,7 +27,7 @@ const HOW_TO_READ_MARKERS = [
 ];
 const PERF_ITEMS = ["Metric.", "Probe.", "Baseline.", "Rule."];
 const BOX = /^\s*- \[[ x]\] (.*)$/;
-const FENCE = /^\s{0,3}(```|~~~)/;
+const FENCE = /^\s{0,3}(`{3,}|~{3,})/;
 
 const file = process.argv[2];
 if (!file) {
@@ -52,14 +52,19 @@ if (raw[0] === "---") {
 }
 
 const lines = [];
-let fence = false;
+let fence = null;
 for (let i = start; i < raw.length; i++) {
 	const text = raw[i];
 	const n = i + 1;
-	const delimiter = FENCE.test(text);
-	if (delimiter) fence = !fence;
-	lines.push({ n, text, code: fence || delimiter });
-	if (fence || delimiter) continue;
+	const run = text.match(FENCE)?.[1];
+	let delimiter = false;
+	if (run) {
+		delimiter = true;
+		if (fence === null) fence = { ch: run[0], len: run.length };
+		else if (run[0] === fence.ch && run.length >= fence.len) fence = null;
+	}
+	lines.push({ n, text, code: fence !== null || delimiter });
+	if (fence !== null || delimiter) continue;
 	const prose = text
 		.replace(/`[^`]*`/g, "`")
 		.replace(/!\[[^\]]*\]\([^)]*\)/g, "")

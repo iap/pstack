@@ -627,9 +627,11 @@ def _parse_test_segment(segment: str):
     i = 0
     while i < len(tokens):
         tok = tokens[i]
-        lower_tok = tok.lower()
-        if lower_tok.startswith("--") and "=" in tok:
-            opt = lower_tok.partition("=")[0]
+        # Short options are case-sensitive (-W is a warning filter, not -w);
+        # long options compare case-insensitively.
+        opt_key = tok if tok.startswith("-") and not tok.startswith("--") else tok.lower()
+        if opt_key.startswith("--") and "=" in tok:
+            opt = opt_key.partition("=")[0]
             val = tok.partition("=")[2]
             if opt in _CONFIG_OPTS or (
                 opt not in _VALUE_OPTS and opt not in _SAFE_FLAGS
@@ -641,37 +643,37 @@ def _parse_test_segment(segment: str):
                 ignore_values.append(val)
             i += 1
             continue
-        if lower_tok in _VALUE_OPTS:
-            if lower_tok in _CONFIG_OPTS:
+        if opt_key in _VALUE_OPTS:
+            if opt_key in _CONFIG_OPTS:
                 untrusted_selection = True
-            if lower_tok in _NARROWING_OPTS:
+            if opt_key in _NARROWING_OPTS:
                 narrowing = True
-            if lower_tok in _IGNORE_OPTS and i + 1 < len(tokens):
+            if opt_key in _IGNORE_OPTS and i + 1 < len(tokens):
                 ignore_values.append(tokens[i + 1])
             i += 2
             continue
-        if lower_tok in _CONFIG_OPTS:
+        if opt_key in _CONFIG_OPTS:
             untrusted_selection = True
             i += 1
             continue
-        if lower_tok in _SAFE_FLAGS:
+        if opt_key in _SAFE_FLAGS:
             i += 1
             continue
-        if lower_tok.startswith("-") and not lower_tok.startswith("--") and len(tok) > 2:
+        if opt_key.startswith("-") and not opt_key.startswith("--") and len(tok) > 2:
             # Attached short-option value, e.g. -kfoo, -munit, -cevil.ini or
             # -pno:cacheprovider.
-            prefix = lower_tok[:2]
+            prefix = opt_key[:2]
             if prefix in _CONFIG_OPTS:
                 untrusted_selection = True
             elif prefix in _NARROWING_OPTS:
                 narrowing = True
             elif prefix in _VALUE_OPTS:
                 pass
-            elif not all(f"-{ch}" in _SAFE_FLAGS for ch in lower_tok[1:]):
+            elif not all(f"-{ch}" in _SAFE_FLAGS for ch in opt_key[1:]):
                 untrusted_selection = True
             i += 1
             continue
-        if lower_tok.startswith("-"):
+        if opt_key.startswith("-"):
             # Unknown options fail closed instead of falling back to bare
             # discovery: this flag could affect collection.
             untrusted_selection = True

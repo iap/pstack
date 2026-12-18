@@ -24,6 +24,7 @@ import {
   passingCheck,
   pendingCheck,
 } from "./fakes.test-helper.ts";
+import { latestRun } from "./checks-order.ts";
 import { parsePrNumber } from "./types.ts";
 
 const context = {
@@ -643,7 +644,7 @@ describe("fast-path CodeRabbit augmentation from the GraphQL rollup", () => {
     ).toContain("second");
   });
 
-  it("orders mixed databaseId runs by startedAt and rollup order", async () => {
+  it("orders runs by id, then startedAt, then rollup order", () => {
     const node = (extra: Record<string, unknown>) => {
       const mapped = mapRollupNode({
         __typename: "CheckRun",
@@ -657,67 +658,26 @@ describe("fast-path CodeRabbit augmentation from the GraphQL rollup", () => {
       if (mapped === null) throw new Error("expected a rollup check");
       return mapped;
     };
-    const winnerDescription = async (
-      rollupChecks: readonly ReturnType<typeof node>[]
-    ) => {
-      const reader = fakeReader({
-        fastPath: {
-          kind: "checks",
-          checks: [passingCheck("ci"), fastCoderabbit()],
-        },
-        rollupPages: [{ checks: rollupChecks, endCursor: null }],
-      });
-      const read = await resolveChecks(reader, context);
-      const coderabbit = read.checks.filter(
-        (check) => check.name === "CodeRabbit"
+    // One total order: a missing databaseId sorts below every real id, so
+    // startedAt only decides between runs that already tie on the id.
+    const order = [
+      node({ databaseId: 99, startedAt: "2026-01-01T00:01:00Z", title: "older-with-id" }),
+      node({ startedAt: "2026-01-01T00:09:00Z", title: "newer-without-id" }),
+      node({ databaseId: 99, startedAt: "2026-01-01T00:05:00Z", title: "same-id-middle" }),
+      node({ databaseId: 99, startedAt: "2026-01-01T00:09:00Z", title: "same-id-latest" }),
+    ];
+    const permutations = [
+      [0, 1, 2, 3],
+      [3, 2, 1, 0],
+      [1, 3, 0, 2],
+      [2, 0, 3, 1],
+    ];
+    for (const permutation of permutations) {
+      expect(latestRun(permutation.map((index) => order[index]!))?.check).toBe(
+        order[3]!
       );
-      expect(coderabbit).toHaveLength(1);
-      return coderabbit[0].description;
-    };
-    // A missing databaseId is not -Infinity: startedAt decides instead.
-    expect(
-      await winnerDescription([
-        node({
-          databaseId: 99,
-          startedAt: "2026-01-01T00:01:00Z",
-          title: "older-with-id",
-        }),
-        node({
-          databaseId: undefined,
-          startedAt: "2026-01-01T00:09:00Z",
-          title: "newer-without-id",
-        }),
-      ])
-    ).toContain("newer-without-id");
-    expect(
-      await winnerDescription([
-        node({
-          databaseId: undefined,
-          startedAt: "2026-01-01T00:09:00Z",
-          title: "newer-without-id",
-        }),
-        node({
-          databaseId: 99,
-          startedAt: "2026-01-01T00:01:00Z",
-          title: "older-with-id",
-        }),
-      ])
-    ).toContain("newer-without-id");
-    // Equal startedAt falls through to rollup order, not the present id.
-    expect(
-      await winnerDescription([
-        node({
-          databaseId: 99,
-          startedAt: "2026-01-01T00:09:00Z",
-          title: "first-with-id",
-        }),
-        node({
-          databaseId: undefined,
-          startedAt: "2026-01-01T00:09:00Z",
-          title: "second-without-id",
-        }),
-      ])
-    ).toContain("second-without-id");
+    }
+    expect(latestRun([order[1]!, order[0]!])?.check).toBe(order[0]!);
   });
 
   it("keeps distinct app-bucket coderabbit identities while dropping superseded same-bucket runs", async () => {

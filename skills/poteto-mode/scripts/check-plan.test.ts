@@ -138,4 +138,25 @@ describe("check-plan.mjs", () => {
     expect(result.status).toBe(0);
     expect(result.stderr).toBe("");
   });
+
+  test("a tilde line inside a backtick fence does not close it", () => {
+    // Regression: any fence-like line toggled the fence, so ~~~ inside a
+    // ``` block reopened prose linting on the block's remaining example.
+    const block = [
+      "```text",
+      "~~~ still inside the backtick block",
+      "Title: This has \u2013 a dash and colon: yes",
+      "```",
+    ].join("\n");
+    const result = check(plan({ extra: block }));
+    expect(result.status).toBe(0);
+    expect(result.stderr).toBe("");
+  });
+
+  test("a shorter closing run does not close a longer fence", () => {
+    const block = ["````text", "```", "Title: still code, colon: yes", "````"].join("\n");
+    const result = check(plan({ extra: block }));
+    expect(result.status).toBe(0);
+    expect(result.stderr).toBe("");
+  });
 });

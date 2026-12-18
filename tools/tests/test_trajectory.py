@@ -1420,6 +1420,18 @@ def test_binding_rejects_config_plugin_and_unknown_options():
         assert not trajectory._segment_covers_expected(command, exp), command
 
 
+def test_warning_option_preserves_test_credit():
+    # -W is a supported case-sensitive short option: lowercasing the token
+    # turned it into an unknown -w and wrongly discarded the run's credit.
+    exp = ["test_payments.py"]
+    assert trajectory._segment_covers_expected(
+        "pytest -q -W error tests/test_payments.py", exp
+    )
+    assert trajectory._segment_covers_expected(
+        "pytest -q -Werror tests/test_payments.py", exp
+    )
+
+
 def test_config_altering_run_does_not_credit_declared_tests(tmp_path):
     calls = [_term("pytest -q -o addopts=--ignore=tests/test_payments.py", 0)]
     results = trajectory.grade(

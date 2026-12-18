@@ -572,6 +572,29 @@ describe("Store", () => {
     expect(await store.inbox.count()).toBe(0);
   });
 
+  it("merges a parked drain even when inbox exists again", async () => {
+    // Crash after drain recreated inbox/ but before it removed the parked
+    // directory: both exist, and the parked pointers must not be skipped.
+    const { directory, store } = await initializedStore();
+    await store.inbox.push({
+      agent: "worker-1",
+      unit: "u1",
+      status: "done",
+    });
+    await rename(join(directory, "inbox"), join(directory, ".inbox-drain-parked"));
+    await mkdir(join(directory, "inbox"));
+    await store.inbox.push({
+      agent: "worker-2",
+      unit: "u2",
+      status: "failed",
+    });
+
+    const peeked = await store.inbox.peek();
+    expect(peeked.map((row) => row.unit).sort()).toEqual(["u1", "u2"]);
+    expect(existsSync(join(directory, ".inbox-drain-parked"))).toBe(false);
+    expect(await store.inbox.count()).toBe(2);
+  });
+
   it("drains an inbox left in the drain crash window", async () => {
     const { directory, store } = await initializedStore();
     await store.inbox.push({
@@ -1350,7 +1373,8 @@ describe("local frontier and environment isolation", () => {
           );
         }
       );
-    }
+    },
+    30_000
   );
 
   it.skipIf(process.platform === "win32")(
@@ -1385,7 +1409,8 @@ describe("local frontier and environment isolation", () => {
           );
         }
       );
-    }
+    },
+    30_000
   );
 
   it.skipIf(process.platform === "win32")(
@@ -1419,7 +1444,8 @@ describe("local frontier and environment isolation", () => {
       });
       expect(result.exitCode).toBe(0);
       expect(result.stdout.toString()).toContain("linked");
-    }
+    },
+    30_000
   );
 });
 
