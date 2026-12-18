@@ -1331,4 +1331,23 @@ describe("fast-path head pinning", () => {
     await resolveChecks(reader, context, null);
     expect(reader.calls).toEqual(["checksFastPath"]);
   });
+
+  it("pins before the CodeRabbit augmentation branch too", async () => {
+    // The augmentation branch keeps non-CodeRabbit fast entries, so a rollup
+    // that passes its own pin could still pair them with an intervening head.
+    const reader = fakeReader({
+      fastPath: {
+        kind: "checks",
+        checks: [passingCheck("ci"), passingCheck("CodeRabbit")],
+      },
+      facts: { headRefOid: "new-head" },
+      rollupPages: [
+        { checks: [passingCheck("CodeRabbit")], endCursor: null, headOid: "expected-head" },
+      ],
+    });
+    await expect(
+      resolveChecks(reader, context, "expected-head")
+    ).rejects.toBeInstanceOf(WatcherQueryError);
+    expect(reader.calls).toEqual(["checksFastPath", "pullRequest"]);
+  });
 });

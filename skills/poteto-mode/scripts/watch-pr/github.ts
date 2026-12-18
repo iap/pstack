@@ -999,10 +999,12 @@ export async function resolveChecks(
   const fast = await reader.checksFastPath(context);
   const direct = fast.kind === "checks" ? nonEmpty(fast.checks) : null;
   if (direct !== null) {
-    if (!direct.some(isCoderabbitIdentity)) {
-      await pinFastPathHead(reader, context, expectedHeadOid);
+    // Pin BEFORE branching on CodeRabbit identity: the augmentation branch
+    // keeps non-CodeRabbit fast entries, so a rollup read that passes its own
+    // pin could still return fast checks read at an intervening head.
+    await pinFastPathHead(reader, context, expectedHeadOid);
+    if (!direct.some(isCoderabbitIdentity))
       return { source: "gh-pr-checks", checks: direct };
-    }
     try {
       const rollup = await fetchRollupChecks(reader, context, expectedHeadOid);
       return {
