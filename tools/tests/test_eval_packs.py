@@ -237,8 +237,9 @@ class _FakeResponse:
         self._payload = payload
         self.headers = {"X-Revision": revision} if revision else {}
 
-    def read(self):
-        return json.dumps(self._payload).encode("utf-8")
+    def read(self, amt=None):
+        data = json.dumps(self._payload).encode("utf-8")
+        return data if amt is None else data[:amt]
 
     def __enter__(self):
         return self
@@ -269,6 +270,37 @@ def test_default_fetch_rows_pins_revision_and_fails_closed_on_mismatch():
     bad = _FakeOpener(payload, revision="b" * 40)
     with pytest.raises(RuntimeError, match="revision"):
         hf_pack.default_fetch_rows("owner/data", REV, "cfg", "train", [3], opener=bad)
+
+
+def test_default_fetch_rows_refuses_non_object_payload():
+    opener = _FakeOpener([{"row_idx": 0, "row": {}}], revision=REV)
+
+    with pytest.raises(RuntimeError, match="no single row"):
+        hf_pack.default_fetch_rows("owner/data", REV, "cfg", "train", [0], opener=opener)
+
+
+def test_default_fetch_rows_refuses_oversized_response(monkeypatch):
+    monkeypatch.setattr(hf_pack, "_MAX_FETCH_BYTES", 8)
+    opener = _FakeOpener({"rows": [{"row_idx": 0, "row": {"a": 1}}]}, revision=REV)
+
+    with pytest.raises(RuntimeError, match="exceeds"):
+        hf_pack.default_fetch_rows("owner/data", REV, "cfg", "train", [0], opener=opener)
+
+
+def test_verify_all_refuses_a_symlinked_pack_dir(tmp_path):
+    real = tmp_path / "real" / "demo"
+    real.mkdir(parents=True)
+    (real / "manifest.json").write_text("{}", encoding="utf-8")
+    root = tmp_path / "packs"
+    root.mkdir()
+    try:
+        (root / "demo").symlink_to(real, target_is_directory=True)
+    except (OSError, NotImplementedError):
+        pytest.skip("symlinks unavailable on this host")
+
+    problems = hf_pack.verify_all(root)
+
+    assert any("symlink" in problem for problem in problems)
 
 
 def test_run_main_pack_loads_only_pack_cases(tmp_path, monkeypatch):
@@ -405,6 +437,12 @@ def test_hf_pack_main_rejects_bad_rows_and_pack_names(tmp_path):
     assert hf_pack.main([
         "--packs-dir", str(tmp_path), "verify", "--pack", "../escape",
     ]) == 2
+    # --packs-dir is also accepted after the subcommand (the documented form):
+    # a valid name resolves inside tmp_path and fails verification (rc 1),
+    # not argument parsing (which would raise SystemExit(2)).
+    assert hf_pack.main([
+        "verify", "--packs-dir", str(tmp_path), "--pack", "demo",
+    ]) == 1
 
 
 def test_build_refuses_short_fetch(tmp_path):

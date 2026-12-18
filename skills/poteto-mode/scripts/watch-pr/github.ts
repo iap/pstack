@@ -11,13 +11,13 @@ export const PR_COMMIT_STATUS_QUERY =
 // invented field would fail the whole rollup query, so the fragments below
 // use only fields the schema actually exposes. The parser additionally
 // accepts the synthetic output{} / startedAt shapes defensively.
-// Mixed-commit pinning is not plumbed: this query selects no commit oid
-// (the CheckRun/StatusContext context nodes carry none), RollupPage has
-// no oid field, and each page re-resolves commits(last: 1) - so a push
-// between the fast-path read and a later rollup page cannot be detected
-// here (Commit.oid itself is real, see PR_COMMIT_STATUS_QUERY). Pinning
-// would require selecting it on the parent commit, carrying it on
-// RollupPage, and comparing it against an expected headRefOid.
+// Mixed-commit pinning: this query selects the parent commit's oid and
+// RollupPage carries it as headOid; fetchRollupChecks enforces cross-page
+// consistency and equality with the caller's expected headRefOid, so a
+// push mid-pagination (or since the facts read) surfaces as a retryable
+// error instead of mixed-commit evidence. The `gh pr checks` fast path
+// carries no oid, so resolveChecks pins it separately by re-reading the
+// PR head whenever an expectedHeadOid is given.
 export const PR_CHECK_ROLLUP_QUERY =
   "\nquery PrCheckRollup($owner: String!, $repo: String!, $pr: Int!, $after: String) {\n  repository(owner: $owner, name: $repo) {\n    pullRequest(number: $pr) {\n      commits(last: 1) {\n        nodes {\n          commit {\n            oid\n            statusCheckRollup {\n              contexts(first: 100, after: $after) {\n                pageInfo {\n                  hasNextPage\n                  endCursor\n                }\n                nodes {\n                  __typename\n                  ... on CheckRun {\n                    name\n                    status\n                    conclusion\n                    detailsUrl\n                    startedAt\n                    databaseId\n                    title\n                    summary\n                    checkSuite { app { slug } }\n                  }\n                  ... on StatusContext {\n                    context\n                    state\n                    targetUrl\n                    description\n                    createdAt\n                  }\n                }\n              }\n            }\n          }\n        }\n      }\n    }\n  }\n}\n";
 
@@ -43,6 +43,12 @@ export class ChecksUnavailable extends WatcherQueryError {
 const firstLine = (value: string): string =>
   value.trim().split(/\r?\n/, 1)[0]?.slice(0, 240) ?? "";
 const COMMAND_TIMEOUT_MS = 120_000;
+// After a NORMAL child exit, `close` follows immediately once the pipes
+// drain - unless a descendant inherited stdout/stderr (e.g. a credential
+// helper), in which case `close` may never fire and the spawn timeout was
+// already cleared on exit. This grace bounds that case: settle EXIT_GRACE_MS
+// after exit with the child's exit code, dropping our read ends.
+const EXIT_GRACE_MS = 250;
 export function run(
   argv: readonly [string, ...string[]],
   timeoutMs: number = COMMAND_TIMEOUT_MS
@@ -59,9 +65,11 @@ export function run(
     let stdout = "";
     let stderr = "";
     let settled = false;
+    let exitGrace: ReturnType<typeof setTimeout> | null = null;
     const settle = (code: number | null): void => {
       if (settled) return;
       settled = true;
+      if (exitGrace !== null) clearTimeout(exitGrace);
       resolve({ code: code ?? -1, stdout, stderr });
     };
     child.stdout.setEncoding("utf8");
@@ -77,14 +85,24 @@ export function run(
       settled = true;
       reject(error);
     });
-    // A killed child can leave descendants (e.g. a git credential helper it
-    // spawned) holding its pipes, so `close` may never fire after the
-    // timeout. Settle on `exit` in that case and drop our read ends.
+    // A descendant can outlive the child holding its pipes (e.g. a git
+    // credential helper), so `close` may never fire - after a kill AND
+    // after a normal exit (where the spawn timeout no longer applies).
+    // Killed/signalled children settle immediately on `exit`; a normal
+    // exit gets the EXIT_GRACE_MS grace above before settling the same way.
     child.on("exit", (code, signal) => {
-      if (signal === null && !child.killed) return;
-      child.stdout.destroy();
-      child.stderr.destroy();
-      settle(code);
+      if (signal !== null || child.killed) {
+        child.stdout.destroy();
+        child.stderr.destroy();
+        settle(code);
+        return;
+      }
+      exitGrace = setTimeout(() => {
+        child.stdout.destroy();
+        child.stderr.destroy();
+        settle(code);
+      }, EXIT_GRACE_MS);
+      exitGrace.unref?.();
     });
     child.on("close", (code) => settle(code));
   });
@@ -955,6 +973,24 @@ function augmentCoderabbitChecks(
     (nonEmpty(markProvenanceAttemptedAll(fast)) ?? fast)
   );
 }
+// `gh pr checks` carries no commit oid, so a fast-path read can race a push
+// between the caller's facts read and this read. When the caller knows the
+// expected head, re-read the PR head and fail closed (retryable) on
+// mismatch - the same invariant fetchRollupChecks enforces for rollup pages.
+async function pinFastPathHead(
+  reader: T.GitHubReader,
+  context: T.PrContext,
+  expectedHeadOid?: string | null
+): Promise<void> {
+  if (expectedHeadOid === undefined || expectedHeadOid === null) return;
+  const facts = await reader.pullRequest(context);
+  if (facts.headRefOid !== expectedHeadOid)
+    throw new WatcherQueryError({
+      kind: "checks-unavailable",
+      retryable: true,
+      detail: `fast-path head ${facts.headRefOid ?? "unknown"} != expected ${expectedHeadOid}`,
+    });
+}
 export async function resolveChecks(
   reader: T.GitHubReader,
   context: T.PrContext,
@@ -963,6 +999,10 @@ export async function resolveChecks(
   const fast = await reader.checksFastPath(context);
   const direct = fast.kind === "checks" ? nonEmpty(fast.checks) : null;
   if (direct !== null) {
+    // Pin BEFORE branching on CodeRabbit identity: the augmentation branch
+    // keeps non-CodeRabbit fast entries, so a rollup read that passes its own
+    // pin could still return fast checks read at an intervening head.
+    await pinFastPathHead(reader, context, expectedHeadOid);
     if (!direct.some(isCoderabbitIdentity))
       return { source: "gh-pr-checks", checks: direct };
     try {

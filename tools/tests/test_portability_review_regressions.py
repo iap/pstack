@@ -222,53 +222,44 @@ def test_pinned_trunk_survives_publication_ref_overwrite(tmp_path, monkeypatch):
 @pytest.mark.needs_bash
 @needs_bash
 @pytest.mark.parametrize("playbook", ["autopilot-full", "autopilot-stack", "multi-phase-plan"])
-def test_documented_trunk_read_uses_fetched_named_ref(tmp_path, playbook):
+def test_documented_trunk_reads_use_installed_package_and_fetched_named_ref(tmp_path, playbook):
     text = (ROOT / f"skills/poteto-mode/playbooks/{playbook}.md").read_text()
     assert "incomplete verdict if discovery or fetch fails" in text
     fetch = re.search(r"`(git fetch <trunk-remote> [^`]+)`", text).group(1)
+    # The target repo's trunk does not contain the pstack package: the
+    # playbook re-reads itself from the installed package, never via
+    # `git show ...:skills/`.
+    assert re.search(r"`git show [^`]*:skills/", text) is None
+    assert "<skill dir>/playbooks/" in text
+    assert "refs/remotes/<trunk-remote>/HEAD:" not in text
     pin = None
-    show = None
     if playbook == "multi-phase-plan":
         pin = re.search(r"`(git rev-parse --verify refs/remotes/<trunk-remote>/<branch>\^\{commit\})`", text).group(1)
-        show = re.search(r"`(git show <trunk-sha>:skills/poteto-mode/playbooks/<execution playbook>\.md)`", text).group(1)
-    else:
-        show = re.search(r"`(git show refs/remotes/<trunk-remote>/<branch>:skills/poteto-mode/playbooks/" + playbook + r"\.md)`", text).group(1)
-    assert "refs/remotes/<trunk-remote>/HEAD:" not in text
     repo, remote, base, tip = fixture_repo(tmp_path)
-    path = "skills/poteto-mode/playbooks/autopilot-full.md"
-    if playbook == "autopilot-stack":
-        path = "skills/poteto-mode/playbooks/autopilot-stack.md"
-    (repo / path).parent.mkdir(parents=True)
-    (repo / path).write_text("fresh playbook\n")
-    git(repo, "add", path)
-    git(repo, "commit", "-qm", "playbook")
     git(repo, "push", "-q", "team/upstream", "HEAD:refs/heads/release")
     git(remote, "symbolic-ref", "HEAD", "refs/heads/release")
     # The cached HEAD alias is stale and a local tag shadows the short ref.
     git(repo, "symbolic-ref", "refs/remotes/team/upstream/HEAD", "refs/remotes/team/upstream/main")
     git(repo, "tag", "team/upstream/release", base)
-    replacements = {"<trunk-remote>": "team/upstream", "<branch>": "release",
-                    "<execution playbook>": "autopilot-full",
-                    "<each other leaf skill the program uses>": "swarm"}
+    replacements = {"<trunk-remote>": "team/upstream", "<branch>": "release"}
     for key, value in replacements.items():
         fetch = fetch.replace(key, value)
     git(repo, *fetch.split()[1:])
+    assert git(repo, "rev-parse", "refs/remotes/team/upstream/release") == tip
+    command = fetch
     if pin is not None:
         pin_cmd = pin
         for key, value in replacements.items():
             pin_cmd = pin_cmd.replace(key, value)
-        trunk_sha = git(repo, *pin_cmd.split()[1:])
-        show = show.replace("<trunk-sha>", trunk_sha)
-    assert show is not None
-    for key, value in replacements.items():
-        show = show.replace(key, value)
-    assert git(repo, *show.split()[1:]) == "fresh playbook"
+        assert git(repo, *pin_cmd.split()[1:]) == tip
+        command = fetch + " && " + pin_cmd
     # A failed fetch cannot reach the read, even with a usable cached ref.
     git(repo, "remote", "set-url", "team/upstream", str(tmp_path / "absent.git"))
-    failed = subprocess.run(["bash", "-c", fetch + " && " + show], cwd=repo,
+    failed = subprocess.run(["bash", "-c", command], cwd=repo,
                             capture_output=True, text=True)
     assert failed.returncode != 0 and failed.stdout == ""
     assert git(repo, "rev-parse", "refs/remotes/team/upstream/HEAD") == base
+    assert git(repo, "rev-parse", "refs/remotes/team/upstream/release") == tip
     assert tip != base
 
 

@@ -702,11 +702,10 @@ describe("fast-path CodeRabbit augmentation from the GraphQL rollup", () => {
   });
 });
 
-// F2 feasibility pin: RollupPage carries no commit oid and
-// PR_CHECK_ROLLUP_QUERY selects none (CheckRun/StatusContext context
-// nodes have no commit oid), so mixed-commit reads (fast path at head A,
-// rollup at head B) cannot be detected with the current types. Pinning
-// that missing plumbing here: a payload commit oid is dropped.
+// Mixed-commit pinning: RollupPage carries the parent commit oid as
+// headOid (selected by PR_CHECK_ROLLUP_QUERY), fetchRollupChecks enforces
+// cross-page consistency + expectedHeadOid equality, and resolveChecks
+// pins the oid-less fast path by re-reading the PR head.
 describe("rollup commit identity pinning (mixed-commit)", () => {
   it("returns a page whose headOid comes from the payload commit oid", async () => {
     expect(PR_CHECK_ROLLUP_QUERY).toMatch(/\boid\b/);
@@ -1284,5 +1283,71 @@ describe("command execution", () => {
     const result = await run(["git", "--version"], 60_000);
     expect(result.code).toBe(0);
     expect(result.stdout).toContain("git version");
+  });
+
+  it.skipIf(process.platform === "win32")(
+    "settles a normal exit even when a descendant holds the pipes",
+    async () => {
+      // Regression: after a NORMAL exit (signal null, child not killed) the
+      // spawn timeout is already cleared, so a lingering grandchild holding
+      // stdout/stderr kept `close` from ever firing and wedged the watcher.
+      const started = Date.now();
+      const result = await run(["sh", "-c", "(sleep 5) & exit 0"], 60_000);
+      expect(result.code).toBe(0);
+      expect(Date.now() - started).toBeLessThan(3000);
+    },
+    10_000
+  );
+});
+
+describe("fast-path head pinning", () => {
+  it("rejects fast-path checks when the PR head moved past the expected head", async () => {
+    // `gh pr checks` has no commit oid: without this pin a push between the
+    // facts read and the checks read paired old facts with new-head checks.
+    const reader = fakeReader({
+      fastPath: { kind: "checks", checks: [passingCheck("ci")] },
+      facts: { headRefOid: "new-head" },
+    });
+    await expect(
+      resolveChecks(reader, context, "expected-head")
+    ).rejects.toBeInstanceOf(WatcherQueryError);
+    expect(reader.calls).toEqual(["checksFastPath", "pullRequest"]);
+  });
+
+  it("returns fast-path checks when the head still matches", async () => {
+    const reader = fakeReader({
+      fastPath: { kind: "checks", checks: [passingCheck("ci")] },
+      facts: { headRefOid: "expected-head" },
+    });
+    const read = await resolveChecks(reader, context, "expected-head");
+    expect(read.source).toBe("gh-pr-checks");
+    expect(reader.calls).toEqual(["checksFastPath", "pullRequest"]);
+  });
+
+  it("does not re-read the head when no expected head is known", async () => {
+    const reader = fakeReader({
+      fastPath: { kind: "checks", checks: [passingCheck("ci")] },
+    });
+    await resolveChecks(reader, context, null);
+    expect(reader.calls).toEqual(["checksFastPath"]);
+  });
+
+  it("pins before the CodeRabbit augmentation branch too", async () => {
+    // The augmentation branch keeps non-CodeRabbit fast entries, so a rollup
+    // that passes its own pin could still pair them with an intervening head.
+    const reader = fakeReader({
+      fastPath: {
+        kind: "checks",
+        checks: [passingCheck("ci"), passingCheck("CodeRabbit")],
+      },
+      facts: { headRefOid: "new-head" },
+      rollupPages: [
+        { checks: [passingCheck("CodeRabbit")], endCursor: null, headOid: "expected-head" },
+      ],
+    });
+    await expect(
+      resolveChecks(reader, context, "expected-head")
+    ).rejects.toBeInstanceOf(WatcherQueryError);
+    expect(reader.calls).toEqual(["checksFastPath", "pullRequest"]);
   });
 });
