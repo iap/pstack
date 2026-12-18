@@ -45,7 +45,7 @@ ATTRS_SOURCE = SCRIPT_DIR / "assets" / "dist.gitattributes"
 # Reuse the single definition of "this file is text" so the checkout
 # check and the build-time encoding gate agree on the file set.
 sys.path.insert(0, str(SCRIPT_DIR))
-from validate import TEXT_EXTS  # noqa: E402
+from validate import TEXT_EXTS, ZIP_PACKAGE_ROOTS  # noqa: E402
 from validate import TEXT_NAMES as _VALIDATE_TEXT_NAMES  # noqa: E402
 
 TEXT_NAMES = {ATTRS_NAME, *_VALIDATE_TEXT_NAMES}
@@ -95,14 +95,7 @@ def is_text_file(staged: Path, rel: str) -> bool:
         return True
     return b"\x00" not in data
 
-SOURCE_TREE_PATHS = (
-    "plugin.json",
-    "skills",
-    "config",
-    "assets",
-    "README.md",
-    "LICENSE",
-)
+SOURCE_TREE_PATHS = tuple(sorted(ZIP_PACKAGE_ROOTS))
 
 
 def stage_tree(package: Path, dest: Path, *, source_tree: bool = False) -> None:

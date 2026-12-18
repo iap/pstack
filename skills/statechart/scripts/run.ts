@@ -1,5 +1,5 @@
 import { Buffer } from "node:buffer";
-import { type ChildProcess, execFile, type ExecFileException, spawn } from "node:child_process";
+import { type ChildProcess, execFile, spawn } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
@@ -9,6 +9,14 @@ import { boundRun, chartRun, configText } from "./backends/cfg.ts";
 import { plainText } from "./backends/plain-text.ts";
 import { readConfig } from "./frontends/config.ts";
 import { parseDot, splitLines } from "./frontends/dot.ts";
+import {
+  DEFAULT_RUN_TIMEOUT_MS,
+  DEFAULT_TOOL_TIMEOUT_MS,
+  envTimeoutMs,
+  KILL_GRACE_MS,
+  killGroup,
+  timeoutError,
+} from "./kill.ts";
 import { readCounterexample, readMarks } from "./frontends/marks.ts";
 import { readMessages } from "./frontends/messages.ts";
 import { initialOnlyProperties, readChecks, readSany, readSpec } from "./frontends/spec.ts";
@@ -74,23 +82,64 @@ type ChildResult = {
   status: number | null;
   stdout: string;
   stderr: string;
-  error: ExecFileException | undefined;
+  error: Error | undefined;
 };
 
-const runChild = (file: string, args: string[], options: { cwd: string; env: NodeJS.ProcessEnv }) =>
+const toolTimeoutMs = () => envTimeoutMs("STATECHART_TOOL_TIMEOUT_MS", DEFAULT_TOOL_TIMEOUT_MS);
+const tlcTimeoutMs = () => envTimeoutMs("STATECHART_TLC_TIMEOUT_MS", DEFAULT_RUN_TIMEOUT_MS);
+
+type RunChildOptions = {
+  cwd: string;
+  env: NodeJS.ProcessEnv;
+  timeoutMs?: number;
+};
+
+const runChild = (file: string, args: string[], options: RunChildOptions) =>
   new Promise<ChildResult>((resolve) => {
-    execFile(
+    const { timeoutMs = toolTimeoutMs(), ...spawnOptions } = options;
+    let settled = false;
+    let timedOut = false;
+    let timer: NodeJS.Timeout | undefined;
+    let fallback: NodeJS.Timeout | undefined;
+    const finish = (result: ChildResult) => {
+      if (settled) return;
+      settled = true;
+      if (timer) clearTimeout(timer);
+      if (fallback) clearTimeout(fallback);
+      resolve(result);
+    };
+    const timeout = () => timeoutError(file, args, timeoutMs);
+    const child = execFile(
       file,
       args,
-      { encoding: "utf8", maxBuffer: 1 << 30, windowsHide: true, ...options },
-      (error, stdout, stderr) =>
-        resolve({
+      { encoding: "utf8", maxBuffer: 1 << 30, windowsHide: true, ...spawnOptions },
+      (error, stdout, stderr) => {
+        if (timedOut) {
+          finish({ status: null, stdout, stderr, error: timeout() });
+          return;
+        }
+        finish({
           status: error ? (typeof error.code === "number" ? error.code : null) : 0,
           stdout,
           stderr,
           error: typeof error?.code === "string" ? error : undefined,
-        }),
+        });
+      },
     );
+    if (child.pid !== undefined) {
+      timer = setTimeout(() => {
+        timedOut = true;
+        const settleTimeout = () =>
+          finish({ status: null, stdout: "", stderr: "", error: timeout() });
+        // Settle only after the process tree is gone (killGroup can wait on
+        // taskkill), with a fallback that covers its bounded wait.
+        fallback = setTimeout(settleTimeout, KILL_GRACE_MS);
+        void killGroup(child.pid!).finally(() => {
+          if (fallback !== undefined) clearTimeout(fallback);
+          settleTimeout();
+        });
+      }, timeoutMs);
+    }
   });
 
 export const messageOf = (error: unknown) =>
@@ -159,36 +208,65 @@ type FileResult = {
   error: Error | undefined;
 };
 
-const runToFiles = (
-  file: string,
-  args: string[],
-  { out, ...options }: { out: string; cwd: string; env: NodeJS.ProcessEnv },
-) =>
+type RunToFilesOptions = {
+  out: string;
+  cwd: string;
+  env: NodeJS.ProcessEnv;
+  timeoutMs?: number;
+};
+
+const runToFiles = (file: string, args: string[], options: RunToFilesOptions) =>
   new Promise<FileResult>((resolve) => {
+    const { out, timeoutMs = tlcTimeoutMs(), ...spawnOptions } = options;
     const files = [`${out}.stdout`, `${out}.stderr`];
     const fds: number[] = [];
     for (const f of files) fds.push(fs.openSync(f, "w"));
     let child: ChildProcess;
     try {
-      child = spawn(file, args, { ...options, stdio: ["ignore", ...fds], windowsHide: true });
+      child = spawn(file, args, {
+        ...spawnOptions,
+        stdio: ["ignore", ...fds],
+        windowsHide: true,
+      });
     } finally {
       for (const fd of fds) fs.closeSync(fd);
     }
     let error: Error | undefined;
-    const settle = (code: number | null) =>
+    let expired = false;
+    let settled = false;
+    let timer: NodeJS.Timeout | undefined;
+    let fallback: NodeJS.Timeout | undefined;
+    const timeout = () => timeoutError(file, args, timeoutMs);
+    const settle = (code: number | null) => {
+      if (settled) return;
+      settled = true;
+      if (timer) clearTimeout(timer);
+      if (fallback) clearTimeout(fallback);
       resolve({
         status: error ? null : code,
         stdout: files[0],
         output: joined(files),
         error,
       });
+    };
     child.on("error", (e) => {
-      error = e;
+      if (!expired) error = e;
       if (child.pid === undefined) settle(null);
     });
     child.on("close", (code) => {
       if (child.pid !== undefined) settle(code);
     });
+    if (child.pid !== undefined) {
+      timer = setTimeout(() => {
+        expired = true;
+        error = timeout();
+        fallback = setTimeout(() => settle(null), KILL_GRACE_MS);
+        void killGroup(child.pid!).finally(() => {
+          if (fallback !== undefined) clearTimeout(fallback);
+          settle(null);
+        });
+      }, timeoutMs);
+    }
   });
 
 async function findTlc(cwd: string) {
@@ -309,6 +387,7 @@ export async function check(specFile: string, configFile: string): Promise<Check
         {
           cwd: dir,
           out: path.join(dir, name),
+          timeoutMs: main === "tlc2.TLC" ? tlcTimeoutMs() : toolTimeoutMs(),
           env: process.platform === "darwin" ? process.env : { ...process.env, LC_ALL: "C.UTF-8" },
         },
       );

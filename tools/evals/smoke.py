@@ -149,19 +149,25 @@ def check_plugin_doctor(root: Path, hermes: str) -> dict:
     name, tier = "plugin_doctor", "deterministic"
     try:
         with tempfile.TemporaryDirectory(prefix="pstack-smoke-doctor-", ignore_cleanup_errors=True) as tmp:
-            staged = stage_package_copy(root, Path(tmp) / "pkg")
-            proc = subprocess.run(
-                [hermes, "plugins", "doctor", str(staged), "--ci"],
-                cwd=root, capture_output=True, text=True,
-                encoding="utf-8", errors="replace", timeout=180,
-            )
-    except (OSError, subprocess.TimeoutExpired) as exc:
-        return result(name, tier, "fail", f"could not run doctor: {exc}")
+            try:
+                staged = stage_package_copy(root, Path(tmp) / "pkg")
+            except Exception as exc:
+                # stage_package_copy refuses unsafe trees (escaping/absolute
+                # links, junctions, dest inside source) and any other staging
+                # failure must become a failed check with a record, not a
+                # crash that skips remaining checks and the --json-out summary.
+                return result(name, tier, "fail", f"staging refused: {exc}")
+            try:
+                proc = subprocess.run(
+                    [hermes, "plugins", "doctor", str(staged), "--ci"],
+                    cwd=root, capture_output=True, text=True,
+                    encoding="utf-8", errors="replace", timeout=180,
+                )
+            except (OSError, subprocess.TimeoutExpired) as exc:
+                # The harness could not run hermes: an error, not a verdict
+                # about the package (same rule as command_check).
+                return result(name, tier, "error", f"could not run doctor: {exc}")
     except Exception as exc:
-        # stage_package_copy refuses unsafe trees (escaping/absolute links,
-        # junctions, dest inside source) and any other staging failure must
-        # likewise become a failed check with a record, not a crash that
-        # skips the remaining checks and the --json-out summary.
         return result(name, tier, "fail", f"staging refused: {exc}")
     lines = [line.strip() for line in (proc.stdout or "").splitlines() if line.strip()]
     interesting = next(

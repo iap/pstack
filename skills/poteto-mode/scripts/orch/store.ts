@@ -10,11 +10,10 @@ import {
   readdir,
   rename,
   rm,
-  stat,
-  unlink,
   writeFile,
 } from "node:fs/promises";
 import { basename, dirname, join, resolve } from "node:path";
+import { hostEnv } from "../host-env.ts";
 
 const UNIT_HEADER = "id\ttrack\tstate\tbranch\tpr\tsha\tbrief";
 const LEDGER_HEADER = "pr\tsha\tverdict\tevidence\tverifier\tts";
@@ -395,6 +394,7 @@ function holderIsDead(holder: string): boolean {
 // fully-written lock atomically, so they can never leave an empty one.
 const EMPTY_HOLDER_GRACE_MS = 10_000;
 const TAKEOVER_ATTEMPTS = 3;
+const LOCK_GONE_RETRIES = 5;
 const RESTORE_TIMEOUT_MS = 5_000;
 
 async function acquireLock(
@@ -403,14 +403,63 @@ async function acquireLock(
 ): Promise<() => Promise<void>> {
   const path = join(store, LOCK_FILE);
   const pid = String(process.pid);
+
+  interface LockInstance {
+    readonly holder: string;
+    readonly ino: number;
+    readonly mtimeMs: number;
+  }
+
+  const readLockInstance = async (
+    lockPath: string
+  ): Promise<LockInstance | null> => {
+    const handle = await open(lockPath, "r").catch((error: unknown) => {
+      if (errorCode(error) === "ENOENT") {
+        return null;
+      }
+      throw new UserError(
+        `store lock at ${lockPath} could not be read: ${errorMessage(error)}`
+      );
+    });
+    if (handle === null) {
+      return null;
+    }
+    try {
+      const holder =
+        (await handle.readFile({ encoding: "utf8" })).trim() || "unknown";
+      const info = await handle.stat();
+      return { holder, ino: Number(info.ino), mtimeMs: info.mtimeMs };
+    } catch (error) {
+      throw new UserError(
+        `store lock at ${lockPath} could not be read: ${errorMessage(error)}`
+      );
+    } finally {
+      await handle.close().catch(() => {});
+    }
+  };
+
   // Publish a fully-written lock atomically: the lock path only ever holds
   // complete content (link is exclusive and never exposes a partial file),
   // and the uniquely-named staging file is the only thing cleanup touches.
-  const create = async (): Promise<void> => {
+  const create = async (): Promise<LockInstance> => {
     const staged = `${path}.${pid}.${randomUUID()}.tmp`;
     try {
-      await writeFile(staged, `${pid}\n`, { flag: "wx" });
+      const instance = await (async (): Promise<LockInstance> => {
+        const handle = await open(staged, "wx");
+        try {
+          await handle.writeFile(`${pid}\n`, "utf8");
+          const info = await handle.stat();
+          return {
+            holder: pid,
+            ino: Number(info.ino),
+            mtimeMs: info.mtimeMs,
+          };
+        } finally {
+          await handle.close().catch(() => {});
+        }
+      })();
       await link(staged, path);
+      return instance;
     } finally {
       // Best effort: once link published the lock, a staging-cleanup
       // failure must not reject the acquisition (the caller would hold a
@@ -420,28 +469,22 @@ async function acquireLock(
     }
   };
 
-  interface LockInstance {
-    readonly holder: string;
-    readonly ino?: number;
-    readonly mtimeMs?: number;
-  }
-
-  const lockState = async (): Promise<LockInstance & { stale: boolean }> => {
-    let holder = "unknown";
-    let ino: number;
-    let mtimeMs: number;
-    try {
-      holder = (await readFile(path, "utf8")).trim() || "unknown";
-      const info = await stat(path);
-      ino = Number(info.ino);
-      mtimeMs = info.mtimeMs;
-    } catch {
-      return { holder, stale: false };
+  const lockState = async (): Promise<
+    | { readonly kind: "gone" }
+    | ({
+        readonly kind: "held";
+        readonly stale: boolean;
+      } & LockInstance)
+  > => {
+    const instance = await readLockInstance(path);
+    if (instance === null) {
+      return { kind: "gone" };
     }
     const stale =
-      holderIsDead(holder) ||
-      (holder === "unknown" && Date.now() - mtimeMs > EMPTY_HOLDER_GRACE_MS);
-    return { holder, stale, ino, mtimeMs };
+      holderIsDead(instance.holder) ||
+      (instance.holder === "unknown" &&
+        Date.now() - instance.mtimeMs > EMPTY_HOLDER_GRACE_MS);
+    return { kind: "held", ...instance, stale };
   };
 
   // Takes over only the lock *instance* judged stale/stolen: the file is
@@ -462,25 +505,22 @@ async function acquireLock(
       }
       throw error;
     }
-    let parkedHolder = "unknown";
-    let parkedIno: number | undefined;
-    let parkedMtime: number | undefined;
+    let parkedInstance: LockInstance | null = null;
     try {
-      parkedHolder = (await readFile(parked, "utf8")).trim() || "unknown";
-      const parkedInfo = await stat(parked);
-      parkedIno = Number(parkedInfo.ino);
-      parkedMtime = parkedInfo.mtimeMs;
+      parkedInstance = await readLockInstance(parked);
     } catch {
-      parkedHolder = "unknown";
+      parkedInstance = null;
     }
     const sameInstance =
-      parkedHolder === expected.holder &&
-      (expected.ino === undefined || parkedIno === expected.ino) &&
-      (expected.mtimeMs === undefined || parkedMtime === expected.mtimeMs);
+      parkedInstance !== null &&
+      parkedInstance.holder === expected.holder &&
+      parkedInstance.ino === expected.ino &&
+      parkedInstance.mtimeMs === expected.mtimeMs;
     if (sameInstance) {
       await rm(parked, { force: true });
       return "done";
     }
+    const parkedHolder = parkedInstance?.holder ?? "unknown";
     const deadline = Date.now() + RESTORE_TIMEOUT_MS;
     for (;;) {
       try {
@@ -499,36 +539,101 @@ async function acquireLock(
     throw new UserError(`store lock held by pid ${parkedHolder}`);
   };
 
-  for (let attempt = 0; ; attempt += 1) {
-    try {
-      await create();
-      break;
-    } catch (error) {
-      if (errorCode(error) !== "EEXIST") {
-        throw error;
-      }
-      const state = await lockState();
-      if ((state.stale || options.force) && attempt < TAKEOVER_ATTEMPTS) {
-        if (state.stale) {
-          options.onStaleLock?.(state.holder);
-        } else {
-          options.onLockStolen?.(state.holder);
+  const acquire = async (): Promise<LockInstance> => {
+    let goneRetries = 0;
+    let takeoverAttempts = 0;
+    for (;;) {
+      try {
+        return await create();
+      } catch (error) {
+        if (errorCode(error) !== "EEXIST") {
+          throw error;
         }
-        await takeOver(state);
-        continue;
+        const state = await lockState();
+        if (state.kind === "gone") {
+          if (goneRetries >= LOCK_GONE_RETRIES) {
+            throw new UserError(
+              `store lock at ${path} vanished during acquisition after ${LOCK_GONE_RETRIES} retries`
+            );
+          }
+          goneRetries += 1;
+          continue;
+        }
+        if (state.stale || options.force) {
+          if (takeoverAttempts >= TAKEOVER_ATTEMPTS) {
+            throw new UserError(`store lock held by pid ${state.holder}`);
+          }
+          takeoverAttempts += 1;
+          if (state.stale) {
+            options.onStaleLock?.(state.holder);
+          } else {
+            options.onLockStolen?.(state.holder);
+          }
+          await takeOver(state);
+          continue;
+        }
+        throw new UserError(`store lock held by pid ${state.holder}`);
       }
-      throw new UserError(`store lock held by pid ${state.holder}`);
     }
-  }
+  };
+
+  const acquired = await acquire();
+
+  const isAcquiredInstance = (instance: LockInstance | null): boolean =>
+    instance !== null &&
+    instance.holder === acquired.holder &&
+    instance.ino === acquired.ino &&
+    instance.mtimeMs === acquired.mtimeMs;
 
   return async (): Promise<void> => {
+    // Never park a lock we do not own. A --force takeover may have replaced
+    // it; renaming first would leave the path free for a third writer to run
+    // alongside the new holder, and restoring the lock afterward cannot undo
+    // those overlapping writes. If the identity no longer matches, release is
+    // a no-op and the current holder releases its own lock.
+    let current: LockInstance | null = null;
     try {
-      if ((await readFile(path, "utf8")).trim() === pid) {
-        await unlink(path);
-      }
+      current = await readLockInstance(path);
+    } catch {
+      return;
+    }
+    if (!isAcquiredInstance(current)) {
+      return;
+    }
+    const parked = `${path}.release.${pid}.${randomUUID()}`;
+    try {
+      await rename(path, parked);
     } catch (error) {
-      if (errorCode(error) !== "ENOENT") {
-        throw error;
+      if (errorCode(error) === "ENOENT") {
+        return;
+      }
+      throw error;
+    }
+    // Re-verify the parked file: a takeover between the check above and the
+    // rename is the only remaining window, and it gets the lock restored.
+    let sameInstance = false;
+    try {
+      sameInstance = isAcquiredInstance(await readLockInstance(parked));
+    } catch {
+      sameInstance = false;
+    }
+    if (sameInstance) {
+      await rm(parked, { force: true });
+      return;
+    }
+    const deadline = Date.now() + RESTORE_TIMEOUT_MS;
+    for (;;) {
+      try {
+        await link(parked, path);
+        await rm(parked, { force: true });
+        return;
+      } catch (error) {
+        if (errorCode(error) !== "EEXIST" || Date.now() > deadline) {
+          throw new UserError(
+            `store lock at ${path} was replaced during release; the displaced lock could not be restored (kept at ${basename(parked)})`
+          );
+        }
+        await new Promise((resolve) => setTimeout(resolve, 10));
       }
     }
   };
@@ -651,15 +756,13 @@ function pointerCells(pointer: InboxPointer): readonly string[] {
 
 async function readPointers(
   directory: string
-): Promise<readonly InboxPointer[]> {
+): Promise<readonly InboxPointer[] | null> {
   let entries: Dirent[];
   try {
     entries = await readdir(directory, { withFileTypes: true });
   } catch (error) {
     if (errorCode(error) === "ENOENT") {
-      throw new UserError(
-        `store is not initialized at ${dirname(directory)}; run orch init`
-      );
+      return null;
     }
     throw error;
   }
@@ -684,6 +787,52 @@ async function readPointers(
     });
   }
   return result;
+}
+
+async function ensureInbox(store: string): Promise<string> {
+  await requiredFile(join(store, "units.tsv"));
+  const inbox = join(store, "inbox");
+  const entries = await readdir(store, { withFileTypes: true });
+  const drains = entries
+    .filter(
+      (entry) => entry.isDirectory() && entry.name.startsWith(".inbox-drain-")
+    )
+    .map((entry) => entry.name)
+    .sort();
+  const drain = drains.length === 1 ? join(store, drains[0] ?? "") : null;
+  if (drains.length > 1) {
+    throw new UserError(
+      `store has multiple leftover inbox drains (${drains.join(", ")}); refusing to recover one`
+    );
+  }
+  if (!(await exists(inbox))) {
+    if (drain !== null) {
+      await rename(drain, inbox);
+      return inbox;
+    }
+    await mkdir(inbox);
+    return inbox;
+  }
+  if (drain !== null) {
+    // A crash after drain() recreated inbox/ but before it removed the parked
+    // directory leaves both behind: merge the parked pointers back so they
+    // are not skipped forever. A pointer already moved is left alone.
+    for (const name of await readdir(drain)) {
+      const target = join(inbox, name);
+      if (await exists(target)) {
+        continue;
+      }
+      try {
+        await rename(join(drain, name), target);
+      } catch (error) {
+        if (errorCode(error) !== "ENOENT") {
+          throw error;
+        }
+      }
+    }
+    await rm(drain, { recursive: true, force: true });
+  }
+  return inbox;
 }
 
 function renderGates(rows: readonly Gate[]): string {
@@ -1159,7 +1308,7 @@ function githubPullRequests(repo: string): readonly GithubPr[] {
       {
         cwd: repo,
         encoding: "utf8",
-        env: { ...process.env, NO_COLOR: "1" },
+        env: hostEnv({ NO_COLOR: "1" }),
         stdio: ["ignore", "pipe", "pipe"],
         timeout: COMMAND_TIMEOUT_MS,
         killSignal: "SIGKILL",
@@ -1198,7 +1347,7 @@ function githubPullRequestByNumber(
       {
         cwd: repo,
         encoding: "utf8",
-        env: { ...process.env, NO_COLOR: "1" },
+        env: hostEnv({ NO_COLOR: "1" }),
         stdio: ["ignore", "pipe", "pipe"],
         timeout: COMMAND_TIMEOUT_MS,
         killSignal: "SIGKILL",
@@ -1314,6 +1463,11 @@ function githubFrontier(
       }
       current = children[0];
     }
+    if (ordered.length !== members.length) {
+      throw new UserError(
+        `github stack discovery found a cycle or disconnected PR component (${ordered.length} of ${members.length} PRs ordered)`
+      );
+    }
     return ordered;
   };
   if (pin !== undefined) {
@@ -1354,43 +1508,100 @@ function githubFrontier(
   return linearize([...chain.values()]);
 }
 
+function gitFailureDetail(error: unknown): string {
+  if (!isRecord(error)) {
+    return errorMessage(error);
+  }
+  const parts: string[] = [];
+  if (typeof error.status === "number") {
+    parts.push(`exit ${error.status}`);
+  }
+  if (typeof error.signal === "string") {
+    parts.push(`signal ${error.signal}`);
+  }
+  if (typeof error.code === "string") {
+    parts.push(error.code);
+  }
+  if (typeof error.stderr === "string" && error.stderr.trim().length > 0) {
+    parts.push(error.stderr.trim().split(/\r?\n/)[0] ?? "");
+  }
+  return parts.length === 0
+    ? errorMessage(error)
+    : `${parts.join(", ")}: ${errorMessage(error)}`;
+}
+
+function isNotAncestorExit(error: unknown): boolean {
+  return (
+    isRecord(error) &&
+    error.status === 1 &&
+    (error.signal === null || error.signal === undefined) &&
+    (error.code === undefined || error.code === null)
+  );
+}
+
 export function localFrontier(repo: string): readonly FrontierPr[] {
-  let currentBranch: string;
+  const runGit = (args: string[]): string =>
+    execFileSync("git", args, {
+      cwd: repo,
+      encoding: "utf8",
+      env: hostEnv({ NO_COLOR: "1" }),
+      stdio: ["ignore", "pipe", "pipe"],
+      timeout: COMMAND_TIMEOUT_MS,
+      killSignal: "SIGKILL",
+    });
+
+  // Full refs only: a short name is ambiguous when a local branch is named
+  // like a remote-tracking ref (a local `origin/main` prints as
+  // `heads/origin/main`), and `refs/heads/<short>` would then be a bad ref.
+  let currentRef: string;
   try {
-    currentBranch = execFileSync(
-      "git",
-      ["rev-parse", "--abbrev-ref", "HEAD"],
-      { cwd: repo, encoding: "utf8", env: { ...process.env, NO_COLOR: "1" }, stdio: ["ignore", "pipe", "pipe"], timeout: COMMAND_TIMEOUT_MS, killSignal: "SIGKILL" }
-    ).trim();
+    currentRef = runGit(["symbolic-ref", "--quiet", "HEAD"]).trim();
   } catch (error) {
-    throw new UserError(`git rev-parse HEAD failed: ${errorMessage(error)}`);
+    if (isNotAncestorExit(error)) {
+      currentRef = ""; // detached HEAD: no branch owns the checkout
+    } else {
+      throw new UserError(
+        `git symbolic-ref HEAD failed: ${gitFailureDetail(error)}`
+      );
+    }
   }
 
-  let allBranches: string[];
+  let allBranchRefs: string[];
   try {
-    allBranches = execFileSync(
-      "git",
-      ["branch", "--format=%(refname:short)"],
-      { cwd: repo, encoding: "utf8", env: { ...process.env, NO_COLOR: "1" }, stdio: ["ignore", "pipe", "pipe"], timeout: COMMAND_TIMEOUT_MS, killSignal: "SIGKILL" }
-    )
+    allBranchRefs = runGit(["for-each-ref", "--format=%(refname)", "refs/heads/"])
       .split("\n")
       .map((b) => b.trim())
       .filter((b) => b.length > 0);
   } catch (error) {
-    throw new UserError(`git branch listing failed: ${errorMessage(error)}`);
+    throw new UserError(
+      `git for-each-ref refs/heads/ failed: ${gitFailureDetail(error)}`
+    );
   }
+  const displayName = (ref: string): string => ref.replace(/^refs\/heads\//, "");
+
+  const isAncestor = (ancestor: string, descendant: string): boolean => {
+    const args = ["merge-base", "--is-ancestor", ancestor, descendant];
+    try {
+      runGit(args);
+      return true;
+    } catch (error) {
+      if (isNotAncestorExit(error)) {
+        return false;
+      }
+      throw new UserError(
+        `git ${args.join(" ")} failed: ${gitFailureDetail(error)}`
+      );
+    }
+  };
 
   const stackBranches: string[] = [];
-  for (const branch of allBranches) {
-    if (branch === currentBranch) { stackBranches.push(branch); continue; }
-    try {
-      execFileSync("git", ["merge-base", "--is-ancestor", `refs/heads/${branch}`, "HEAD"], { cwd: repo, encoding: "utf8", env: { ...process.env, NO_COLOR: "1" }, stdio: ["ignore", "pipe", "pipe"], timeout: COMMAND_TIMEOUT_MS, killSignal: "SIGKILL" });
-      stackBranches.push(branch);
-    } catch {
-      try {
-        execFileSync("git", ["merge-base", "--is-ancestor", "HEAD", `refs/heads/${branch}`], { cwd: repo, encoding: "utf8", env: { ...process.env, NO_COLOR: "1" }, stdio: ["ignore", "pipe", "pipe"], timeout: COMMAND_TIMEOUT_MS, killSignal: "SIGKILL" });
-        stackBranches.push(branch);
-      } catch { /* unrelated */ }
+  for (const ref of allBranchRefs) {
+    if (ref === currentRef) {
+      stackBranches.push(ref);
+      continue;
+    }
+    if (isAncestor(ref, "HEAD") || isAncestor("HEAD", ref)) {
+      stackBranches.push(ref);
     }
   }
 
@@ -1402,18 +1613,16 @@ export function localFrontier(repo: string): readonly FrontierPr[] {
   for (const branch of stackBranches) {
     let count: number;
     try {
-      count = Number(
-        execFileSync(
-          "git",
-          ["rev-list", "--count", `refs/heads/${branch}`],
-          { cwd: repo, encoding: "utf8", env: { ...process.env, NO_COLOR: "1" }, stdio: ["ignore", "pipe", "pipe"], timeout: COMMAND_TIMEOUT_MS, killSignal: "SIGKILL" }
-        ).trim()
-      );
+      count = Number(runGit(["rev-list", "--count", branch]).trim());
     } catch (error) {
-      throw new UserError(`git rev-list --count ${branch} failed: ${errorMessage(error)}`);
+      throw new UserError(
+        `git rev-list --count ${branch} failed: ${gitFailureDetail(error)}`
+      );
     }
     if (!Number.isSafeInteger(count) || count < 1) {
-      throw new UserError(`git rev-list --count ${branch} returned an invalid count: ${count}`);
+      throw new UserError(
+        `git rev-list --count ${branch} returned an invalid count: ${count}`
+      );
     }
     depth.set(branch, count);
   }
@@ -1427,9 +1636,13 @@ export function localFrontier(repo: string): readonly FrontierPr[] {
   const result: FrontierPr[] = [];
   for (const branch of stackBranches) {
     try {
-      const sha = execFileSync("git", ["rev-parse", `refs/heads/${branch}`], { cwd: repo, encoding: "utf8", env: { ...process.env, NO_COLOR: "1" }, stdio: ["ignore", "pipe", "pipe"], timeout: COMMAND_TIMEOUT_MS, killSignal: "SIGKILL" }).trim();
-      result.push({ pr: 0, branches: branch, sha, state: "OPEN" });
-    } catch (error) { /* skip */ }
+      const sha = runGit(["rev-parse", branch]).trim();
+      result.push({ pr: 0, branches: displayName(branch), sha, state: "OPEN" });
+    } catch (error) {
+      throw new UserError(
+        `git rev-parse ${branch} failed: ${gitFailureDetail(error)}`
+      );
+    }
   }
   if (result.length === 0) {
     throw new UserError("local stack discovery found no branches in the current stack");
@@ -1681,12 +1894,7 @@ export function openStore(
               ? ""
               : requiredCell(params.report, "report"),
         };
-        const inbox = join(store, "inbox");
-        if (!(await exists(inbox))) {
-          throw new UserError(
-            `store is not initialized at ${store}; run orch init`
-          );
-        }
+        const inbox = await ensureInbox(store);
         const timestamp = pointer.ts.replace(/[:.]/g, "-");
         const filename = `${timestamp}-${process.pid}-${randomUUID()}.tsv`;
         const contents = `${pointerCells(pointer).map(cleanCell).join("\t")}\n`;
@@ -1695,8 +1903,8 @@ export function openStore(
       },
       drain: async () => {
         await beginWrite();
-        const inbox = join(store, "inbox");
-        const rows = await readPointers(inbox);
+        const inbox = await ensureInbox(store);
+        const rows = (await readPointers(inbox)) ?? [];
         const drained = join(
           store,
           `.inbox-drain-${process.pid}-${randomUUID()}`
@@ -1713,11 +1921,15 @@ export function openStore(
       },
       peek: async () => {
         ensureOpen();
-        return readPointers(join(store, "inbox"));
+        // An uninitialized store is an error, not an empty inbox; only a
+        // missing inbox directory in an initialized store reads as empty.
+        await requiredFile(join(store, "units.tsv"));
+        return (await readPointers(join(store, "inbox"))) ?? [];
       },
       count: async () => {
         ensureOpen();
-        return (await readPointers(join(store, "inbox"))).length;
+        await requiredFile(join(store, "units.tsv"));
+        return ((await readPointers(join(store, "inbox"))) ?? []).length;
       },
     },
     gates: {

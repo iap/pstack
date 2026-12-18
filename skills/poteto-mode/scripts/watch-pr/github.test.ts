@@ -2,6 +2,7 @@ import { describe, expect, it } from "bun:test";
 import { mkdir, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { delimiter, join } from "node:path";
+import { HOST_ENV_SCRUB_KEYS } from "../host-env.ts";
 import {
   ChecksUnavailable,
   GhGitHubReader,
@@ -23,6 +24,7 @@ import {
   passingCheck,
   pendingCheck,
 } from "./fakes.test-helper.ts";
+import { latestRun } from "./checks-order.ts";
 import { parsePrNumber } from "./types.ts";
 
 const context = {
@@ -640,6 +642,42 @@ describe("fast-path CodeRabbit augmentation from the GraphQL rollup", () => {
         }),
       ])
     ).toContain("second");
+  });
+
+  it("orders runs by id, then startedAt, then rollup order", () => {
+    const node = (extra: Record<string, unknown>) => {
+      const mapped = mapRollupNode({
+        __typename: "CheckRun",
+        name: "CodeRabbit",
+        status: "COMPLETED",
+        conclusion: "SUCCESS",
+        title: "run",
+        checkSuite: { app: { slug: "coderabbitai" } },
+        ...extra,
+      });
+      if (mapped === null) throw new Error("expected a rollup check");
+      return mapped;
+    };
+    // One total order: a missing databaseId sorts below every real id, so
+    // startedAt only decides between runs that already tie on the id.
+    const order = [
+      node({ databaseId: 99, startedAt: "2026-01-01T00:01:00Z", title: "older-with-id" }),
+      node({ startedAt: "2026-01-01T00:09:00Z", title: "newer-without-id" }),
+      node({ databaseId: 99, startedAt: "2026-01-01T00:05:00Z", title: "same-id-middle" }),
+      node({ databaseId: 99, startedAt: "2026-01-01T00:09:00Z", title: "same-id-latest" }),
+    ];
+    const permutations = [
+      [0, 1, 2, 3],
+      [3, 2, 1, 0],
+      [1, 3, 0, 2],
+      [2, 0, 3, 1],
+    ];
+    for (const permutation of permutations) {
+      expect(latestRun(permutation.map((index) => order[index]!))?.check).toBe(
+        order[3]!
+      );
+    }
+    expect(latestRun([order[1]!, order[0]!])?.check).toBe(order[0]!);
   });
 
   it("keeps distinct app-bucket coderabbit identities while dropping superseded same-bucket runs", async () => {
@@ -1283,6 +1321,35 @@ describe("command execution", () => {
     const result = await run(["git", "--version"], 60_000);
     expect(result.code).toBe(0);
     expect(result.stdout).toContain("git version");
+  });
+
+  it("scrubs inherited Git and GH environment overrides from spawned children", async () => {
+    const original = new Map<string, string | undefined>(
+      HOST_ENV_SCRUB_KEYS.map((key) => [key, process.env[key]])
+    );
+    try {
+      for (const key of HOST_ENV_SCRUB_KEYS) {
+        process.env[key] = `/poison/${key}`;
+      }
+      const result = await run([
+        process.execPath,
+        "-e",
+        "process.stdout.write(JSON.stringify(process.env))",
+      ]);
+      expect(result.code).toBe(0);
+      const env = JSON.parse(result.stdout) as Record<string, string>;
+      for (const key of HOST_ENV_SCRUB_KEYS) {
+        expect(env[key]).toBeUndefined();
+      }
+    } finally {
+      for (const [key, value] of original) {
+        if (value === undefined) {
+          delete process.env[key];
+        } else {
+          process.env[key] = value;
+        }
+      }
+    }
   });
 
   it.skipIf(process.platform === "win32")(

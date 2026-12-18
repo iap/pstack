@@ -895,6 +895,52 @@ describe("CodeRabbit cross-identity, provenanceAttempted, and databaseId orderin
     ]);
     expect(classifyPr(cleared).kind).toBe("ready");
   });
+
+  it("sorts a missing databaseId below any real id, then by startedAt", async () => {
+    // One total order (id, startedAt, rollup index): mixing an id compare
+    // with a startedAt fallback was not transitive, so the surviving run
+    // depended on input order.
+    const noIdNeverOutranks = await snapshotWith([
+      passingCheck("ci"),
+      skippedCheck("CodeRabbit", {
+        appSlug: "coderabbitai",
+        startedAt: "2026-01-01T00:01:00Z",
+        databaseId: 99,
+      }),
+      passingCheck("CodeRabbit", {
+        appSlug: "coderabbitai",
+        startedAt: "2026-01-01T00:09:00Z",
+      }),
+    ]);
+    expect(classifyPr(noIdNeverOutranks)).toMatchObject(skippedBlocker);
+    const realIdWins = await snapshotWith([
+      passingCheck("ci"),
+      passingCheck("CodeRabbit", {
+        appSlug: "coderabbitai",
+        startedAt: "2026-01-01T00:01:00Z",
+        databaseId: 99,
+      }),
+      skippedCheck("CodeRabbit", {
+        appSlug: "coderabbitai",
+        startedAt: "2026-01-01T00:09:00Z",
+      }),
+    ]);
+    expect(classifyPr(realIdWins).kind).toBe("ready");
+    const laterStartedAtWinsOnEqualIds = await snapshotWith([
+      passingCheck("ci"),
+      skippedCheck("CodeRabbit", {
+        appSlug: "coderabbitai",
+        startedAt: "2026-01-01T00:01:00Z",
+        databaseId: 99,
+      }),
+      passingCheck("CodeRabbit", {
+        appSlug: "coderabbitai",
+        startedAt: "2026-01-01T00:09:00Z",
+        databaseId: 99,
+      }),
+    ]);
+    expect(classifyPr(laterStartedAtWinsOnEqualIds).kind).toBe("ready");
+  });
 });
 
 describe("CodeRabbit through the real parsers", () => {
