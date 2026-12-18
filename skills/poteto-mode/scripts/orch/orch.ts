@@ -18,7 +18,7 @@ import {
   type Verdict,
 } from "./store.ts";
 
-ensureDependenciesInstalled();
+await ensureDependenciesInstalled();
 const {
   Command: CommanderCommand,
   CommanderError,
