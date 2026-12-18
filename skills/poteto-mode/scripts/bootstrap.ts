@@ -156,6 +156,7 @@ function takeOverStaleLock(
     parkedState.pid === expected.pid &&
     (expected.ino === undefined || parkedState.ino === expected.ino);
   if (sameInstance) {
+    killOrphanedInstaller(parked);
     rmSync(parked, { recursive: true, force: true });
     return true;
   }
@@ -173,6 +174,74 @@ function takeOverStaleLock(
       sleepSync(10);
     }
   }
+}
+
+const INSTALLER_PID_FILE = "installer";
+const INSTALLER_KILL_WAIT_MS = 5_000;
+
+function installerPid(parkedLockDirectory: string): number | undefined {
+  try {
+    const text = readFileSync(
+      join(parkedLockDirectory, INSTALLER_PID_FILE),
+      "utf8"
+    ).trim();
+    const parsed = Number.parseInt(text, 10);
+    if (Number.isSafeInteger(parsed) && parsed > 0 && String(parsed) === text) {
+      return parsed;
+    }
+  } catch {}
+  return undefined;
+}
+
+// Recycled-pid guard: only a process that still looks like the orphaned
+// `bun install --frozen-lockfile` is killed. An unreadable process table
+// fails safe (no kill) - never kill a stranger.
+function isOrphanedInstaller(pid: number): boolean {
+  try {
+    if (process.platform === "win32") {
+      const result = Bun.spawnSync(
+        ["tasklist", "/FI", `PID eq ${pid}`, "/FO", "CSV", "/NH"],
+        { timeout: 10_000 }
+      );
+      if (result.exitCode !== 0) return false;
+      const image = result.stdout.toString().match(/^"([^"]+)"/)?.[1] ?? "";
+      return image.toLowerCase().startsWith("bun");
+    }
+    const result = Bun.spawnSync(["ps", "-p", String(pid), "-o", "command="], {
+      timeout: 10_000,
+    });
+    if (result.exitCode !== 0) return false;
+    const command = result.stdout.toString();
+    return command.includes("install") && command.includes("--frozen-lockfile");
+  } catch {
+    return false;
+  }
+}
+
+// A holder that died mid-install leaves its bun install running. The lock is
+// stale, but taking it over while the orphan still writes node_modules would
+// run two installers at once - terminate the recorded child first.
+function killOrphanedInstaller(parkedLockDirectory: string): void {
+  const pid = installerPid(parkedLockDirectory);
+  if (pid === undefined || pid === process.pid) return;
+  if (!isOrphanedInstaller(pid)) return;
+  try {
+    process.kill(pid, "SIGTERM");
+  } catch {
+    return; // already gone, or not ours to signal
+  }
+  const deadline = Date.now() + INSTALLER_KILL_WAIT_MS;
+  while (Date.now() < deadline) {
+    try {
+      process.kill(pid, 0);
+    } catch {
+      return;
+    }
+    sleepSync(50);
+  }
+  try {
+    process.kill(pid, "SIGKILL");
+  } catch {}
 }
 
 function releaseInstallLock(lockDirectory: string): () => void {
@@ -230,9 +299,9 @@ function acquireInstallLock(lockDirectory: string): () => void {
   }
 }
 
-export function ensureDependenciesInstalled(
+export async function ensureDependenciesInstalled(
   options: EnsureDependenciesOptions = {}
-): void {
+): Promise<void> {
   const keyPath = options.installKeyPath ?? installKeyPath;
   const lockDirectory = `${keyPath}.lock`;
   if (isInstallCurrent(keyPath, currentInstallKey())) return;
@@ -242,25 +311,43 @@ export function ensureDependenciesInstalled(
     const installKey = currentInstallKey();
     if (isInstallCurrent(keyPath, installKey)) return;
 
-    const result = Bun.spawnSync(
+    // Async spawn so the child's pid is recorded in the lock BEFORE it can
+    // outlive us: a holder that dies mid-install leaves an orphan the next
+    // taker must find (killOrphanedInstaller). The pid file lives in the lock
+    // directory, so releasing the lock removes it too.
+    const child = Bun.spawn(
       [process.execPath, "install", "--frozen-lockfile"],
-      { cwd: packageRoot, timeout: INSTALL_TIMEOUT_MS, killSignal: "SIGKILL" }
+      {
+        cwd: packageRoot,
+        stdout: "pipe",
+        stderr: "pipe",
+        timeout: INSTALL_TIMEOUT_MS,
+        killSignal: "SIGKILL",
+      }
     );
-    // Bun spawnSync omits signalCode on success; exitCode is null only when
-    // the child was killed (timeout cap or external signal — indistinguishable,
-    // so report the signal without asserting the deadline elapsed).
-    if (result.exitCode === null) {
-      process.stdout.write(result.stdout);
-      process.stderr.write(result.stderr);
+    writeFileSync(
+      join(lockDirectory, INSTALLER_PID_FILE),
+      `${child.pid}\n`,
+      "utf8"
+    );
+    const exitCode = await child.exited;
+    const stdout = await new Response(child.stdout).text();
+    const stderr = await new Response(child.stderr).text();
+    // signalCode is set only when the child was killed (timeout cap or an
+    // external signal — indistinguishable, so report the signal without
+    // asserting the deadline elapsed).
+    if (child.signalCode !== null && child.signalCode !== undefined) {
+      process.stdout.write(stdout);
+      process.stderr.write(stderr);
       throw new Error(
-        `bun install --frozen-lockfile terminated by signal ${result.signalCode ?? "unknown"} (timeout cap ${INSTALL_TIMEOUT_MS}ms)`
+        `bun install --frozen-lockfile terminated by signal ${child.signalCode} (timeout cap ${INSTALL_TIMEOUT_MS}ms)`
       );
     }
-    if (result.exitCode !== 0) {
-      process.stdout.write(result.stdout);
-      process.stderr.write(result.stderr);
+    if (exitCode !== 0) {
+      process.stdout.write(stdout);
+      process.stderr.write(stderr);
       throw new Error(
-        `bun install --frozen-lockfile exited with status ${result.exitCode}`
+        `bun install --frozen-lockfile exited with status ${exitCode}`
       );
     }
     if (!existsSync(commanderPackagePath)) {
