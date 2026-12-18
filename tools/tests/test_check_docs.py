@@ -917,6 +917,18 @@ def test_vocab_map_flags_a_mutation_after_a_comprehension_target(tmp_path):
     assert any("HERMES_ADAPTATION_BANS" in p for p in problems)
 
 
+def test_vocab_map_accepts_a_mutation_of_a_comprehension_temporary(tmp_path):
+    # The comprehension target shadows the gate name inside the comprehension:
+    # updating it changes only the temporary, so this must stay clean.
+    validate = VOCAB_VALIDATE + (
+        '\ndef sneaky():\n'
+        '    [HERMES_ADAPTATION_BANS.update({"local": "why"}) for HERMES_ADAPTATION_BANS in ({},)]\n'
+    )
+    root = _vocab_tree(tmp_path, validate=validate)
+
+    assert check_docs.check_vocab_map(root) == []
+
+
 def _version_tree(tmp_path, version, changelog):
     import json
 

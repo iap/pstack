@@ -766,6 +766,10 @@ def _vocab_literals(
                 yield node
                 if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
                     continue  # nested scope: its body is not this scope's nodes
+                if isinstance(
+                    node, (ast.ListComp, ast.SetComp, ast.DictComp, ast.GeneratorExp)
+                ):
+                    continue  # comprehension scope: scanned with its own names
                 # Push every child, INCLUDING nested scopes: a def inside an
                 # `if`/`try` block must still be yielded (and walked as its own
                 # scope), or a conditional helper could mutate a gate constant
@@ -840,9 +844,53 @@ def _vocab_literals(
         ) -> set[tuple[str, tuple[str, ...]]]:
             found_mutations: set[tuple[str, tuple[str, ...]]] = set()
 
-            def record(root: str | None) -> None:
-                if root is not None and root in resolved:
-                    found_mutations.add((root, resolved[root]))
+            def record(
+                root: str | None, env: dict[str, tuple[str, ...]] | None = None
+            ) -> None:
+                scope = resolved if env is None else env
+                if root is not None and root in scope:
+                    found_mutations.add((root, scope[root]))
+
+            def _scan_expression(
+                expr: ast.AST, env: dict[str, tuple[str, ...]]
+            ) -> None:
+                comprehensions: list[ast.AST] = []
+                for part in ast.walk(expr):
+                    if isinstance(
+                        part, (ast.ListComp, ast.SetComp, ast.DictComp, ast.GeneratorExp)
+                    ):
+                        comprehensions.append(part)
+                    elif isinstance(part, ast.Call) and isinstance(part.func, ast.Attribute):
+                        root = _root_gate(part.func.value)
+                        if root is not None and part.func.attr not in VOCAB_READ_ONLY_METHODS:
+                            record(root, env)
+                    elif isinstance(part, ast.NamedExpr) and isinstance(part.target, ast.Name):
+                        # A walrus binds in the enclosing scope, not the
+                        # comprehension.
+                        record(part.target.id)
+                for comp in comprehensions:
+                    _scan_comprehension(comp, env)
+
+            def _scan_comprehension(
+                comp: ast.AST, outer_env: dict[str, tuple[str, ...]]
+            ) -> None:
+                # A comprehension has its own name scope: each generator's
+                # target shadows outer names for later clauses and the
+                # element, so a call on the target mutates a temporary, not
+                # the gate.
+                env = dict(outer_env)
+                for generator in comp.generators:  # type: ignore[attr-defined]
+                    _scan_expression(generator.iter, env)
+                    for target in ast.walk(generator.target):
+                        if isinstance(target, ast.Name):
+                            env[target.id] = ("comprehension", target.id)
+                    for condition in generator.ifs:
+                        _scan_expression(condition, env)
+                if isinstance(comp, ast.DictComp):
+                    _scan_expression(comp.key, env)
+                    _scan_expression(comp.value, env)
+                else:
+                    _scan_expression(comp.elt, env)  # type: ignore[attr-defined]
 
             def record_target(target: ast.AST, *, include_name: bool) -> None:
                 if isinstance(target, ast.Name):
@@ -885,6 +933,10 @@ def _vocab_literals(
                     root = _root_gate(child.func.value)
                     if root is not None and child.func.attr not in VOCAB_READ_ONLY_METHODS:
                         record(root)
+                elif isinstance(
+                    child, (ast.ListComp, ast.SetComp, ast.DictComp, ast.GeneratorExp)
+                ):
+                    _scan_comprehension(child, resolved)
             return found_mutations
 
         mutated: set[tuple[str, tuple[str, ...]]] = set()
