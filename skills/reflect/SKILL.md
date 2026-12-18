@@ -49,9 +49,9 @@ Backlog items file to whatever devex / backlog tracker your team uses automatica
 For each approved Accepted item, follow the Routing field exactly:
 
 - Trivial existing-skill edit (a one-line bullet, a tightened sentence, a stale fact corrected): parent does directly.
-- Substantive existing-skill edit (a new section, a new pattern table, more than ~10 lines): follow `playbooks/authoring-a-skill.md` (and the **automate-me** skill) and run its draft / test / iterate loop. `skill_manage` is for local, tap, or forked skills only - never a stock plugin skill.
-- `tune description: <skill path>` (the skill exists but didn't trigger when it should have): run the description pass in `playbooks/authoring-a-skill.md` (local, tap, or forked skills only).
-- `new skill: <kebab-name>`: create it per `playbooks/authoring-a-skill.md` (a local skill, a tap, or a fork - never into a stock plugin). Do not invent the shape ad hoc.
+- Substantive existing-skill edit (a new section, a new pattern table, more than ~10 lines): follow the poteto-mode skill's `playbooks/authoring-a-skill.md` (and the **automate-me** skill) and run its draft / test / iterate loop. `skill_manage` is for local, tap, or forked skills only - never a stock plugin skill.
+- `tune description: <skill path>` (the skill exists but didn't trigger when it should have): run the description pass in the poteto-mode skill's `playbooks/authoring-a-skill.md` (local, tap, or forked skills only).
+- `new skill: <kebab-name>`: create it per the poteto-mode skill's `playbooks/authoring-a-skill.md` (a local skill, a tap, or a fork - never into a stock plugin). Do not invent the shape ad hoc.
 
 If your environment ships a SKILL.md validator, run it on every touched skill before declaring done. Skip this step if it doesn't.
 
