@@ -145,6 +145,10 @@ function takeOverStaleLock(
   ) {
     return false;
   }
+  // Kill the orphan while the stale lock still occupies the path: freeing it
+  // first would let another starter acquire and install beside the orphan
+  // during the bounded kill wait. A concurrent taker's kill is idempotent.
+  killOrphanedInstaller(lockDirectory);
   const parked = `${lockDirectory}.takeover.${process.pid}.${randomUUID()}`;
   try {
     renameSync(lockDirectory, parked);
@@ -156,7 +160,6 @@ function takeOverStaleLock(
     parkedState.pid === expected.pid &&
     (expected.ino === undefined || parkedState.ino === expected.ino);
   if (sameInstance) {
-    killOrphanedInstaller(parked);
     rmSync(parked, { recursive: true, force: true });
     return true;
   }
@@ -325,11 +328,21 @@ export async function ensureDependenciesInstalled(
         killSignal: "SIGKILL",
       }
     );
-    writeFileSync(
-      join(lockDirectory, INSTALLER_PID_FILE),
-      `${child.pid}\n`,
-      "utf8"
-    );
+    try {
+      writeFileSync(
+        join(lockDirectory, INSTALLER_PID_FILE),
+        `${child.pid}\n`,
+        "utf8"
+      );
+    } catch (error) {
+      // Without a saved pid the next starter cannot find this child: stop it
+      // and reap it before the finally releases the lock.
+      try {
+        child.kill("SIGKILL");
+      } catch {}
+      await child.exited;
+      throw error;
+    }
     const exitCode = await child.exited;
     const stdout = await new Response(child.stdout).text();
     const stderr = await new Response(child.stderr).text();

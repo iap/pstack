@@ -145,7 +145,7 @@ describe("ensureDependenciesInstalled spawn timeout", () => {
     exitSpy.mockRestore();
   });
 
-  test("real SIGTERM-ignoring child does not outlive timeout+SIGKILL", () => {
+  test("real SIGTERM-ignoring child does not outlive timeout+SIGKILL", async () => {
     if (process.platform === "win32") return; // POSIX signal semantics
     const dir = mkdtempSync(join(tmpdir(), "bootstrap-sigterm-"));
     const child = join(dir, "ignore-sigterm.ts");
@@ -154,13 +154,17 @@ describe("ensureDependenciesInstalled spawn timeout", () => {
       'process.on("SIGTERM", () => {});\nsetTimeout(() => {}, 30000);\n'
     );
     const start = Date.now();
-    const result = Bun.spawnSync([process.execPath, child], {
+    // Same API and options as the install spawn: the timeout cap is only
+    // proven on the path the installer actually uses.
+    const proc = Bun.spawn([process.execPath, child], {
+      stdout: "pipe",
+      stderr: "pipe",
       timeout: 300,
       killSignal: "SIGKILL",
     });
+    await proc.exited;
     expect(Date.now() - start).toBeLessThan(3000);
-    expect(result.exitCode).toBeNull();
-    expect(result.signalCode).toBe("SIGKILL");
+    expect(proc.signalCode).toBe("SIGKILL");
   });
 });
 
