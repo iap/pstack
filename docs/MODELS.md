@@ -24,8 +24,9 @@ pstack picks a model per role. Three layers, highest precedence first:
    model. With no panel or role line they omit `model` and run on the
    effective delegation model (`delegation.model` when set, else the
    `delegation.provider` default, else the parent chat model). The upstream Cursor-family names (`claude-opus-5-5-xhigh-fast`,
-   `claude-fable-5-2-high`, `gemini-4-neon-xhigh`) survive only as effort-tier
-   examples in `setup-pstack`; the mapping below is the shipped panel's provenance.
+   `gemini-4-neon-xhigh`) survive only as effort-tier examples in
+   `setup-pstack`; the mapping below is the shipped panel's provenance for all
+   upstream names.
 
 ## Upstream name → hermes-side default
 
@@ -93,7 +94,7 @@ playbooks carry the short form.
 
 ## Presets
 
-`/setup-pstack` asks for a preset after detection, then a budget; per-role
+`setup-pstack` (registered `pstack:setup-pstack` on plugin installs; `/setup-pstack` on filesystem installs) asks for a preset after detection, then a budget; per-role
 edits at confirmation always win over the preset. Only slugs detected in the
 target profile are ever written (`inherit-parent` is always valid).
 

@@ -1,4 +1,5 @@
 import { WatcherQueryError, resolveChecks } from "./github.ts";
+import { latestRun } from "./checks-order.ts";
 import type * as T from "./types.ts";
 import { nonEmpty } from "./types.ts";
 export function assessGitHubMerge(args: {
@@ -130,33 +131,6 @@ const CODERABBIT_GROUP_PREFIX = "\u0000coderabbit:";
 // it, else startedAt, else array order. An unstarted queued rerun (no
 // startedAt, high databaseId) therefore outranks an older timestamped
 // run, and equal timestamps are decided by databaseId, not position.
-const latestCheck = (
-  group: readonly T.Check[]
-): { readonly check: T.Check; readonly index: number } | null => {
-  let latest: { readonly check: T.Check; readonly index: number } | null =
-    null;
-  group.forEach((check, index) => {
-    if (latest === null) {
-      latest = { check, index };
-      return;
-    }
-    const current = latest.check;
-    let candidateLater: boolean;
-    if (
-      check.databaseId !== undefined &&
-      current.databaseId !== undefined &&
-      check.databaseId !== current.databaseId
-    ) {
-      candidateLater = check.databaseId > current.databaseId;
-    } else if ((check.startedAt ?? "") !== (current.startedAt ?? "")) {
-      candidateLater = (check.startedAt ?? "") > (current.startedAt ?? "");
-    } else {
-      candidateLater = index > latest.index;
-    }
-    if (candidateLater) latest = { check, index };
-  });
-  return latest;
-};
 const skippedReviewBot = (
   row: T.PrSnapshot,
   coderabbitOptional = false
@@ -179,8 +153,8 @@ const skippedReviewBot = (
       // Latest per identity decides for this group only: a newer
       // skipped supersedes an older pass within the same identity, an
       // older skipped never hides a newer pass, and a run listed out
-      // of order cannot win on position alone (see latestCheck).
-      const latest = latestCheck(group)?.check;
+      // of order cannot win on position alone (see latestRun).
+      const latest = latestRun(group)?.check;
       if (latest === undefined) return false;
       if (effectiveCoderabbitKind(latest) !== "skipped") return false;
       // Optional clears ONLY this exact-name identity when verified or

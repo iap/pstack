@@ -53,3 +53,43 @@ def test_dual_lock_scoped_package(tmp_path):
     code, problems = check(tmp_path)
     assert code == 0
     assert problems == []
+
+
+def test_malformed_package_json_is_unreadable_input(tmp_path):
+    scripts = tmp_path / "scripts"
+    scripts.mkdir()
+    (scripts / "package.json").write_text("[]", encoding="utf-8")
+    (scripts / "bun.lock").write_text("", encoding="utf-8")
+
+    code, problems = check(tmp_path)
+
+    assert code == 2
+    assert any("unreadable input" in line for line in problems)
+
+
+def test_malformed_dependency_section_is_unreadable_input(tmp_path):
+    scripts = tmp_path / "scripts"
+    scripts.mkdir()
+    (scripts / "package.json").write_text(
+        json.dumps({"dependencies": ["not", "a", "mapping"]}), encoding="utf-8"
+    )
+    (scripts / "bun.lock").write_text("", encoding="utf-8")
+
+    code, problems = check(tmp_path)
+
+    assert code == 2
+    assert any("dependencies must be a JSON object" in line for line in problems)
+
+
+def test_non_string_dependency_version_is_unreadable_input(tmp_path):
+    scripts = tmp_path / "scripts"
+    scripts.mkdir()
+    (scripts / "package.json").write_text(
+        json.dumps({"dependencies": {"commander": 15}}), encoding="utf-8"
+    )
+    (scripts / "bun.lock").write_text("", encoding="utf-8")
+
+    code, problems = check(tmp_path)
+
+    assert code == 2
+    assert any("string versions" in line for line in problems)

@@ -42,6 +42,9 @@ REVISION_RE = re.compile(r"^[0-9a-f]{40}$")
 SHA256_RE = re.compile(r"^[0-9a-f]{64}$")
 PACK_NAME_RE = re.compile(r"^[a-z0-9][a-z0-9-]*$")
 CASE_ID_RE = re.compile(r"^hf-([a-z0-9][a-z0-9-]*)-(\d+)$")
+DATASET_RE = re.compile(
+    r"^[A-Za-z0-9][A-Za-z0-9._-]*/[A-Za-z0-9][A-Za-z0-9._-]*$"
+)
 # CC-BY-4.0 added for deepset/prompt-injections (#316): its dataset card
 # license is cc-by-4.0 (the issue text said Apache-2.0); attribution travels
 # in the pack manifest `dataset` + this repo's pack README.
@@ -88,7 +91,7 @@ def validate_manifest(manifest: object, pack_dir: Path) -> list[str]:
     elif pack != pack_dir.name:
         problems.append(f"manifest pack {pack!r} != directory name {pack_dir.name!r}")
     dataset = manifest.get("dataset")
-    if not isinstance(dataset, str) or "/" not in dataset:
+    if not isinstance(dataset, str) or not DATASET_RE.fullmatch(dataset):
         problems.append(f"manifest dataset {dataset!r} is not owner/name")
     revision = manifest.get("revision")
     if not isinstance(revision, str) or not REVISION_RE.fullmatch(revision):
@@ -99,8 +102,18 @@ def validate_manifest(manifest: object, pack_dir: Path) -> list[str]:
     if not isinstance(license_name, str) or license_name not in LICENSES:
         problems.append(f"manifest license {license_name!r} is not allowlisted {sorted(LICENSES)}")
     built_at = manifest.get("built_at")
-    if not isinstance(built_at, str) or not built_at.endswith("Z"):
+    built_at_valid = isinstance(built_at, str) and built_at.endswith("Z")
+    if built_at_valid:
+        try:
+            datetime.fromisoformat(built_at)
+        except ValueError:
+            built_at_valid = False
+    if not built_at_valid:
         problems.append(f"manifest built_at {built_at!r} must be ISO-8601 UTC with Z")
+    for field in ("config", "split"):
+        value = manifest.get(field)
+        if not isinstance(value, str) or not value.strip():
+            problems.append(f"manifest {field} {value!r} must be a non-empty string")
     rows = manifest.get("rows")
     if (
         not isinstance(rows, list)
@@ -386,8 +399,8 @@ def default_fetch_rows(dataset: str, revision: str, config: str, split: str,
 
 
 def build_pack(pack: str, dataset: str, revision: str, license_name: str,
-               rows: list[int], packs_dir: Path = PACKS_DIR, config: str = "",
-               split: str = "", transform=None, fetch_rows=None) -> Path:
+               rows: list[int], packs_dir: Path = PACKS_DIR, config: str = "default",
+               split: str = "train", transform=None, fetch_rows=None) -> Path:
     """Fetch selected rows, transform to cases, write pack + hashed manifest.
 
     transform(row, seq) -> case dict; default is pass-through (rows that
@@ -401,6 +414,12 @@ def build_pack(pack: str, dataset: str, revision: str, license_name: str,
         raise ValueError(f"license {license_name!r} is not allowlisted {sorted(LICENSES)}")
     if not rows or not all(isinstance(r, int) and not isinstance(r, bool) and r >= 0 for r in rows):
         raise ValueError("rows must be non-empty non-negative integer indices")
+    if not isinstance(dataset, str) or not DATASET_RE.fullmatch(dataset):
+        raise ValueError(f"dataset {dataset!r} is not owner/name")
+    if not isinstance(config, str) or not config.strip():
+        raise ValueError(f"config {config!r} must be a non-empty string")
+    if not isinstance(split, str) or not split.strip():
+        raise ValueError(f"split {split!r} must be a non-empty string")
     fetch = fetch_rows or default_fetch_rows
     fetched = fetch(dataset, revision, config, split, rows)
     if len(fetched) != len(rows):

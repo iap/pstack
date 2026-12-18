@@ -1,30 +1,27 @@
-import { afterEach, describe, expect, spyOn, test } from "bun:test";
-import { existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { afterEach, beforeEach, describe, expect, spyOn, test } from "bun:test";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { ensureDependenciesInstalled, INSTALL_TIMEOUT_MS } from "./bootstrap.ts";
 
-const installKeyPath = join(
-  import.meta.dir,
-  "node_modules",
-  ".poteto-mode-tools-install-key"
-);
+let tempDirectory = "";
+let installKeyPath = "";
 const originalSpawnSync = Bun.spawnSync;
-let savedKey: string | null = null;
+
+beforeEach(() => {
+  tempDirectory = mkdtempSync(join(tmpdir(), "poteto-bootstrap-"));
+  installKeyPath = join(tempDirectory, ".poteto-mode-tools-install-key");
+});
 
 function breakInstallKey(): void {
-  savedKey = existsSync(installKeyPath)
-    ? readFileSync(installKeyPath, "utf8")
-    : null;
   writeFileSync(installKeyPath, "stale-key\n", "utf8");
 }
 
 afterEach(() => {
   Bun.spawnSync = originalSpawnSync;
-  // Restore original key state exactly: rewrite when it existed, remove
-  // when the test created it (mocked success must not mark install current).
-  if (savedKey !== null) writeFileSync(installKeyPath, savedKey, "utf8");
-  else rmSync(installKeyPath, { force: true });
-  savedKey = null;
+  if (tempDirectory) rmSync(tempDirectory, { recursive: true, force: true });
+  tempDirectory = "";
+  installKeyPath = "";
 });
 
 describe("ensureDependenciesInstalled spawn timeout", () => {
@@ -44,7 +41,7 @@ describe("ensureDependenciesInstalled spawn timeout", () => {
     const outSpy = spyOn(process.stdout, "write").mockImplementation((() => true) as never);
     const errSpy = spyOn(process.stderr, "write").mockImplementation((() => true) as never);
 
-    expect(() => ensureDependenciesInstalled()).toThrow(
+    expect(() => ensureDependenciesInstalled({ installKeyPath })).toThrow(
       new RegExp(
         `terminated by signal SIGKILL \\(timeout cap ${INSTALL_TIMEOUT_MS}ms\\)`
       )
@@ -83,7 +80,9 @@ describe("ensureDependenciesInstalled spawn timeout", () => {
       throw new Error("process.exit called");
     }) as never);
 
-    expect(() => ensureDependenciesInstalled()).toThrow("process.exit called");
+    expect(() => ensureDependenciesInstalled({ installKeyPath })).toThrow(
+      "process.exit called"
+    );
     expect(exitSpy).toHaveBeenCalledWith(7);
     expect(calls).toHaveLength(2);
     expect(calls[0][1]).toMatchObject({ timeout: INSTALL_TIMEOUT_MS });
@@ -92,8 +91,6 @@ describe("ensureDependenciesInstalled spawn timeout", () => {
 
   test("real SIGTERM-ignoring child does not outlive timeout+SIGKILL", async () => {
     if (process.platform === "win32") return; // POSIX signal semantics
-    const { mkdtempSync, writeFileSync } = await import("node:fs");
-    const { tmpdir } = await import("node:os");
     const dir = mkdtempSync(join(tmpdir(), "bootstrap-sigterm-"));
     const child = join(dir, "ignore-sigterm.ts");
     writeFileSync(
