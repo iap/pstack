@@ -33,6 +33,8 @@ const LOCK_RESTORE_TIMEOUT_MS = 5_000;
 
 export type EnsureDependenciesOptions = {
   installKeyPath?: string;
+  // Bound on waiting for another install's lock (tests and embedders).
+  lockWaitMs?: number;
 };
 
 type InstallLockState = {
@@ -132,36 +134,23 @@ function isContention(error: unknown): boolean {
 
 const INSTALLER_PID_FILE = "installer";
 const INSTALLER_KILL_WAIT_MS = 5_000;
-// The install child is capped by its own spawn timeout, so anything recorded
-// longer ago than this cannot still be running.
-const INSTALLER_MAX_AGE_MS = INSTALL_TIMEOUT_MS + 60_000;
 
 type InstallerRecord =
   | { readonly kind: "none" }
-  | { readonly kind: "pending"; readonly mtimeMs: number | undefined }
-  | { readonly kind: "pid"; readonly pid: number; readonly mtimeMs: number | undefined };
+  | { readonly kind: "pending" }
+  | { readonly kind: "pid"; readonly pid: number };
 
 function readInstallerRecord(directory: string): InstallerRecord {
   try {
-    const path = join(directory, INSTALLER_PID_FILE);
-    const text = readFileSync(path, "utf8").trim();
-    let mtimeMs: number | undefined;
-    try {
-      mtimeMs = statSync(path).mtimeMs;
-    } catch {}
-    if (text === "pending") return { kind: "pending", mtimeMs };
+    const text = readFileSync(join(directory, INSTALLER_PID_FILE), "utf8").trim();
+    if (text === "pending") return { kind: "pending" };
     const parsed = Number.parseInt(text, 10);
     if (Number.isSafeInteger(parsed) && parsed > 0 && String(parsed) === text) {
-      return { kind: "pid", pid: parsed, mtimeMs };
+      return { kind: "pid", pid: parsed };
     }
   } catch {}
   return { kind: "none" };
 }
-
-const recordIsOld = (record: InstallerRecord): boolean => {
-  const mtimeMs = record.kind === "none" ? undefined : record.mtimeMs;
-  return mtimeMs !== undefined && Date.now() - mtimeMs > INSTALLER_MAX_AGE_MS;
-};
 
 type Probe = "match" | "mismatch" | "unknown";
 
@@ -196,11 +185,12 @@ function probeInstaller(pid: number): Probe {
   }
 }
 
-// Would taking over now risk running beside a live orphan? A pending marker or
-// an uninspectable pid is deferred only while it is recent: the install child
-// cannot outlive its own timeout, so an old record is safe to ignore.
+// Would taking over now risk running beside a live orphan? Age is NOT proof
+// of death: Bun enforces the install timeout from the holder, so a holder
+// that died removed the timeout and the child may run forever. A pending
+// marker (no pid registered yet) or an uninspectable pid therefore always
+// defers; the waiter times out with a message an operator can act on.
 function installerRecordDefers(record: InstallerRecord): boolean {
-  if (recordIsOld(record)) return false;
   if (record.kind === "pending") return true;
   if (record.kind === "pid" && record.pid !== process.pid) {
     return probeInstaller(record.pid) === "unknown";
@@ -213,8 +203,8 @@ function installerRecordDefers(record: InstallerRecord): boolean {
 // signal cannot hit a healthy install recorded by a newer holder.
 function stopOrphanedInstaller(parkedLockDirectory: string): boolean {
   const record = readInstallerRecord(parkedLockDirectory);
-  if (record.kind === "none" || recordIsOld(record)) return true;
-  if (record.kind === "pending") return false; // recent, not yet registered
+  if (record.kind === "none") return true;
+  if (record.kind === "pending") return false; // not yet registered
   if (record.pid === process.pid) return true;
   const probe = probeInstaller(record.pid);
   if (probe === "mismatch") return true;
@@ -308,6 +298,15 @@ function takeOverStaleLock(
   try {
     mkdirSync(staging);
     writeFileSync(join(staging, "pid"), `${process.pid}\n`, "utf8");
+    // Carry the installer record across: if this process dies during the stop
+    // wait, the next starter must still find the orphan's pid in the lock.
+    try {
+      const record = readFileSync(
+        join(parked, INSTALLER_PID_FILE),
+        "utf8"
+      );
+      writeFileSync(join(staging, INSTALLER_PID_FILE), record, "utf8");
+    } catch {}
     renameSync(staging, lockDirectory);
   } catch (error) {
     rmSync(staging, { recursive: true, force: true });
@@ -330,9 +329,12 @@ function takeOverStaleLock(
   return "handoff";
 }
 
-function acquireInstallLock(lockDirectory: string): () => void {
+function acquireInstallLock(
+  lockDirectory: string,
+  waitMs: number = LOCK_WAIT_MS
+): () => void {
   mkdirSync(dirname(lockDirectory), { recursive: true });
-  const deadline = Date.now() + LOCK_WAIT_MS;
+  const deadline = Date.now() + waitMs;
   for (;;) {
     const staging = `${lockDirectory}.${process.pid}.${randomUUID()}.tmp`;
     let staged = false;
@@ -358,10 +360,17 @@ function acquireInstallLock(lockDirectory: string): () => void {
       if (takeover === "retry") continue;
     }
     if (Date.now() >= deadline) {
+      const installer = readInstallerRecord(lockDirectory);
+      const detail =
+        installer.kind === "pending"
+          ? "; a previous installer's pid was never registered - check for a running bun install and remove the lock when clear"
+          : installer.kind === "pid"
+            ? `; its installer pid ${installer.pid} could not be inspected`
+            : "";
       throw new Error(
         `timed out waiting for another bun install (lock ${lockDirectory}${
           state.pid !== undefined ? ` held by pid ${state.pid}` : ""
-        })`
+        })${detail}`
       );
     }
     sleepSync(LOCK_POLL_MS);
@@ -375,7 +384,7 @@ export async function ensureDependenciesInstalled(
   const lockDirectory = `${keyPath}.lock`;
   if (isInstallCurrent(keyPath, currentInstallKey())) return;
 
-  const releaseLock = acquireInstallLock(lockDirectory);
+  const releaseLock = acquireInstallLock(lockDirectory, options.lockWaitMs);
   try {
     const installKey = currentInstallKey();
     if (isInstallCurrent(keyPath, installKey)) return;

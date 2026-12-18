@@ -222,11 +222,11 @@ describe("stale takeover and the orphaned installer", () => {
   );
 
   test.skipIf(process.platform === "win32")(
-    "an old pending marker does not block takeover",
+    "a pending marker defers takeover until the lock wait expires",
     async () => {
-      // A holder that died between spawn and the pid write leaves "pending".
-      // Once it is older than the child's own timeout, the child cannot still
-      // be running, so takeover proceeds.
+      // Age is not proof of death (a dead holder removed Bun's timeout), so a
+      // pending marker always defers, and the waiter times out with a message
+      // an operator can act on. The lock and its record must survive.
       breakInstallKey();
       const lockDirectory = `${installKeyPath}.lock`;
       const holder = await deadPid();
@@ -237,11 +237,10 @@ describe("stale takeover and the orphaned installer", () => {
       const old = new Date(Date.now() - 10 * 60_000);
       utimesSync(marker, old, old);
       Bun.spawn = (() => fakeInstaller(0)) as unknown as typeof Bun.spawn;
-      const exitSpy = mockRestart();
       await expect(
-        ensureDependenciesInstalled({ installKeyPath })
-      ).rejects.toThrow("process.exit called");
-      exitSpy.mockRestore();
+        ensureDependenciesInstalled({ installKeyPath, lockWaitMs: 300 })
+      ).rejects.toThrow(/timed out waiting for another bun install.*pid was never registered/);
+      expect(readFileSync(marker, "utf8").trim()).toBe("pending");
     },
     20_000
   );
