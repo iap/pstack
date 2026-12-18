@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, spyOn, test } from "bun:test";
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { ensureDependenciesInstalled, INSTALL_TIMEOUT_MS } from "./bootstrap.ts";
@@ -217,6 +217,31 @@ describe("stale takeover and the orphaned installer", () => {
           new Promise((_, reject) => setTimeout(() => reject(new Error("orphan survived")), 10_000)),
         ])
       ).resolves.toBeDefined();
+    },
+    20_000
+  );
+
+  test.skipIf(process.platform === "win32")(
+    "an old pending marker does not block takeover",
+    async () => {
+      // A holder that died between spawn and the pid write leaves "pending".
+      // Once it is older than the child's own timeout, the child cannot still
+      // be running, so takeover proceeds.
+      breakInstallKey();
+      const lockDirectory = `${installKeyPath}.lock`;
+      const holder = await deadPid();
+      Bun.spawnSync(["mkdir", "-p", lockDirectory]);
+      writeFileSync(join(lockDirectory, "pid"), `${holder}\n`, "utf8");
+      const marker = join(lockDirectory, "installer");
+      writeFileSync(marker, "pending\n", "utf8");
+      const old = new Date(Date.now() - 10 * 60_000);
+      utimesSync(marker, old, old);
+      Bun.spawn = (() => fakeInstaller(0)) as unknown as typeof Bun.spawn;
+      const exitSpy = mockRestart();
+      await expect(
+        ensureDependenciesInstalled({ installKeyPath })
+      ).rejects.toThrow("process.exit called");
+      exitSpy.mockRestore();
     },
     20_000
   );

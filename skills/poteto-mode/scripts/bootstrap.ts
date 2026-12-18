@@ -130,121 +130,113 @@ function isContention(error: unknown): boolean {
   );
 }
 
-function takeOverStaleLock(
-  lockDirectory: string,
-  expected: InstallLockState
-): boolean {
-  // Re-verify before parking: two starters can both judge the same dead lock
-  // stale, and the loser must not rename the winner's fresh lock away (a
-  // third starter could then acquire the free path and run bun install
-  // alongside the winner; the restore loop cannot undo that overlap).
-  const current = readInstallLock(lockDirectory);
-  if (
-    current.pid !== expected.pid ||
-    (expected.ino !== undefined && current.ino !== expected.ino)
-  ) {
-    return false;
-  }
-  // Kill the orphan while the stale lock still occupies the path: freeing it
-  // first would let another starter acquire and install beside the orphan
-  // during the bounded kill wait. A concurrent taker's kill is idempotent.
-  killOrphanedInstaller(lockDirectory);
-  const parked = `${lockDirectory}.takeover.${process.pid}.${randomUUID()}`;
-  try {
-    renameSync(lockDirectory, parked);
-  } catch (error) {
-    return errorCode(error) === "ENOENT";
-  }
-  const parkedState = readInstallLock(parked);
-  const sameInstance =
-    parkedState.pid === expected.pid &&
-    (expected.ino === undefined || parkedState.ino === expected.ino);
-  if (sameInstance) {
-    rmSync(parked, { recursive: true, force: true });
-    return true;
-  }
-  const deadline = Date.now() + LOCK_RESTORE_TIMEOUT_MS;
-  for (;;) {
-    try {
-      renameSync(parked, lockDirectory);
-      return false;
-    } catch (error) {
-      if (!isContention(error) || Date.now() >= deadline) {
-        throw new Error(
-          `install lock changed during stale takeover; displaced lock kept at ${parked}`
-        );
-      }
-      sleepSync(10);
-    }
-  }
-}
-
 const INSTALLER_PID_FILE = "installer";
 const INSTALLER_KILL_WAIT_MS = 5_000;
+// The install child is capped by its own spawn timeout, so anything recorded
+// longer ago than this cannot still be running.
+const INSTALLER_MAX_AGE_MS = INSTALL_TIMEOUT_MS + 60_000;
 
-function installerPid(parkedLockDirectory: string): number | undefined {
+type InstallerRecord =
+  | { readonly kind: "none" }
+  | { readonly kind: "pending"; readonly mtimeMs: number | undefined }
+  | { readonly kind: "pid"; readonly pid: number; readonly mtimeMs: number | undefined };
+
+function readInstallerRecord(directory: string): InstallerRecord {
   try {
-    const text = readFileSync(
-      join(parkedLockDirectory, INSTALLER_PID_FILE),
-      "utf8"
-    ).trim();
+    const path = join(directory, INSTALLER_PID_FILE);
+    const text = readFileSync(path, "utf8").trim();
+    let mtimeMs: number | undefined;
+    try {
+      mtimeMs = statSync(path).mtimeMs;
+    } catch {}
+    if (text === "pending") return { kind: "pending", mtimeMs };
     const parsed = Number.parseInt(text, 10);
     if (Number.isSafeInteger(parsed) && parsed > 0 && String(parsed) === text) {
-      return parsed;
+      return { kind: "pid", pid: parsed, mtimeMs };
     }
   } catch {}
-  return undefined;
+  return { kind: "none" };
 }
 
+const recordIsOld = (record: InstallerRecord): boolean => {
+  const mtimeMs = record.kind === "none" ? undefined : record.mtimeMs;
+  return mtimeMs !== undefined && Date.now() - mtimeMs > INSTALLER_MAX_AGE_MS;
+};
+
+type Probe = "match" | "mismatch" | "unknown";
+
 // Recycled-pid guard: only a process that still looks like the orphaned
-// `bun install --frozen-lockfile` is killed. An unreadable process table
-// fails safe (no kill) - never kill a stranger.
-function isOrphanedInstaller(pid: number): boolean {
+// `bun install --frozen-lockfile` is killed. "unknown" (the process table
+// cannot be read) is NOT a confirmed mismatch - the caller must not treat it
+// as permission to run a second installer.
+function probeInstaller(pid: number): Probe {
   try {
     if (process.platform === "win32") {
       const result = Bun.spawnSync(
         ["tasklist", "/FI", `PID eq ${pid}`, "/FO", "CSV", "/NH"],
         { timeout: 10_000 }
       );
-      if (result.exitCode !== 0) return false;
-      const image = result.stdout.toString().match(/^"([^"]+)"/)?.[1] ?? "";
-      return image.toLowerCase().startsWith("bun");
+      if (result.exitCode !== 0) return "unknown";
+      const output = result.stdout.toString().trim();
+      if (!output || output.startsWith("INFO:")) return "mismatch"; // no such process
+      const image = output.match(/^"([^"]+)"/)?.[1] ?? "";
+      return image.toLowerCase().startsWith("bun") ? "match" : "mismatch";
     }
     const result = Bun.spawnSync(["ps", "-p", String(pid), "-o", "command="], {
       timeout: 10_000,
     });
-    if (result.exitCode !== 0) return false;
+    if (result.exitCode === 1) return "mismatch"; // ps: no such process
+    if (result.exitCode !== 0) return "unknown";
     const command = result.stdout.toString();
-    return command.includes("install") && command.includes("--frozen-lockfile");
+    return command.includes("install") && command.includes("--frozen-lockfile")
+      ? "match"
+      : "mismatch";
   } catch {
-    return false;
+    return "unknown";
   }
 }
 
-// A holder that died mid-install leaves its bun install running. The lock is
-// stale, but taking it over while the orphan still writes node_modules would
-// run two installers at once - terminate the recorded child first.
-function killOrphanedInstaller(parkedLockDirectory: string): void {
-  const pid = installerPid(parkedLockDirectory);
-  if (pid === undefined || pid === process.pid) return;
-  if (!isOrphanedInstaller(pid)) return;
+// Would taking over now risk running beside a live orphan? A pending marker or
+// an uninspectable pid is deferred only while it is recent: the install child
+// cannot outlive its own timeout, so an old record is safe to ignore.
+function installerRecordDefers(record: InstallerRecord): boolean {
+  if (recordIsOld(record)) return false;
+  if (record.kind === "pending") return true;
+  if (record.kind === "pid" && record.pid !== process.pid) {
+    return probeInstaller(record.pid) === "unknown";
+  }
+  return false;
+}
+
+// A holder that died mid-install leaves its bun install running. Called on the
+// PARKED lock (exclusively ours, bound to the verified stale instance), so the
+// signal cannot hit a healthy install recorded by a newer holder.
+function stopOrphanedInstaller(parkedLockDirectory: string): boolean {
+  const record = readInstallerRecord(parkedLockDirectory);
+  if (record.kind === "none" || recordIsOld(record)) return true;
+  if (record.kind === "pending") return false; // recent, not yet registered
+  if (record.pid === process.pid) return true;
+  const probe = probeInstaller(record.pid);
+  if (probe === "mismatch") return true;
+  if (probe === "unknown") return false; // never signal what we cannot identify
   try {
-    process.kill(pid, "SIGTERM");
+    process.kill(record.pid, "SIGTERM");
   } catch {
-    return; // already gone, or not ours to signal
+    return true; // already gone
   }
   const deadline = Date.now() + INSTALLER_KILL_WAIT_MS;
   while (Date.now() < deadline) {
     try {
-      process.kill(pid, 0);
+      process.kill(record.pid, 0);
     } catch {
-      return;
+      return true;
     }
     sleepSync(50);
   }
   try {
-    process.kill(pid, "SIGKILL");
+    process.kill(record.pid, "SIGKILL");
   } catch {}
+  return true;
 }
 
 function releaseInstallLock(lockDirectory: string): () => void {
@@ -260,6 +252,82 @@ function releaseInstallLock(lockDirectory: string): () => void {
       if (errorCode(error) !== "ENOENT") throw error;
     }
   };
+}
+
+type TakeoverResult = "none" | "retry" | "handoff";
+
+function takeOverStaleLock(
+  lockDirectory: string,
+  expected: InstallLockState
+): TakeoverResult {
+  // Re-verify before touching anything: two starters can both judge the same
+  // dead lock stale, and the loser must not displace the winner's lock.
+  const current = readInstallLock(lockDirectory);
+  if (
+    current.pid !== expected.pid ||
+    (expected.ino !== undefined && current.ino !== expected.ino)
+  ) {
+    return "retry";
+  }
+  // Cheap pre-check on the canonical path; the definitive decision runs on the
+  // parked copy below.
+  if (installerRecordDefers(readInstallerRecord(lockDirectory))) return "none";
+
+  const parked = `${lockDirectory}.takeover.${process.pid}.${randomUUID()}`;
+  try {
+    renameSync(lockDirectory, parked);
+  } catch (error) {
+    return errorCode(error) === "ENOENT" ? "retry" : "none";
+  }
+  const parkedState = readInstallLock(parked);
+  const sameInstance =
+    parkedState.pid === expected.pid &&
+    (expected.ino === undefined || parkedState.ino === expected.ino);
+  if (!sameInstance) {
+    const deadline = Date.now() + LOCK_RESTORE_TIMEOUT_MS;
+    for (;;) {
+      try {
+        renameSync(parked, lockDirectory);
+        return "none";
+      } catch (error) {
+        if (!isContention(error) || Date.now() >= deadline) {
+          throw new Error(
+            `install lock changed during stale takeover; displaced lock kept at ${parked}`
+          );
+        }
+        sleepSync(10);
+      }
+    }
+  }
+
+  // Reserve the canonical path with OUR lock BEFORE the cleanup: the parked
+  // copy is exclusively ours, and no other starter can take the path while we
+  // stop the orphan. (Killing after freeing the path would let a third
+  // installer start beside the orphan.)
+  const staging = `${lockDirectory}.${process.pid}.${randomUUID()}.tmp`;
+  try {
+    mkdirSync(staging);
+    writeFileSync(join(staging, "pid"), `${process.pid}\n`, "utf8");
+    renameSync(staging, lockDirectory);
+  } catch (error) {
+    rmSync(staging, { recursive: true, force: true });
+    // Lost the path to another starter: put the stale lock back if we can.
+    try {
+      renameSync(parked, lockDirectory);
+    } catch {}
+    return "none";
+  }
+
+  if (!stopOrphanedInstaller(parked)) {
+    // Recent, uninspectable installer: give the path back and defer.
+    rmSync(lockDirectory, { recursive: true, force: true });
+    try {
+      renameSync(parked, lockDirectory);
+    } catch {}
+    return "none";
+  }
+  rmSync(parked, { recursive: true, force: true });
+  return "handoff";
 }
 
 function acquireInstallLock(lockDirectory: string): () => void {
@@ -284,12 +352,10 @@ function acquireInstallLock(lockDirectory: string): () => void {
     }
 
     const state = readInstallLock(lockDirectory);
-    if (
-      state.ino !== undefined &&
-      lockIsStale(state) &&
-      takeOverStaleLock(lockDirectory, state)
-    ) {
-      continue;
+    if (state.ino !== undefined && lockIsStale(state)) {
+      const takeover = takeOverStaleLock(lockDirectory, state);
+      if (takeover === "handoff") return releaseInstallLock(lockDirectory);
+      if (takeover === "retry") continue;
     }
     if (Date.now() >= deadline) {
       throw new Error(
@@ -318,6 +384,11 @@ export async function ensureDependenciesInstalled(
     // outlive us: a holder that dies mid-install leaves an orphan the next
     // taker must find (killOrphanedInstaller). The pid file lives in the lock
     // directory, so releasing the lock removes it too.
+    // Register "pending" BEFORE the child exists: a holder that dies between
+    // the spawn and the pid write then leaves a marker the next taker defers
+    // on (bounded by the child's own timeout) instead of starting a second
+    // install beside an untracked one. A failed write here has no child yet.
+    writeFileSync(join(lockDirectory, INSTALLER_PID_FILE), "pending\n", "utf8");
     const child = Bun.spawn(
       [process.execPath, "install", "--frozen-lockfile"],
       {
