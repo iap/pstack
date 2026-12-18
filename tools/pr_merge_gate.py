@@ -604,6 +604,22 @@ def _check_runs_url(repo: str, sha: str) -> str:
     return f"repos/{repo}/commits/{sha}/check-runs?per_page=100&filter=all"
 
 
+def _eligibility(snapshot: dict, head: str) -> tuple[str | None, str | None]:
+    """Merge-button facts from a live snapshot, bound to the evaluated head.
+
+    GitHub recomputes them asynchronously (UNKNOWN is common right after a
+    push), so callers treat only BLOCKED/DIRTY/BEHIND as problems.
+    """
+    live = str(snapshot.get("headRefOid") or "")
+    if live and live != head:
+        raise RuntimeError(
+            f"head moved during evaluation ({head[:8]} -> {live[:8]}); rerun the gate"
+        )
+    merge_state = str(snapshot.get("mergeStateStatus") or "") or None
+    review_decision = str(snapshot.get("reviewDecision") or "") or None
+    return merge_state, review_decision
+
+
 def _pr_association(entry: dict, pr: int) -> bool | None:
     """Whether the check run is tied to this pull request.
 
@@ -643,11 +659,6 @@ def fetch(
     if view.returncode != 0:
         raise RuntimeError((view.stderr or view.stdout).strip()[:400])
     meta = json.loads(view.stdout)
-    # Point-in-time eligibility snapshot; the head re-check below catches a
-    # moved head, and GitHub recomputes these asynchronously (UNKNOWN is common
-    # right after a push, so only BLOCKED/DIRTY/BEHIND are treated as problems).
-    merge_state = str(meta.get("mergeStateStatus") or "") or None
-    review_decision = str(meta.get("reviewDecision") or "") or None
 
     sha = meta.get("headRefOid") or ""
     if not sha:
@@ -761,6 +772,17 @@ def fetch(
     ledger_required = _ledger_applies(head_repo, repo)
     if not ledger_required:
         ledger_head = None
+
+    # Merge-button facts are read from a final live snapshot, never from the
+    # first read: a reviewer can request changes, or GitHub can block the
+    # merge, while the other reads are in flight without the head moving.
+    live = gh_json(
+        [
+            "gh", "pr", "view", str(pr), "--repo", repo,
+            "--json", "headRefOid,mergeStateStatus,reviewDecision",
+        ]
+    )
+    merge_state, review_decision = _eligibility(live if isinstance(live, dict) else {}, sha)
 
 
     return (

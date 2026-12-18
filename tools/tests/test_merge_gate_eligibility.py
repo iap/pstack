@@ -10,6 +10,8 @@ from __future__ import annotations
 import importlib.util
 from pathlib import Path
 
+import pytest
+
 ROOT = Path(__file__).resolve().parents[2]
 SPEC = importlib.util.spec_from_file_location("pr_merge_gate", ROOT / "tools" / "pr_merge_gate.py")
 assert SPEC and SPEC.loader
@@ -65,3 +67,22 @@ def test_unknown_state_is_not_a_verdict():
 
 def test_clean_and_approved_pass():
     assert problems(merge_state="CLEAN", review_decision="APPROVED") == []
+
+
+def test_eligibility_reads_a_live_snapshot():
+    merge_state, review_decision = gate._eligibility(
+        {"headRefOid": "a" * 40, "mergeStateStatus": "BLOCKED", "reviewDecision": "CHANGES_REQUESTED"},
+        "a" * 40,
+    )
+    assert merge_state == "BLOCKED"
+    assert review_decision == "CHANGES_REQUESTED"
+
+
+def test_eligibility_rejects_a_moved_head():
+    # The snapshot must belong to the head whose checks were evaluated.
+    with pytest.raises(RuntimeError, match="head moved"):
+        gate._eligibility({"headRefOid": "b" * 40}, "a" * 40)
+
+
+def test_eligibility_tolerates_absent_fields():
+    assert gate._eligibility({}, "a" * 40) == (None, None)
