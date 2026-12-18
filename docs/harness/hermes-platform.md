@@ -93,7 +93,7 @@ registered ID (see `skill_view` above) before translating a request.
 
 ## Paths
 
-- **Plugin install**: `hermes plugins install iap/pstack-hermes --enable`
+- **Plugin install**: `hermes plugins install iap/pstack-hermes --enable --yes-deps`
   installs under `$HERMES_HOME/plugins/<name>` (default profile:
   `~/.hermes/plugins/pstack`). Updates replace the tree - never store user
   state inside it.

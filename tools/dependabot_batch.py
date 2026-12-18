@@ -600,8 +600,14 @@ def _require_origin_repo(root: Path, repo: str, runner) -> None:
 
     def _all_match(kind: str) -> str:
         repos = [_repo_from_remote(u) for u in urls[kind]]
-        if not repos or any(r.casefold() != expected for r in repos):
-            return repos[0] if repos else "unsupported remote"
+        if not repos:
+            return "unsupported remote"
+        # Return the first NON-matching repo, not repos[0]: returning the
+        # first URL would pass a multi-URL origin whose first URL matches
+        # --repo while a later fetch/push URL points elsewhere.
+        for repo_name in repos:
+            if repo_name.casefold() != expected:
+                return repo_name
         return expected
 
     fetch_repo = _all_match("fetch")

@@ -731,6 +731,68 @@ def test_origin_mismatch_diagnostic_omits_credentials():
     assert "other/repo" in message
 
 
+def test_origin_refuses_when_a_later_fetch_url_mismatches():
+    # Regression: _all_match used to return repos[0] on mismatch, so a
+    # multi-URL origin whose FIRST URL matched --repo passed while a later
+    # fetch URL pointed at another repository.
+    runner = FakeRunner(
+        [
+            (
+                "git remote get-url",
+                _proc(
+                    0,
+                    f"https://github.com/{REPO}.git\n"
+                    "https://github.com/evil/repo.git\n",
+                    "",
+                ),
+            ),
+        ]
+    )
+    message = ""
+    try:
+        dependabot_batch._require_origin_repo(Path("."), REPO, runner)
+    except RuntimeError as exc:
+        message = str(exc)
+    assert "origin does not match" in message
+    assert "evil/repo" in message
+
+
+def test_origin_refuses_when_a_later_push_url_mismatches():
+    runner = FakeRunner(
+        [
+            (
+                "git remote get-url --push",
+                _proc(
+                    0,
+                    f"https://github.com/{REPO}.git\n"
+                    "https://github.com/evil/repo.git\n",
+                    "",
+                ),
+            ),
+            ("git remote get-url", _proc(0, f"https://github.com/{REPO}.git\n", "")),
+        ]
+    )
+    with pytest.raises(RuntimeError, match="origin does not match"):
+        dependabot_batch._require_origin_repo(Path("."), REPO, runner)
+
+
+def test_origin_accepts_repeated_matching_urls():
+    runner = FakeRunner(
+        [
+            (
+                "git remote get-url",
+                _proc(
+                    0,
+                    f"https://github.com/{REPO}.git\n"
+                    f"git@github.com:{REPO}.git\n",
+                    "",
+                ),
+            ),
+        ]
+    )
+    dependabot_batch._require_origin_repo(Path("."), REPO, runner)  # no raise
+
+
 def test_prepare_refuses_a_mismatched_origin_remote(capsys):
     ndjson = "\n".join(json.dumps(row) for row in RAW)
     runner = FakeRunner(
