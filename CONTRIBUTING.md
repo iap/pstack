@@ -37,7 +37,7 @@ converter was retired in #156 — there is no rebuild step.
 
 ```sh
 set -euo pipefail
-uv sync --locked                          # pinned CPython 3.11 + dev group (pyyaml, pytest, ruff)
+uv sync --locked                          # pinned CPython 3.11 + dev group (pyyaml, pytest, ruff, actionlint-py, shellcheck-py)
 uv run --frozen tools/validate.py         # must exit 0 before you start
 uv run --frozen pytest -q                 # unit tests for the tooling
 uv run --frozen ruff check tools          # lint
@@ -96,7 +96,7 @@ The `check-plan` regressions in `pytest` call `node skills/poteto-mode/scripts/c
 - `plugin.json`, `skills/`, `config/`, `README.md` and
   `LICENSE` are **hand-written source** at the repository root — edit them
   directly, then validate.
-- **Banned constructs** are defined once in `tools/bans.py` (3 security needles: `tailscale.com/install.sh`, `FOR_AGENTS.md`, `http://127.0.0.1:4173`) and the narrower adaptation-pattern list `HERMES_ADAPTATION_BANS` in `tools/validate.py`. The security needles are enforced by `tools/validate.py` and the CI scanner gate (`tools/scanner_gate.py`); `HERMES_ADAPTATION_BANS` and the Phase-1 T9 checks run in `tools/validate.py`. The delegation/transcript vocabulary lists in `tools/bans.py` are intentionally empty (reverted): `scanner_gate.py --vocab-only` is a no-op, so aliases such as `Task` and `AskQuestion` are documented redirects, not gate-blocked tokens. Inline legacy model slugs in skill prose (e.g. a superseded default kept as fallback documentation) are intentional fallback documentation, not banned.
+- **Banned constructs** are defined once in `tools/bans.py` (3 security needles: `tailscale.com/install.sh`, `FOR_AGENTS.md`, `127.0.0.1:4173` (http/https/ws/wss)) and the narrower adaptation-pattern list `HERMES_ADAPTATION_BANS` in `tools/validate.py`. The security needles are enforced by `tools/validate.py` and the CI scanner gate (`tools/scanner_gate.py`); `HERMES_ADAPTATION_BANS` and the Phase-1 T9 checks run in `tools/validate.py`. The delegation/transcript vocabulary lists in `tools/bans.py` are intentionally empty (reverted): `scanner_gate.py --vocab-only` is a no-op, so aliases such as `Task` and `AskQuestion` are documented redirects, not gate-blocked tokens. Inline legacy model slugs in skill prose (e.g. a superseded default kept as fallback documentation) are intentional fallback documentation, not banned.
 - Encoding: LF-only, no BOM (`.gitattributes` enforces; validate.py fails on
   drift).
 - Attribution: upstream MIT (© Lauren Tan) is preserved everywhere; new port
