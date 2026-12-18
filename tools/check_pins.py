@@ -20,7 +20,6 @@ import yaml
 ROOT = Path(__file__).resolve().parents[1]
 
 # HERMES_PIN: full lowercase 40-char SHA, declared exactly once, in validate-gold.yml
-HERMES_PIN_RE = re.compile(r"^\s*HERMES_PIN:\s*(\S+)", re.MULTILINE)
 HERMES_PIN_WORKFLOW = "validate-gold.yml"
 SHA_RE = re.compile(r"^[0-9a-f]{40}$")
 
@@ -34,10 +33,8 @@ def check_hermes_pin(root: Path = ROOT) -> tuple[int, list[str]]:
     hermes_wf = root / ".github" / "workflows" / HERMES_PIN_WORKFLOW
     if not hermes_wf.is_file():
         problems.append(f"HERMES_PIN: {HERMES_PIN_WORKFLOW} is missing; cannot verify pin")
-        if problems:
-            report.extend(f"FAIL: {p}" for p in problems)
-            return 1, report
-        return 0, report
+        report.extend(f"FAIL: {p}" for p in problems)
+        return 1, report
 
     try:
         text = hermes_wf.read_text(encoding="utf-8")
@@ -118,12 +115,11 @@ def check_hermes_pin(root: Path = ROOT) -> tuple[int, list[str]]:
         problems.append(f"HERMES_PIN declared multiple times in {HERMES_PIN_WORKFLOW}")
 
     if len(hermes_values) != 1 and "HERMES_PIN" not in dupes:
-        # If duplicates collapsed, hermes_values may still show 1; rely on dupes check above.
-        if len(hermes_values) != 1:
-            problems.append(
-                f"HERMES_PIN: expected exactly one declaration in "
-                f"{HERMES_PIN_WORKFLOW}, found {len(hermes_values)}"
-            )
+        # Duplicates collapse in hermes_values, so the dupes check above owns them.
+        problems.append(
+            f"HERMES_PIN: expected exactly one declaration in "
+            f"{HERMES_PIN_WORKFLOW}, found {len(hermes_values)}"
+        )
 
     if len(hermes_values) == 1:
         hv = hermes_values[0]
