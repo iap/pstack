@@ -44,7 +44,7 @@ Launch all reviewers in a single message using delegate_task. Use the `interroga
 For each reviewer:
 - `delegate_task`: role `leaf`
 - `model`: the configured `interrogate reviewers` entry, or the table default with no configured line. For an `inherit-parent` entry, omit `model` so that reviewer runs on the effective delegation model (`delegation.model` when set, else the model the delegation route supplies if any, else the parent chat model).
-- `readonly`: `true`
+Reviewers work read-only: they inspect and report, never edit.
 
 If delegate_task rejects a configured entry, omit `model` for that reviewer so it runs on the effective delegation model (`delegation.model` when set, else the model the delegation route supplies if any, else the parent chat model), and say so. Do not block the review on the slug issue. Never treat an alias entry as a rejected slug. Model diversity comes from explicit `interrogate reviewers` entries; with none configured, all reviewers share the effective delegation model (`delegation.model` when set, else the model the delegation route supplies if any, else the parent chat model).
 

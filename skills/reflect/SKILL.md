@@ -20,7 +20,7 @@ The parent locates the current session via `session_search` (hermes stores sessi
 
 ### 2. Spawn three reviewers in parallel
 
-One message, three `delegate_task` calls (role: `leaf`), with `model` set as below, agent mode (`readonly: false`). Reviewers need MCP access for context lookups (tickets, chat threads, observability traces referenced in the transcript). Readonly on hermes restricts file writes only, so MCP access is unaffected.
+One message, three `delegate_task` calls (role: `leaf`), with `model` set as below, agent mode. Reviewers need MCP access for context lookups (tickets, chat threads, observability traces referenced in the transcript).
 
 Each reviewer and the synthesizer name a role line in the pstack model panel (`pstack-models.json` in the hermes config dir next to `config.yaml`). Set `model` to that line's value when the rule and the line exist. Leave `model` unset when the rule or the line is missing, or when the value is `inherit-parent`, so the delegate runs on the effective delegation model (`delegation.model` when set, else the model the delegation route supplies if any, else the parent chat model). If delegate_task rejects a configured slug, leave `model` unset for that spawn and say so.
 
@@ -34,7 +34,7 @@ Pass each template verbatim, substituting the Hermes session id or digest where 
 
 ### 3. Synthesize
 
-One `delegate_task` call (role: `leaf`), using the `reflect judgment, divergent, synthesizer` line from the model panel (`pstack-models.json` in the hermes config dir next to `config.yaml`) (fallback: the effective delegation model (`delegation.model` when set, else the model the delegation route supplies if any, else the parent chat model)), agent mode (`readonly: false`). The synthesizer's quality check includes spot-verifying citations, which can require MCP access. Readonly on hermes restricts file writes only, so MCP access is unaffected. Use `references/synthesizer.md` verbatim, with each reviewer's full output inlined where marked. The synthesizer returns a structured Accepted / Rejected / Backlog list.
+One `delegate_task` call (role: `leaf`), using the `reflect judgment, divergent, synthesizer` line from the model panel (`pstack-models.json` in the hermes config dir next to `config.yaml`) (fallback: the effective delegation model (`delegation.model` when set, else the model the delegation route supplies if any, else the parent chat model)), agent mode. The synthesizer's quality check includes spot-verifying citations, which can require MCP access. Use `references/synthesizer.md` verbatim, with each reviewer's full output inlined where marked. The synthesizer returns a structured Accepted / Rejected / Backlog list.
 
 ### 4. Structural enforcement check
 
