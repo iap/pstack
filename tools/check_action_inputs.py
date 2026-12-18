@@ -45,6 +45,7 @@ import time
 import urllib.error
 import urllib.request
 from pathlib import Path
+from typing import Literal
 
 import yaml
 
@@ -381,7 +382,8 @@ def check(
     report: list[str] = []
     failures = 0
     tool_errors = 0
-    resolved: dict[tuple[str, str], set[str] | None] = {}
+    # Keyed by `uses` string; False is the unresolved sentinel.
+    resolved: dict[str, set[str] | None | Literal[False]] = {}
 
     for rel, index, uses, payload in iter_usages(root):
         if isinstance(payload, BaseException):
