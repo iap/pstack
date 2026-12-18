@@ -871,6 +871,23 @@ def _vocab_literals(
                 for comp in comprehensions:
                     _scan_comprehension(comp, env)
 
+            def _bind_target(
+                target: ast.AST, env: dict[str, tuple[str, ...]]
+            ) -> None:
+                # Only a plain name pattern BINDS a new local. A subscript or
+                # attribute target writes through the outer object
+                # (`for G["k"] in ...` mutates G), so it shadows nothing and
+                # is recorded as a mutation.
+                if isinstance(target, ast.Name):
+                    env[target.id] = ("comprehension", target.id)
+                elif isinstance(target, (ast.Tuple, ast.List)):
+                    for element in target.elts:
+                        _bind_target(element, env)
+                elif isinstance(target, ast.Starred):
+                    _bind_target(target.value, env)
+                else:
+                    record(_root_gate(target), env)
+
             def _scan_comprehension(
                 comp: ast.AST, outer_env: dict[str, tuple[str, ...]]
             ) -> None:
@@ -881,9 +898,7 @@ def _vocab_literals(
                 env = dict(outer_env)
                 for generator in comp.generators:  # type: ignore[attr-defined]
                     _scan_expression(generator.iter, env)
-                    for target in ast.walk(generator.target):
-                        if isinstance(target, ast.Name):
-                            env[target.id] = ("comprehension", target.id)
+                    _bind_target(generator.target, env)
                     for condition in generator.ifs:
                         _scan_expression(condition, env)
                 if isinstance(comp, ast.DictComp):

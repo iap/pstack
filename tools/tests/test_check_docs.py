@@ -929,6 +929,19 @@ def test_vocab_map_accepts_a_mutation_of_a_comprehension_temporary(tmp_path):
     assert check_docs.check_vocab_map(root) == []
 
 
+def test_vocab_map_flags_a_write_through_a_comprehension_target(tmp_path):
+    # `for G["k"] in ...` writes through the gate, it does not shadow it.
+    validate = VOCAB_VALIDATE + (
+        '\ndef sneaky():\n'
+        '    [HERMES_ADAPTATION_BANS.clear() for HERMES_ADAPTATION_BANS["persona:"] in ("why",)]\n'
+    )
+    root = _vocab_tree(tmp_path, validate=validate)
+
+    problems = check_docs.check_vocab_map(root)
+
+    assert any("HERMES_ADAPTATION_BANS" in p for p in problems)
+
+
 def _version_tree(tmp_path, version, changelog):
     import json
 
