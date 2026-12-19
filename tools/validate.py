@@ -453,41 +453,35 @@ def check_skills(pkg: Path, rep: Report) -> None:
 
 
 def _files_under(root: Path, base: Path, tracked: set[str] | None) -> Iterator[Path]:
-    """Every file under ``root``, never descending a generated install.
+    """Every file under ``root``, never descending a generated install or a link.
 
-    A generated dependency directory is skipped before descending unless a
-    tracked path lives inside it (the per-file filter keeps those). Directory
-    identity guards symlink cycles, which ``rglob`` handled implicitly.
+    Like ``Path.rglob``, a symlinked directory is not descended, so an alias can
+    never stand in for its target and no cycle guard is needed. A generated
+    dependency directory is skipped before descending unless a tracked path
+    lives inside it (the per-file filter keeps those). Unreadable directories
+    are skipped, as ``rglob`` does.
     """
-    seen: set[tuple[int, int]] = set()
 
     def keeps_tracked(rel: Path) -> bool:
         prefix = rel.as_posix() + "/"
         return tracked is not None and any(path.startswith(prefix) for path in tracked)
 
-    def walk(directory: Path) -> Iterator[Path]:
-        try:
-            info = directory.stat()
-        except OSError:
-            return
-        key = (info.st_dev, info.st_ino)
-        if key in seen:
-            return
-        seen.add(key)
-        for child in directory.iterdir():
-            rel = child.relative_to(base)
-            if child.is_dir():
-                if is_generated_dependency_path(rel) and not keeps_tracked(rel):
-                    continue
-                yield from walk(child)
-            elif child.is_file():
-                if is_generated_dependency_path(rel) and not (
-                    tracked is not None and rel.as_posix() in tracked
-                ):
-                    continue
-                yield child
-
-    yield from walk(root)
+    try:
+        entries = list(root.iterdir())
+    except OSError:
+        return
+    for child in entries:
+        rel = child.relative_to(base)
+        if child.is_dir() and not child.is_symlink():
+            if is_generated_dependency_path(rel) and not keeps_tracked(rel):
+                continue
+            yield from _files_under(child, base, tracked)
+        elif child.is_file():
+            if is_generated_dependency_path(rel) and not (
+                tracked is not None and rel.as_posix() in tracked
+            ):
+                continue
+            yield child
 
 
 def admitted_files(pkg: Path, tracked: set[str] | None = None) -> Iterator[Path]:
@@ -506,7 +500,7 @@ def admitted_files(pkg: Path, tracked: set[str] | None = None) -> Iterator[Path]
         probe = rel / "x" if child.is_dir() else rel
         if not (is_package_path(probe) or is_handwritten_path(probe)):
             continue
-        if child.is_dir():
+        if child.is_dir() and not child.is_symlink():
             yield from _files_under(child, pkg, tracked)
         elif child.is_file():
             yield child
@@ -516,7 +510,7 @@ def zip_root_files(pkg: Path, tracked: set[str] | None = None) -> Iterator[Path]
     """Files under the shipped package roots, the only paths the release ZIP holds."""
     for root in sorted(ZIP_PACKAGE_ROOTS):
         path = pkg / root
-        if path.is_dir():
+        if path.is_dir() and not path.is_symlink():
             yield from _files_under(path, pkg, tracked)
         elif path.is_file():
             yield path
