@@ -137,7 +137,11 @@ def build_principles_index(skills_dir: Path) -> tuple[str, list[str]]:
             parts.append(f"- **{title}** (**{slug}**). {entry}\n")
         parts.append("\n")
     block = "".join(parts).rstrip("\n") + "\n"
-    for slug, (_title, _desc) in entries.items():
-        if f"(**{slug}**)" not in block:
-            drift.append(f"missing entry: {slug}")
+    # Every principle leaf on disk must appear in a group: the block is built
+    # from PRINCIPLE_GROUPS, so checking its own slugs against it is tautological.
+    listed = {slug for _group, slugs in PRINCIPLE_GROUPS for slug in slugs}
+    for leaf in sorted(skills_dir.glob("principle-*/SKILL.md")):
+        slug = leaf.parent.name
+        if slug not in listed:
+            drift.append(f"unlisted principle leaf: {slug}")
     return block, drift
