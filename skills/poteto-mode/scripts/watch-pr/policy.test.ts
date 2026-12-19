@@ -660,13 +660,20 @@ describe("CodeRabbit forgery scope, ordering, and other-bot regression", () => {
     expect(pending).toMatchObject({ kind: "open", reviewAutomationRunning: true });
   });
 
-  it("a forged Greptile pass never clears a real skipped run", async () => {
+  it("a Greptile pass clears a skip only with verified provenance", async () => {
     const forged = await snapshotWith([
       skippedCheck("Greptile Review", { appSlug: "greptile-apps" }),
       passingCheck("Greptile Review", { appSlug: "evil-workflow" }),
       passingCheck("ci"),
     ]);
     expect(classifyPr(forged)).toMatchObject(skippedBlocker);
+    // The `gh pr checks` fast path carries no app slug: fail safe.
+    const ambiguous = await snapshotWith([
+      skippedCheck("Greptile Review", { appSlug: "greptile-apps" }),
+      passingCheck("Greptile Review"),
+      passingCheck("ci"),
+    ]);
+    expect(classifyPr(ambiguous)).toMatchObject(skippedBlocker);
     const real = await snapshotWith([
       skippedCheck("Greptile Review", { appSlug: "greptile-apps" }),
       passingCheck("Greptile Review", { appSlug: "greptile-apps" }),
