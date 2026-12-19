@@ -13,8 +13,8 @@ users at [docs/USING.md](docs/USING.md).
 
 > [!WARNING]
 > **The package is hand-written source and lives at the repository root.**
-> `plugin.json`, `skills/`, `config/`, `README.md` and `LICENSE`
-> are edited directly. The upstream converter (`tools/convert.py`) and the
+> `plugin.json`, `skills/`, `config/`, `README.md`, `LICENSE` and
+> `NOTICE.md` are edited directly. The upstream converter and the
 > pinned-upstream rebuild were retired in the standalone refactor (#156);
 > there is no rebuild step. Validate every package change with
 > `tools/validate.py` and CI.
@@ -49,8 +49,8 @@ Everything below follows from that rule.
   a clean verdict: before the single standing trigger it is simply not yet
   triggered; after triggering, a skipped result follows the recovery path in
   [docs/agent/bot-reviews.md](docs/agent/bot-reviews.md).
-  Run `python tools/pr_merge_gate.py <n>` first — green CI alone is not the
-  merge gate.
+  Run `uv run --frozen python tools/pr_merge_gate.py <n>` first — green CI
+  alone is not the merge gate.
 
 - Do not run a converter or rebuild step to produce the package surfaces.
   Edit `plugin.json`, `skills/`, `config/`, `README.md`,
@@ -64,8 +64,9 @@ Everything below follows from that rule.
   `tools/validate.py` still covers the Hermes-adaptation contract across every
   decodable package file (skills of any suffix, README/NOTICE, `config/`,
   `plugin.json`). The rule also covers prose and paths the gates do not scan.
-- Point hermes `skill_manage`, `/learn`, or background learning at **stock**
-  plugin skills. Personal procedure → local skills, skill tap, or a fork.
+- Never point hermes `skill_manage`, `/learn`, or background learning at
+  **stock** plugin skills. Personal procedure → local skills, skill tap, or a
+  fork.
 - Implement GitLab (`glab`).
 - Require `gt`: `github` and `local` use `gh`/git only (`graphite` was
   removed in 1.0.0), and a missing Graphite must never fail a task that

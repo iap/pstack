@@ -31,6 +31,20 @@ def test_router_links_resolve(tmp_path):
     assert check_docs.check_router_links(root) == []
 
 
+def test_agents_command_paths_must_exist(tmp_path):
+    _write(
+        tmp_path / "AGENTS.md",
+        "Run `uv run --frozen python tools/gone.py <n>` and read `docs/live.md`.\n"
+        "Also `iap/pstack-hermes`, `https://example.com/x`, and `$HERMES_HOME/x`.\n",
+    )
+    _write(tmp_path / "docs" / "live.md", "# live\n")
+    (tmp_path / "tools").mkdir()
+    problems = check_docs.check_agents_command_paths(tmp_path)
+    assert any("tools/gone.py" in item for item in problems)
+    assert not any("docs/live.md" in item for item in problems)
+    assert len(problems) == 1
+
+
 def test_broken_readme_link_fails(tmp_path):
     # README.md links were outside every link gate (router docs only).
     _write(tmp_path / "README.md", "[gone](docs/nope.md) [ext](https://example.com) [anchor](#x)\n")

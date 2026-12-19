@@ -1346,6 +1346,38 @@ def check_release_version(root: Path = ROOT) -> list[str]:
     return problems
 
 
+SPAN_SPLIT_RE = re.compile(r"[\s|()\[\],;]+")
+
+
+def check_agents_command_paths(root: Path = ROOT) -> list[str]:
+    """Every repo-relative path named in an AGENTS.md span exists.
+
+    Tokens that name a tool, an env var, a flag, a placeholder, a URL or another
+    repository (``owner/repo``) are skipped: only a token whose first segment
+    exists at the root is judged.
+    """
+    agents = root / "AGENTS.md"
+    if not agents.is_file():
+        return []
+    problems: list[str] = []
+    for span in re.findall(r"`([^`\n]+)`", _read(agents)):
+        for raw in SPAN_SPLIT_RE.split(span):
+            token = raw.strip("\"'").rstrip(".,:")
+            if (
+                "/" not in token
+                or "://" in token
+                or token.startswith(("/", "$", "-", "~", "<", "."))
+                or "<" in token
+                or ">" in token
+            ):
+                continue
+            if not (root / token.split("/")[0]).exists():
+                continue
+            if not (root / token.rstrip("/")).exists():
+                problems.append(f"AGENTS.md names a missing path: {token}")
+    return problems
+
+
 CHECKS = (
     ("router links resolve", check_router_links),
     ("layout matches .gitattributes", check_layout_manifest),
@@ -1362,6 +1394,7 @@ CHECKS = (
     ("shipped skills keep bot-review vocabulary generic", check_shipped_bot_vocabulary),
     ("README skill catalog matches skills on disk", check_readme_skill_catalog),
     ("README links resolve", check_readme_links),
+    ("AGENTS.md paths exist", check_agents_command_paths),
 )
 
 
