@@ -1004,6 +1004,51 @@ def test_three_coderabbit_attempts_block_even_when_rate_limited():
     assert any("one trigger plus at most one retry" in p for p in problems)
 
 
+def test_trigger_state_counts_every_attempt_beyond_the_retry():
+    def comment(login, body, created, cid):
+        return {"id": cid, "user": {"login": login}, "body": body, "created_at": created}
+
+    first = comment("iap", "@coderabbitai review", "2026-01-01", 1)
+    limit = comment(
+        "coderabbitai[bot]",
+        "## Review limit reached\nNext included review available in 60 minutes",
+        "2026-01-02",
+        2,
+    )
+    retry = comment("iap", "@coderabbitai review", "2026-01-03", 3)
+    limit_again = comment(
+        "coderabbitai[bot]",
+        "## Review limit reached\nNext included review available in 60 minutes",
+        "2026-01-04",
+        4,
+    )
+    third = comment("iap", "@coderabbitai review", "2026-01-05", 5)
+    # Two rate-limited attempts still count as attempts: a third command is
+    # never allowed, even though only one review was spent.
+    assert gate._trigger_state([first, limit, retry, limit_again, third]) == (3, 1)
+
+
+def test_trigger_state_does_not_discount_across_a_human_probe():
+    def comment(login, body, created, cid):
+        return {"id": cid, "user": {"login": login}, "body": body, "created_at": created}
+
+    first = comment("iap", "@coderabbitai review", "2026-01-01", 1)
+    probe = comment("iap", "@coderabbitai rate limit", "2026-01-02", 2)
+    quota = comment(
+        "coderabbitai[bot]", "Review limit reached: 0 remaining", "2026-01-03", 3
+    )
+    second = comment("iap", "@coderabbitai review", "2026-01-04", 4)
+    # The quota reply follows the probe, not the first request: it proves
+    # nothing about that request, so both requests stay spent.
+    assert gate._trigger_state([first, probe, quota, second]) == (2, 2)
+
+    ack = comment("coderabbitai[bot]", "Review in progress", "2026-01-05", 5)
+    retry = comment("iap", "@coderabbitai review", "2026-01-06", 6)
+    # Bot chatter does not break attribution: the notice still precedes the
+    # next human command.
+    assert gate._trigger_state([first, ack, quota, retry]) == (2, 1)
+
+
 def test_greptile_coverage_requires_the_review_check_name():
     other = run("Greptile Something Else", "success", app="greptile-apps")
     assert not gate._greptile_coverage([other])

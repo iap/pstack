@@ -147,6 +147,10 @@ def _trigger_state(comments: list[dict]) -> tuple[int, int]:
     notice before the next request, because that attempt consumed no review.
     The contract allows one trigger plus at most one retry, so both numbers are
     gated: attempts <= 2 and spent <= 1.
+
+    The notice must also be attributable: a reply that arrives after another
+    human comment (e.g. the free ``@coderabbitai rate limit`` probe) is not a
+    rejection of this request, so it never discounts it.
     """
     ordered = sorted(
         comments,
@@ -165,11 +169,19 @@ def _trigger_state(comments: list[dict]) -> tuple[int, int]:
     spent = 0
     for pos, index in enumerate(triggers):
         end = triggers[pos + 1] if pos + 1 < len(triggers) else len(ordered)
-        rate_limited = any(
-            _login(c) in CODERABBIT_LOGINS
-            and CODERABBIT_RATE_LIMIT_RE.search(str(c.get("body") or ""))
-            for c in ordered[index + 1:end]
-        )
+        rate_limited = False
+        for c in ordered[index + 1:end]:
+            login = _login(c)
+            if (
+                login in CODERABBIT_LOGINS
+                and CODERABBIT_RATE_LIMIT_RE.search(str(c.get("body") or ""))
+            ):
+                rate_limited = True
+                break
+            if login and not login.endswith("[bot]"):
+                # A human comment intervened (e.g. the free quota probe), so a
+                # later notice cannot be attributed to this request.
+                break
         if not rate_limited:
             spent += 1
     return len(triggers), spent
