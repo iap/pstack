@@ -70,7 +70,14 @@ GREPTILE_CHECK_NAME = "Greptile Review"
 # the whole visible body (not a substring) keeps a quoted or fenced example out
 # of the count. Bot logins are excluded separately: their summaries quote it.
 CODERABBIT_TRIGGER_RE = re.compile(r"@coderabbitai\s+(?:full\s+)?review", re.IGNORECASE)
-CODERABBIT_RATE_LIMIT_RE = re.compile(r"review limit reached|rate.?limit", re.IGNORECASE)
+CODERABBIT_RATE_LIMIT_RE = re.compile(
+    r"review limit reached|rate limit reached|rate limit exceeded"
+    r"|next included review available",
+    re.IGNORECASE,
+)
+# A review summary quotes the gate's own rate-limit language, so it is never
+# the quota reply that rejected a request.
+CODERABBIT_SUMMARY_MARKER = "summarize by coderabbit.ai"
 # Exact bot identity for the rate-limit notice: a human login that merely
 # starts with "coderabbit" must not discount a spent request.
 CODERABBIT_LOGINS = frozenset({"coderabbitai[bot]"})
@@ -138,6 +145,22 @@ def _login(entry: dict) -> str:
     return str(user.get("login") or "").casefold() if isinstance(user, dict) else ""
 
 
+def _visible_markdown(text: str) -> str:
+    """Text GitHub renders: closed HTML comments removed, an unclosed one hides the rest."""
+    stripped = re.sub(r"<!--.*?-->", "", text or "", flags=re.DOTALL)
+    return stripped.split("<!--", 1)[0]
+
+
+def _rate_limit_notice(comment: dict) -> bool:
+    """True for CodeRabbit's own quota reply, never for a review summary."""
+    if _login(comment) not in CODERABBIT_LOGINS:
+        return False
+    body = str(comment.get("body") or "")
+    if CODERABBIT_SUMMARY_MARKER in body:
+        return False
+    return bool(CODERABBIT_RATE_LIMIT_RE.search(body))
+
+
 def _trigger_state(comments: list[dict]) -> tuple[int, int]:
     """(attempts, spent) for CodeRabbit review requests.
 
@@ -162,7 +185,7 @@ def _trigger_state(comments: list[dict]) -> tuple[int, int]:
         if not login or login.endswith("[bot]"):
             continue
         visible = _outside_fenced_blocks(
-            re.sub(r"<!--.*?-->", "", str(comment.get("body") or ""), flags=re.DOTALL)
+            _visible_markdown(str(comment.get("body") or ""))
         ).strip()
         if CODERABBIT_TRIGGER_RE.fullmatch(visible):
             triggers.append(index)
@@ -172,10 +195,7 @@ def _trigger_state(comments: list[dict]) -> tuple[int, int]:
         rate_limited = False
         for c in ordered[index + 1:end]:
             login = _login(c)
-            if (
-                login in CODERABBIT_LOGINS
-                and CODERABBIT_RATE_LIMIT_RE.search(str(c.get("body") or ""))
-            ):
+            if _rate_limit_notice(c):
                 rate_limited = True
                 break
             if login and not login.endswith("[bot]"):
@@ -266,7 +286,7 @@ def bot_section(body: str) -> tuple[list[str], list[str]] | None:
     considered and the last one carrying boxes wins: an empty earlier heading
     must not hide a complete attestation.
     """
-    visible = _outside_fenced_blocks(re.sub(r"<!--.*?-->", "", body or "", flags=re.DOTALL))
+    visible = _outside_fenced_blocks(_visible_markdown(body))
     found: tuple[list[str], list[str]] | None = None
     for match in BOT_SECTION_RE.finditer(visible):
         rest = visible[match.end():]
@@ -685,7 +705,7 @@ def _ledger_no_review(provider: str, head: str, comments: list[dict]) -> bool:
         rf"^(?:[-*][ \t]+)?{re.escape(provider)}:[ \t]*no review on[ \t]*`?{re.escape(head)}`?[ \t]*$",
         re.IGNORECASE | re.MULTILINE,
     )
-    return bool(pattern.search(_outside_fenced_blocks(manual)))
+    return bool(pattern.search(_outside_fenced_blocks(_visible_markdown(manual))))
 
 
 def _ledger_applies(head_repo: str | None, repo: str) -> bool:

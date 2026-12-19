@@ -1050,6 +1050,51 @@ def test_trigger_state_does_not_discount_across_a_human_probe():
     assert gate._trigger_state([first, ack, quota, retry]) == (2, 1)
 
 
+def test_trigger_state_ignores_rate_limit_prose_in_a_review_summary():
+    def comment(login, body, created, cid):
+        return {"id": cid, "user": {"login": login}, "body": body, "created_at": created}
+
+    trigger = comment("iap", "@coderabbitai review", "2026-01-01", 1)
+    summary = comment(
+        "coderabbitai[bot]",
+        "<!-- This is an auto-generated comment: summarize by coderabbit.ai -->\n"
+        "The gate discounts a retry only with an attributable rate-limit notice.",
+        "2026-01-02",
+        2,
+    )
+    # A review summary that talks about rate limits is not a quota rejection.
+    assert gate._trigger_state([trigger, summary]) == (1, 1)
+
+    retry = comment("iap", "@coderabbitai review", "2026-01-03", 3)
+    assert gate._trigger_state([trigger, summary, retry]) == (2, 2)
+
+
+def test_unclosed_html_comment_hides_the_rest_of_the_body():
+    labels = (
+        "Qodo [bot] findings triaged",
+        "Greptile findings triaged",
+        "CodeRabbit feedback triaged",
+        "All Bot 1 + Bot 2 review threads resolved",
+        "Round ledger comment updated",
+    )
+    unchecked = "\n".join(f"- [ ] {label}" for label in labels)
+    checked = unchecked.replace("[ ]", "[x]")
+    body = (
+        f"## Bot review (gate)\n{unchecked}\n\n"
+        f"<!-- old revision kept for reference\n## Bot review (gate)\n{checked}"
+    )
+    # GitHub renders everything after the unterminated comment as hidden, so
+    # the checked copy must not satisfy the attestation.
+    assert gate.bot_section(body) == ([], list(labels))
+
+
+def test_ledger_waiver_inside_html_comment_is_ignored():
+    head = "a" * 40
+    ledger = _ledger_body(head, f"<!--\n- Qodo: no review on {head}\n-->\n")
+    comments = [_ledger_comment(ledger)]
+    assert not gate._ledger_no_review("Qodo", head, comments)
+
+
 def test_greptile_coverage_requires_the_review_check_name():
     other = run("Greptile Something Else", "success", app="greptile-apps")
     assert not gate._greptile_coverage([other])
