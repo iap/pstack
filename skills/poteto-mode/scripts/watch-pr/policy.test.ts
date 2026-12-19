@@ -646,6 +646,19 @@ describe("CodeRabbit forgery scope, ordering, and other-bot regression", () => {
     ]);
     expect(classifyPr(onlySkipped)).toMatchObject(skippedBlocker);
   });
+
+  it("classifies Greptile as a review bot", async () => {
+    const onlySkipped = await snapshotWith([
+      skippedCheck("Greptile Review"),
+      passingCheck("ci"),
+    ]);
+    expect(classifyPr(onlySkipped)).toMatchObject(skippedBlocker);
+    const pending = await snapshotWith([
+      pendingCheck("Greptile Review"),
+      passingCheck("ci"),
+    ]);
+    expect(pending).toMatchObject({ kind: "open", reviewAutomationRunning: true });
+  });
 });
 
 describe("CodeRabbit cross-identity, provenanceAttempted, and databaseId ordering", () => {

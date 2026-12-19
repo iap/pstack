@@ -54,6 +54,7 @@ const AUTOMATION_TOKENS = [
   "review automation",
   "coderabbit",
   "qodo",
+  "greptile",
 ] as const;
 const isReviewBotCheck = (check: T.Check): boolean =>
   AUTOMATION_TOKENS.some((token) => check.name.toLowerCase().includes(token));
