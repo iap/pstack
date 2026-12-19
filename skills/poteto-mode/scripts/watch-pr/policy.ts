@@ -58,6 +58,16 @@ const AUTOMATION_TOKENS = [
 ] as const;
 const isReviewBotCheck = (check: T.Check): boolean =>
   AUTOMATION_TOKENS.some((token) => check.name.toLowerCase().includes(token));
+// GitHub's app slug for Greptile, parity with GREPTILE_APP in
+// tools/pr_merge_gate.py: a matching check name alone is not provenance.
+export const GREPTILE_APP_SLUG = "greptile-apps";
+// A Greptile-named check from a different app is a forgery: it must never
+// clear a skipped run from the real app. Absent appSlug keeps the back-compat
+// behaviour (the fast path carries no app field).
+const isGreptileForgery = (check: T.Check): boolean =>
+  check.name.toLowerCase().includes("greptile") &&
+  check.appSlug !== undefined &&
+  check.appSlug !== GREPTILE_APP_SLUG;
 // GitHub's app slug for CodeRabbit, parity with CODERABBIT_APP in
 // tools/pr_merge_gate.py. A matching check name alone is not provenance.
 export const CODERABBIT_APP_SLUG = "coderabbitai";
@@ -173,9 +183,9 @@ const skippedReviewBot = (
       group.some((check) => check.kind === "skipped") &&
       !group.some(
         (check) =>
-          check.kind === "passed" ||
           check.kind === "pending" ||
-          check.reportedState === "SUCCESS"
+          ((check.kind === "passed" || check.reportedState === "SUCCESS") &&
+            !isGreptileForgery(check))
       )
     );
   });

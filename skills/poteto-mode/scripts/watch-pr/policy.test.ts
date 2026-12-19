@@ -659,6 +659,21 @@ describe("CodeRabbit forgery scope, ordering, and other-bot regression", () => {
     ]);
     expect(pending).toMatchObject({ kind: "open", reviewAutomationRunning: true });
   });
+
+  it("a forged Greptile pass never clears a real skipped run", async () => {
+    const forged = await snapshotWith([
+      skippedCheck("Greptile Review", { appSlug: "greptile-apps" }),
+      passingCheck("Greptile Review", { appSlug: "evil-workflow" }),
+      passingCheck("ci"),
+    ]);
+    expect(classifyPr(forged)).toMatchObject(skippedBlocker);
+    const real = await snapshotWith([
+      skippedCheck("Greptile Review", { appSlug: "greptile-apps" }),
+      passingCheck("Greptile Review", { appSlug: "greptile-apps" }),
+      passingCheck("ci"),
+    ]);
+    expect(classifyPr(real).kind).toBe("ready");
+  });
 });
 
 describe("CodeRabbit cross-identity, provenanceAttempted, and databaseId ordering", () => {
