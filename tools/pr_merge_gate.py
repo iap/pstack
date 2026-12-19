@@ -145,7 +145,7 @@ def _login(entry: dict) -> str:
     return str(user.get("login") or "").casefold() if isinstance(user, dict) else ""
 
 
-_FENCE_LINE_RE = re.compile(r"^[ \t]*(`{3,}|~{3,})[ \t]*(\S.*)?$")
+_FENCE_LINE_RE = re.compile(r"^ {0,3}(`{3,}|~{3,})[ \t]*(\S.*)?$")
 
 
 def _visible_markdown(text: str) -> str:

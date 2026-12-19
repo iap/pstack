@@ -1055,17 +1055,21 @@ def test_trigger_state_ignores_rate_limit_prose_in_a_review_summary():
         return {"id": cid, "user": {"login": login}, "body": body, "created_at": created}
 
     trigger = comment("iap", "@coderabbitai review", "2026-01-01", 1)
+    notice = "Review limit reached; next included review available in 60 minutes."
     summary = comment(
         "coderabbitai[bot]",
-        "<!-- This is an auto-generated comment: summarize by coderabbit.ai -->\n"
-        "The gate discounts a retry only with an attributable rate-limit notice.",
+        "<!-- This is an auto-generated comment: summarize by coderabbit.ai -->\n" + notice,
         "2026-01-02",
         2,
     )
     # A review summary that talks about rate limits is not a quota rejection.
     assert gate._trigger_state([trigger, summary]) == (1, 1)
+    # The same reply without the summary marker does count as a notice, so the
+    # assertion above binds to the marker guard.
+    reply = comment("coderabbitai[bot]", notice, "2026-01-02", 3)
+    assert gate._trigger_state([trigger, reply]) == (1, 0)
 
-    retry = comment("iap", "@coderabbitai review", "2026-01-03", 3)
+    retry = comment("iap", "@coderabbitai review", "2026-01-03", 4)
     assert gate._trigger_state([trigger, summary, retry]) == (2, 2)
 
 
@@ -1114,6 +1118,22 @@ def test_unclosed_comment_inside_a_fence_stays_visible():
         "created_at": "2026-01-01",
     }
     assert gate._trigger_state([trigger]) == (1, 1)
+
+
+def test_four_space_fence_does_not_keep_a_comment_open():
+    head = "a" * 40
+    # GitHub renders a 4-space-indented fence as an indented code block, so the
+    # following comment opener is real and hides the rest of the body.
+    body = (
+        "    ```\n<!-- hidden\n    ```\n\n"
+        "## Bot review (gate)\n- [x] Qodo [bot] findings triaged\n"
+    )
+    assert gate.bot_section(body) is None
+
+    ledger = _ledger_body(
+        head, f"    ```\n<!-- hidden\n    ```\n- Qodo: no review on {head}\n"
+    )
+    assert not gate._ledger_no_review("Qodo", head, [_ledger_comment(ledger)])
 
 
 def test_ledger_waiver_inside_html_comment_is_ignored():
