@@ -30,6 +30,7 @@ import re
 import subprocess
 import sys
 import tempfile
+from collections.abc import Iterator
 from pathlib import Path
 
 import yaml
@@ -451,11 +452,59 @@ def check_skills(pkg: Path, rep: Report) -> None:
         rep.ok("issue #107: no inline-shell `!` trigger in TS patterns")
 
 
+def admitted_files(pkg: Path, tracked: set[str] | None = None) -> Iterator[Path]:
+    """Files under ``pkg`` passing the package/handwritten admission filters.
+
+    The walk prunes at the top level, so its cost tracks the package instead of
+    the whole checkout (scratch dirs, ``.git``, ``.venv``). The prune calls the
+    same predicates the per-file filter does, and those predicates read only the
+    first path component, so the selected set is identical to a full walk.
+    """
+    for child in pkg.iterdir():
+        rel = child.relative_to(pkg)
+        # A directory is judged as its children are: the predicates treat a
+        # one-part path as a root FILE name, so probe a file beneath it.
+        probe = rel / "x" if child.is_dir() else rel
+        if not (is_package_path(probe) or is_handwritten_path(probe)):
+            continue
+        if is_generated_dependency_path(rel):
+            # The per-file filter keeps a TRACKED file even inside a generated
+            # install, so such a subtree is descended, never pruned.
+            keeps_tracked = tracked is not None and any(
+                path.startswith(rel.as_posix() + "/") for path in tracked
+            )
+            if not keeps_tracked:
+                continue
+        if child.is_dir():
+            for path in child.rglob("*"):
+                if not path.is_file():
+                    continue
+                rel_path = path.relative_to(pkg)
+                is_tracked_path = (
+                    tracked is not None and rel_path.as_posix() in tracked
+                )
+                if is_generated_dependency_path(rel_path) and not is_tracked_path:
+                    continue
+                yield path
+        elif child.is_file():
+            yield child
+
+
+def zip_root_files(pkg: Path) -> Iterator[Path]:
+    """Files under the shipped package roots, the only paths the release ZIP holds."""
+    for root in sorted(ZIP_PACKAGE_ROOTS):
+        path = pkg / root
+        if path.is_dir():
+            yield from (child for child in path.rglob("*") if child.is_file())
+        elif path.is_file():
+            yield path
+
+
 def check_encoding(pkg: Path, rep: Report, tracked: set[str] | None = None) -> None:
     bom_files, crlf_files, bare_cr_files, utf8_files, checked = [], [], [], [], 0
     # None means "no Git filter" (tests, non-git checkouts); main() passes the
     # tracked set so on-disk scratch cannot fail the gate.
-    for p in pkg.rglob("*"):
+    for p in admitted_files(pkg, tracked):
         if not p.is_file():
             continue
         rel = p.relative_to(pkg)
@@ -539,12 +588,8 @@ def check_path_lengths(pkg: Path, rep: Report, tracked: set[str] | None = None) 
     candidates: set[str] = set()
     if tracked is not None:
         candidates.update(tracked)
-    for path in pkg.rglob("*"):
-        if not path.is_file():
-            continue
-        rel = path.relative_to(pkg)
-        if rel.parts and rel.parts[0] in ZIP_PACKAGE_ROOTS:
-            candidates.add(rel.as_posix())
+    for path in zip_root_files(pkg):
+        candidates.add(path.relative_to(pkg).as_posix())
     overlong: list[str] = []
     overlong_dirs: set[str] = set()
     longest = 0
@@ -774,7 +819,7 @@ def check_conflict_markers(pkg: Path, rep: Report, tracked: set[str] | None = No
     """
     markers = ("<<<<<<<", ">>>>>>>", "|||||||")
     bad = []
-    for p in sorted(pkg.rglob("*")):
+    for p in sorted(admitted_files(pkg, tracked)):
         if not p.is_file():
             continue
         rel = p.relative_to(pkg)
