@@ -23,6 +23,7 @@ import {
   failedCheck,
   passingCheck,
   pendingCheck,
+  skippedCheck,
 } from "./fakes.test-helper.ts";
 import { latestRun } from "./checks-order.ts";
 import { parsePrNumber } from "./types.ts";
@@ -42,6 +43,43 @@ describe("checks fallback chain", () => {
     expect(read.source).toBe("gh-pr-checks");
     expect(read.checks.map((check) => check.name)).toEqual(["fast"]);
     expect(reader.calls).toEqual(["checksFastPath"]);
+  });
+
+  it("reads Greptile app provenance from the rollup", async () => {
+    const reader = fakeReader({
+      fastPath: {
+        kind: "checks",
+        checks: [
+          skippedCheck("Greptile Review"),
+          passingCheck("Greptile Review"),
+          passingCheck("ci"),
+        ],
+      },
+      rollupPages: [
+        {
+          checks: [
+            skippedCheck("Greptile Review", {
+              appSlug: "greptile-apps",
+              databaseId: 1,
+            }),
+            passingCheck("Greptile Review", {
+              appSlug: "greptile-apps",
+              databaseId: 2,
+            }),
+            passingCheck("ci", { appSlug: "github-actions" }),
+          ],
+          endCursor: null,
+        },
+      ],
+    });
+    const read = await resolveChecks(reader, context);
+    const greptile = read.checks.filter(
+      (check) => check.name === "Greptile Review"
+    );
+    // Latest per identity wins; the fast entries carry no app field.
+    expect(greptile.map((check) => [check.kind, check.appSlug])).toEqual([
+      ["passed", "greptile-apps"],
+    ]);
   });
 
   it("paginates GraphQL when the fast path is unusable", async () => {

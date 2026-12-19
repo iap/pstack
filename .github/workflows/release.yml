@@ -190,6 +190,19 @@ jobs:
           git show origin/master:tools/check_dual_lock.py > "$RUNNER_TEMP/check_dual_lock.py"
           python3 "$RUNNER_TEMP/check_dual_lock.py" --root skills/poteto-mode
 
+      # Info-ZIP follows directory symlinks, so a link in the packaged surface
+      # would ship files the loader never sees and validation never checks.
+      # Refuse to package any link, before the build spends its time.
+      - name: Reject symlinks in the packaged surface
+        shell: bash
+        run: |
+          set -euo pipefail
+          links="$(find plugin.json skills config README.md LICENSE NOTICE.md -type l)"
+          if [ -n "$links" ]; then
+            echo "::error::release source contains symlinks: $links"
+            exit 1
+          fi
+
       # Shared build prologue: every caller validates the same checked-out
       # tree, so a release cannot be cut from a divergent copy of the steps.
       - name: Build package

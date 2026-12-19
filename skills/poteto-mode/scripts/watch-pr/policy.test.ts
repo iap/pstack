@@ -646,6 +646,41 @@ describe("CodeRabbit forgery scope, ordering, and other-bot regression", () => {
     ]);
     expect(classifyPr(onlySkipped)).toMatchObject(skippedBlocker);
   });
+
+  it("classifies Greptile as a review bot", async () => {
+    const onlySkipped = await snapshotWith([
+      skippedCheck("Greptile Review"),
+      passingCheck("ci"),
+    ]);
+    expect(classifyPr(onlySkipped)).toMatchObject(skippedBlocker);
+    const pending = await snapshotWith([
+      pendingCheck("Greptile Review"),
+      passingCheck("ci"),
+    ]);
+    expect(pending).toMatchObject({ kind: "open", reviewAutomationRunning: true });
+  });
+
+  it("a Greptile pass clears a skip only with verified provenance", async () => {
+    const forged = await snapshotWith([
+      skippedCheck("Greptile Review", { appSlug: "greptile-apps" }),
+      passingCheck("Greptile Review", { appSlug: "evil-workflow" }),
+      passingCheck("ci"),
+    ]);
+    expect(classifyPr(forged)).toMatchObject(skippedBlocker);
+    // The `gh pr checks` fast path carries no app slug: fail safe.
+    const ambiguous = await snapshotWith([
+      skippedCheck("Greptile Review", { appSlug: "greptile-apps" }),
+      passingCheck("Greptile Review"),
+      passingCheck("ci"),
+    ]);
+    expect(classifyPr(ambiguous)).toMatchObject(skippedBlocker);
+    const real = await snapshotWith([
+      skippedCheck("Greptile Review", { appSlug: "greptile-apps" }),
+      passingCheck("Greptile Review", { appSlug: "greptile-apps" }),
+      passingCheck("ci"),
+    ]);
+    expect(classifyPr(real).kind).toBe("ready");
+  });
 });
 
 describe("CodeRabbit cross-identity, provenanceAttempted, and databaseId ordering", () => {
