@@ -129,6 +129,16 @@ welcome as PRs there.
 > **stock** pstack skills inside the plugin install (including namespaced
 > `pstack:…` skills). Plugin updates collide with those edits. Put improvements on a tap, a fork, or local skills instead.
 
+### External skills the playbooks name
+
+Some playbooks ask for a skill this package does not ship. Install it from your own skill source if you want the full pass. When one is absent the playbook records that pass as incomplete instead of pretending it ran: an absent `deslop` leaves the slop-strip pass incomplete, and an absent control skill leaves the live verdict incomplete when one is required.
+
+| Skill | What it adds |
+|---|---|
+| `deslop` | A slop-strip pass over prose before commit or review |
+| `control-ui` | Driving a browser, Electron or web UI for live proof |
+| `control-cli` | Driving a CLI or TUI for live proof |
+
 > [!WARNING]
 > Keep the hermes vocabulary when editing skills — `delegate_task`,
 > `clarify`, `session_search`, `hermes cron`, `hermesbot`. The security
