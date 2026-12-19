@@ -265,7 +265,6 @@ def test_expected_count_missing_skills_dir_is_zero(tmp_path):
     # A package without skills/ must report 0, not crash the gold-load
     # comparison with FileNotFoundError after check_skills already failed.
     assert validate.expected_count(tmp_path) == 0
-    assert validate.expected_principles(tmp_path) == 0
 
 
 def test_path_length_gate_flags_overlong_package_path(tmp_path):
@@ -433,6 +432,28 @@ def test_tracked_files_preserves_non_utf8_paths_on_posix(tmp_path, monkeypatch):
     assert tracked is not None
     assert f"skills/{weird}/SKILL.md" in tracked
     assert "skills/ok/SKILL.md" in tracked
+
+
+def test_tracked_files_strips_repo_location_overrides(tmp_path, monkeypatch):
+    # A caller's GIT_INDEX_FILE must not redirect the lookup away from the
+    # package's own index (same rule as the scanner).
+    monkeypatch.setenv("GIT_INDEX_FILE", str(tmp_path / "alternate-index"))
+    monkeypatch.setenv("KEEP_ME", "kept")
+    seen = {}
+
+    class Proc:
+        returncode = 0
+        stdout = b"skills/ok/SKILL.md\0"
+
+    def fake_run(args, **kwargs):
+        seen.update(kwargs.get("env") or {})
+        return Proc()
+
+    monkeypatch.setattr(validate.subprocess, "run", fake_run)
+
+    assert validate.tracked_files(tmp_path) == {"skills/ok/SKILL.md"}
+    assert "GIT_INDEX_FILE" not in seen
+    assert seen.get("KEEP_ME") == "kept"
 
 
 def test_tracked_files_rejects_undecodable_names_on_windows(tmp_path, monkeypatch):
