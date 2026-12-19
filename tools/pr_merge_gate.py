@@ -147,6 +147,10 @@ def _login(entry: dict) -> str:
 
 _FENCE_RE = re.compile(r"^( *)(`{3,}|~{3,})[ \t]*(\S.*)?$")
 _LIST_ITEM_RE = re.compile(r"^( *)([-*+]|\d{1,9}[.)])( +)(\S.*)?$")
+# Blocks that cannot be a lazy paragraph continuation, so they end a list item.
+_BLOCK_START_RE = re.compile(
+    r"^ {0,3}(?:#{1,6}(?:[ \t]|$)|>|(?:[-*+]|\d{1,9}[.)])[ \t]|`{3,}|~{3,}|<)"
+)
 
 
 def _strip_comments(line: str, in_comment: bool) -> tuple[str, bool]:
@@ -194,17 +198,25 @@ def _visible_markdown(text: str) -> str:
     kept: list[str] = []
     fence: tuple[str, int] | None = None
     list_indent: int | None = None
+    pending_blank = False
     in_comment = False
     for line in (text or "").splitlines():
         indent = len(line) - len(line.lstrip(" "))
         item = _LIST_ITEM_RE.match(line)
         if not line.strip():
+            pending_blank = True
             kept.append(line)
             continue
-        if indent < (list_indent or 0) and not item:
-            # An unindented block (e.g. a heading) ends the list: a later
-            # four-space fence is top-level indented code, never list content.
+        if (
+            indent < (list_indent or 0)
+            and not item
+            and (pending_blank or _BLOCK_START_RE.match(line))
+        ):
+            # A blank line or a new block (e.g. a heading) ends the list; a lazy
+            # paragraph continuation does not, and a later four-space fence is
+            # still list content there.
             list_indent = None
+        pending_blank = False
         if item:
             list_indent = len(item.group(1)) + len(item.group(2)) + len(item.group(3))
         marker = _FENCE_RE.match(line)

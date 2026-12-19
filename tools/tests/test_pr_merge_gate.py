@@ -1169,6 +1169,25 @@ def test_invalid_fence_info_stray_backtick_and_stale_list_do_not_hide_boxes():
     assert gate.bot_section(stale) is None
 
 
+def test_list_paragraph_continuation_keeps_the_nested_fence():
+    labels = (
+        "Qodo [bot] findings triaged",
+        "Greptile findings triaged",
+        "CodeRabbit feedback triaged",
+        "All Bot 1 + Bot 2 review threads resolved",
+        "Round ledger comment updated",
+    )
+    checked = "\n".join(f"- [x] {label}" for label in labels)
+    # A lazy continuation line does not end the list item, so the four-space
+    # fence below is still list content and the comment opener is literal.
+    body = (
+        "- Example\ncontinued description\n\n"
+        "    ```html\n    <!-- literal example\n    ```\n\n"
+        "## Bot review (gate)\n" + checked
+    )
+    assert gate.bot_section(body) == (list(labels), [])
+
+
 def test_four_space_fence_does_not_keep_a_comment_open():
     head = "a" * 40
     # GitHub renders a 4-space-indented fence as an indented code block, so the
