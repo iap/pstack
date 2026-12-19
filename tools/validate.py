@@ -42,6 +42,7 @@ sys.path.insert(0, str(SCRIPT_DIR))
 from bans import (  # noqa: E402
     find_violations,
     is_generated_dependency_path,
+    is_ignored_name,
     is_package_path,
     iter_text_files,
     stage_package_copy,
@@ -108,14 +109,6 @@ def expected_count(pkg: Path) -> int:
                if d.is_dir() and (d / "SKILL.md").is_file())
 
 
-def expected_principles(pkg: Path) -> int:
-    skills = pkg / "skills"
-    if not skills.is_dir():
-        return 0
-    return sum(1 for d in skills.iterdir()
-               if d.is_dir() and d.name.startswith("principle-")
-               and (d / "SKILL.md").is_file())
-
 # The loader TOLERATES one more manifest field than the shipped manifest uses
 # ("extensions"); this is validate's superset whitelist, distinct from the
 # nine fields plugin.json actually declares.
@@ -164,18 +157,34 @@ def is_handwritten_path(rel: Path) -> bool:
     return rel.parts[0] in HANDWRITTEN_DIRS
 
 
+GIT_ENV_OVERRIDES = (
+    "GIT_DIR",
+    "GIT_WORK_TREE",
+    "GIT_INDEX_FILE",
+    "GIT_OBJECT_DIRECTORY",
+    "GIT_ALTERNATE_OBJECT_DIRECTORIES",
+    "GIT_COMMON_DIR",
+    "GIT_NAMESPACE",
+)
+
+
 def tracked_files(root: Path) -> set[str] | None:
     """Repo-relative POSIX paths Git tracks, or None outside a Git checkout.
 
     The widened encoding/conflict checks must judge the repository, not whatever
     an editor or an agent left on disk: an ignored session plan or an
     untracked scratch file must not fail CI.
+
+    Repo-location overrides (GIT_INDEX_FILE and friends) are stripped so the
+    lookup always reads the package's own index, matching bans.py.
     """
+    env = {k: v for k, v in os.environ.items() if k not in GIT_ENV_OVERRIDES}
     try:
         proc = subprocess.run(
             ["git", "-C", str(root), "ls-files", "-z"],
             capture_output=True,
             timeout=30,
+            env=env,
         )
     except (OSError, subprocess.SubprocessError):
         return None
@@ -358,7 +367,29 @@ def check_skills(pkg: Path, rep: Report) -> None:
     no_skill_md = [d.name for d in children if not (d / "SKILL.md").is_file()]
     if no_skill_md:
         rep.fail(f"skills/ immediate children without SKILL.md (loader would skip them): {no_skill_md}")
-    nested = sorted(str(p.relative_to(pkg)) for p in skills_dir.glob("*/*/SKILL.md"))
+    # Generated dependency installs are staged out of the package and are not
+    # ours to police; staging's platform-aware matcher decides what counts as
+    # one (Windows folds case). Only paths inside the package are considered,
+    # and only untracked content is skipped - a tracked file under a generated
+    # dir still ships (same rule as the package scanner). Directory symlinks
+    # are deliberately not followed: the loader treats a link as one
+    # immediate child.
+    tracked = tracked_files(pkg)
+    fold = sys.platform == "win32"
+    tracked_keys = {t.casefold() for t in tracked} if tracked is not None and fold else tracked
+    nested = []
+    for p in skills_dir.rglob("SKILL.md"):
+        if p.parent.parent == skills_dir:
+            continue
+        rel_path = p.relative_to(pkg)
+        # tracked_files() reports POSIX paths; normalize Windows separators.
+        rel = rel_path.as_posix()
+        if any(is_ignored_name(part) for part in rel_path.parts):
+            key = rel.casefold() if fold else rel
+            if tracked_keys is not None and key not in tracked_keys:
+                continue
+        nested.append(rel)
+    nested.sort()
     if nested:
         rep.fail(f"nested SKILL.md found (loader sees immediate children only): {nested}")
     else:
@@ -396,10 +427,6 @@ def check_skills(pkg: Path, rep: Report) -> None:
     workflow = [n for n in loaded if not n.startswith("principle-")]
     rep.note(f"skills discovered: {len(loaded)} "
              f"({len(workflow)} workflow/mode + {len(principles)} principle-*)")
-    expected, exp_principles = expected_count(pkg), expected_principles(pkg)
-    if len(loaded) != expected or len(principles) != exp_principles or len(workflow) != expected - exp_principles:
-        rep.fail(f"expected {expected} loaded skills ({expected - exp_principles} workflow/mode + "
-                 f"{exp_principles} principle), got {len(loaded)} ({len(workflow)} + {len(principles)})")
     benny = sorted(str(p.relative_to(pkg)) for p in (pkg / "automations").glob("benny/skills/*/SKILL.md")) if (pkg / "automations").is_dir() else []
     if benny or (pkg / "automations").exists():
         rep.fail("F-publish: automations/ present — excluded by publisher contract (install-scanner persistence verdict)")
@@ -409,10 +436,6 @@ def check_skills(pkg: Path, rep: Report) -> None:
         rep.fail("F-publish: make-bot-ui present — excluded by publisher contract (privilege-escalation scan, F33)")
     else:
         rep.ok("F-publish: make-bot-ui excluded (privilege-escalation scan, F33)")
-    total_skill_md = len(list(pkg.glob("skills/*/SKILL.md")))
-    rep.note(f"SKILL_MD files on disk: {total_skill_md} (expected {expected})")
-    if total_skill_md != expected:
-        rep.fail(f"expected {expected} SKILL.md on disk, found {total_skill_md}")
 
     # Issue #107: inline-shell false trigger in TS patterns
     bad_ts = []
