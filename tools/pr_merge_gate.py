@@ -147,6 +147,8 @@ def _login(entry: dict) -> str:
 
 _FENCE_RE = re.compile(r"^( *)(`{3,}|~{3,})[ \t]*(\S.*)?$")
 _LIST_ITEM_RE = re.compile(r"^( *)([-*+]|\d{1,9}[.)])( +)(\S.*)?$")
+# A thematic break wins over a list item: `- - -` is a rule, not a bullet.
+_THEMATIC_RE = re.compile(r"^ {0,3}(?:[-*_][ \t]*){3,}$")
 # Blocks that cannot be a lazy paragraph continuation, so they end a list item.
 # `<` only counts for HTML block starts (CommonMark type 1-7, tag names
 # case-insensitive): an inline tag such as <em> continues a paragraph instead
@@ -213,7 +215,8 @@ def _visible_markdown(text: str) -> str:
     in_comment = False
     for line in (text or "").splitlines():
         indent = len(line) - len(line.lstrip(" "))
-        item = _LIST_ITEM_RE.match(line)
+        thematic = _THEMATIC_RE.match(line)
+        item = None if thematic else _LIST_ITEM_RE.match(line)
         if not line.strip():
             pending_blank = True
             kept.append(line)
@@ -228,6 +231,8 @@ def _visible_markdown(text: str) -> str:
             # still list content there.
             list_indent = None
         pending_blank = False
+        if thematic:
+            list_indent = None
         if item:
             list_indent = len(item.group(1)) + len(item.group(2)) + len(item.group(3))
         marker = _FENCE_RE.match(line)

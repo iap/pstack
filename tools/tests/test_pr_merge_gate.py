@@ -1192,7 +1192,7 @@ def test_horizontal_rule_and_uppercase_html_end_the_list():
     head = "a" * 40
     hidden = "    ```\n<!-- hidden\n    ```\n\n"
     section = "## Bot review (gate)\n- [x] Qodo [bot] findings triaged\n"
-    for opener in ("***", "<DIV></DIV>"):
+    for opener in ("***", "<DIV></DIV>", "- - -"):
         body = f"- Example\n{opener}\n\n{hidden}{section}"
         assert gate.bot_section(body) is None, opener
         ledger = _ledger_body(
