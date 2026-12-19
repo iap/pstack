@@ -54,9 +54,19 @@ const AUTOMATION_TOKENS = [
   "review automation",
   "coderabbit",
   "qodo",
+  "greptile",
 ] as const;
 const isReviewBotCheck = (check: T.Check): boolean =>
   AUTOMATION_TOKENS.some((token) => check.name.toLowerCase().includes(token));
+// GitHub's app slug for Greptile, parity with GREPTILE_APP in
+// tools/pr_merge_gate.py: a matching check name alone is not provenance.
+export const GREPTILE_APP_SLUG = "greptile-apps";
+// A Greptile pass clears a skipped run only with verified provenance. The
+// `gh pr checks` fast path carries no app field, so absent data never clears
+// (fail-safe: the watcher blocks instead of reporting READY on a lookalike).
+const clearsGreptileSkip = (check: T.Check): boolean =>
+  !check.name.toLowerCase().includes("greptile") ||
+  check.appSlug === GREPTILE_APP_SLUG;
 // GitHub's app slug for CodeRabbit, parity with CODERABBIT_APP in
 // tools/pr_merge_gate.py. A matching check name alone is not provenance.
 export const CODERABBIT_APP_SLUG = "coderabbitai";
@@ -172,9 +182,9 @@ const skippedReviewBot = (
       group.some((check) => check.kind === "skipped") &&
       !group.some(
         (check) =>
-          check.kind === "passed" ||
           check.kind === "pending" ||
-          check.reportedState === "SUCCESS"
+          ((check.kind === "passed" || check.reportedState === "SUCCESS") &&
+            clearsGreptileSkip(check))
       )
     );
   });
