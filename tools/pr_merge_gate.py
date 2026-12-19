@@ -170,8 +170,11 @@ def _strip_comments(line: str, in_comment: bool) -> tuple[str, bool]:
             run = ticks.group(0)
             close = line.find(run, i + len(run))
             if close < 0:
-                out.append(line[i:])
-                return "".join(out), False
+                # An unmatched run is literal text, not a code span: keep
+                # scanning so a later comment opener is still seen.
+                out.append(run)
+                i += len(run)
+                continue
             out.append(line[i:close + len(run)])
             i = close + len(run)
             continue
@@ -191,18 +194,17 @@ def _visible_markdown(text: str) -> str:
     kept: list[str] = []
     fence: tuple[str, int] | None = None
     list_indent: int | None = None
-    pending_blank = False
     in_comment = False
     for line in (text or "").splitlines():
         indent = len(line) - len(line.lstrip(" "))
         item = _LIST_ITEM_RE.match(line)
         if not line.strip():
-            pending_blank = True
             kept.append(line)
             continue
-        if pending_blank and indent < (list_indent or 0) and not item:
+        if indent < (list_indent or 0) and not item:
+            # An unindented block (e.g. a heading) ends the list: a later
+            # four-space fence is top-level indented code, never list content.
             list_indent = None
-        pending_blank = False
         if item:
             list_indent = len(item.group(1)) + len(item.group(2)) + len(item.group(3))
         marker = _FENCE_RE.match(line)
@@ -219,6 +221,7 @@ def _visible_markdown(text: str) -> str:
         if (
             not in_comment
             and marker
+            and not (marker.group(2)[0] == "`" and "`" in (marker.group(3) or ""))
             and (
                 indent <= 3
                 or (

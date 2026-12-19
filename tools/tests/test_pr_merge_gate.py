@@ -1145,6 +1145,30 @@ def test_list_nested_fence_and_inline_code_keep_visible_text():
     assert gate.bot_section(inline) == (list(labels), [])
 
 
+def test_invalid_fence_info_stray_backtick_and_stale_list_do_not_hide_boxes():
+    labels = (
+        "Qodo [bot] findings triaged",
+        "Greptile findings triaged",
+        "CodeRabbit feedback triaged",
+        "All Bot 1 + Bot 2 review threads resolved",
+        "Round ledger comment updated",
+    )
+    checked = "\n".join(f"- [x] {label}" for label in labels)
+    section = "## Bot review (gate)\n" + checked
+
+    # A backtick fence's info string may not contain a backtick: not a fence.
+    invalid = "``` foo`bar\n<!-- hidden\n````\n" + section
+    assert gate.bot_section(invalid) is None
+
+    # An unmatched backtick is literal, so the opener after it is a comment.
+    stray = "Example: `<!-- hidden\n" + section
+    assert gate.bot_section(stray) is None
+
+    # An unindented heading ends the list, so the indented fence is code.
+    stale = "- example\n# Done\n\n    ```\n<!-- hidden\n    ```\n" + section
+    assert gate.bot_section(stale) is None
+
+
 def test_four_space_fence_does_not_keep_a_comment_open():
     head = "a" * 40
     # GitHub renders a 4-space-indented fence as an indented code block, so the
