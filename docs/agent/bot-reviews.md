@@ -33,14 +33,16 @@ contributor-facing short form and must stay consistent with this file;
 
 There are two roles.
 
-- **Bot A** - the automatic reviewer: it reviews an open PR without a trigger,
-  and may re-review a new head automatically.
+- **Bot A** - the automatic reviewers: they review an open PR without a
+  trigger, and may re-review a new head automatically. A role can hold more
+  than one provider; it is clean only when EVERY provider is clean or waived
+  (AND, never OR).
 - **Bot B** - the single owner-triggered review: exactly one per PR, posted
   only after Bot A is clean on the current head.
 
-| Role | Provider today | Identity |
+| Role | Providers today | Identity |
 |---|---|---|
-| Bot A | Qodo | `qodo-code-review[bot]` |
+| Bot A | Qodo, Greptile | `qodo-code-review[bot]`; `greptile-apps[bot]` (app slug `greptile-apps`) |
 | Bot B | CodeRabbit | `coderabbitai` app |
 
 `Bot 1`/`Bot 2` in existing artifacts (the PR template's boxes, ledger rows)
@@ -77,9 +79,10 @@ Trust rules that apply to every provider:
 - A missing seat, a rate-limit response, a skipped check, or an `unknown`
   capability is never clean: missing seat is `WAIT`; rate-limit/skip is
   `NO_VERDICT`; `unknown` is `UNVERIFIED`.
-- Waiver literals are provider-specific. Today the gate reads only
-  `Qodo: no review on <head>`; a Bot-B waiver is a ledger record for humans,
-  not a gate input.
+- Waiver literals are provider-specific: the gate reads one per Bot-A provider,
+  each as its own standalone ledger line (`Qodo: no review on <head>`,
+  `Greptile: no review on <head>`), and each waives only that provider's
+  coverage leg. A Bot-B waiver is a ledger record for humans, not a gate input.
 
 ## Status vocabulary
 
@@ -94,7 +97,7 @@ gate progress.
 | `STALE` | A verdict exists but is bound to another head. |
 | `NO_VERDICT` | Skipped, neutral, no reviewable files, rate-limited, cancelled, or paused with no resume. |
 | `UNVERIFIED` | The run/comment cannot be tied to this PR or head, or a needed capability is `unknown`. |
-| `WAIVED` | The bounded wait expired and the ledger records `<Bot>: no review on <head>` (or, on fork PRs, the maintainer's `--allow-no-qodo-review`). |
+| `WAIVED` | The bounded wait expired and the ledger records `<Provider>: no review on <head>` (or, on fork PRs, the maintainer's `--allow-no-<provider>-review`). |
 
 Not clean, ever: an empty review list with no certified check-only result, an
 approval, `mergeStateStatus: CLEAN`, a green check bucket, a summary-only
@@ -120,8 +123,9 @@ comment that was not read, or any state above other than `CLEAN`/`WAIVED`.
   and passes with no Bot-B run at all.
 - **Every review thread resolved.**
 - **The PR-body attestation gate** (machine-checked): a `## Bot review (gate)`
-  section containing the four template boxes, all checked:
-  `Qodo [bot] findings triaged`, `CodeRabbit feedback triaged`,
+  section containing the five template boxes, all checked:
+  `Qodo [bot] findings triaged`, `Greptile findings triaged`,
+  `CodeRabbit feedback triaged`,
   `All Bot 1 + Bot 2 review threads resolved`, `Round ledger comment updated`.
   The gate matches those literal fragments (case-folded); rewording a box into
   role language makes it "missing". Deleting a box fails even when the rest
@@ -240,42 +244,45 @@ the ledger head. Details worth knowing:
 ### 1. Bot A - automatic review
 
 Bot A reviews on open/reopen/ready-for-review. Never trigger its initial
-review. Wait bounded: poll at 2, 5, 10, then 20 minutes (cap 20), re-reading
-the full comment body each poll - `updated_at` alone is not a
-change - and matching the recorded reviewed SHA to `headRefOid` with the
-[Bot A polling](#bot-a-polling) procedure.
+review. Wait bounded PER PROVIDER: poll at 2, 5, 10, then 20 minutes (cap 20),
+re-reading the full output each poll - `updated_at` alone is not a
+change - and matching the provider's recorded reviewed SHA to `headRefOid`
+with the provider's polling procedure ([Bot A polling](#bot-a-polling)).
 
-- A busy placeholder, billing/trial notice, or a comment without a certifying
+- A busy placeholder, billing/trial notice, or output without a certifying
   same-repo SHA for the current head is `WAIT`, never clean.
 - Findings posted only in the summary comment count, even with zero threads.
 - A review recorded at any other commit is `STALE` for this head.
-- On expiry with no review: the ledger records `Qodo: no review on <head>`
-  and you proceed, triaging any later finding before merge. The initial
+- On expiry with no review: the ledger records `<Provider>: no review on
+  <head>` and you proceed, triaging any later finding before merge. The initial
   no-review timeout never waives findings that arrive later. Fork PRs have no
-  ledger: after the same wait the maintainer passes `--allow-no-qodo-review`
-  (fork PRs only, after re-reading every Bot-A comment on the head; never on a
-  same-repo PR - use the ledger waiver there).
+  ledger: after the same wait the maintainer passes
+  `--allow-no-<provider>-review` (fork PRs only, after re-reading every Bot-A
+  output on the head; never on a same-repo PR - use the ledger waiver there).
 
 A new head can draw an automatic re-review; so can an explicit request after
 fixes (a re-review ask, or the provider's re-review reason). Any re-review
 opens the same bounded wait; dismissal replies never start one. At most two
 re-review cycles per head SHA; a further request on that head escalates.
 Re-read head identity before requesting Bot B if it changed during the wait.
-Bot A is clean for step 2 only when a substantive current-head review has no
-open findings (each fixed or answered with evidence and re-read in full), or
-the bounded wait expired into the ledger waiver.
+Bot A is clean for step 2 only when EVERY provider has a substantive
+current-head verdict with no open findings (each fixed or answered with
+evidence and re-read in full), or its bounded wait expired into that
+provider's ledger waiver.
 
-### 2. Triage Bot A
+### 2. Triage every automatic reviewer
 
-Triage every finding with the [triage matrix](#triage-matrix-adjudication): fix
-valid ones, reply on the rest, and get each finding into an accepted state
-through Bot A's own mechanism before step 3. Summary-only findings go to the
-ledger row.
+Triage every finding from EVERY Bot-A provider with the
+[triage matrix](#triage-matrix-adjudication): fix valid ones, reply on the
+rest, and get each finding into an accepted state through that provider's own
+mechanism before step 3. No Bot-A finding may stay open across the trigger;
+summary-only findings go to the ledger row.
 
 ### 3. Bot B - the single standing trigger
 
-Exactly one trigger per PR, only after Bot A is `CLEAN` or `WAIVED` on the
-current head. The trigger is the CODEOWNER's standing pre-authorization for
+Exactly one trigger per PR, only after EVERY Bot-A provider is `CLEAN` or
+`WAIVED` on the current head. The trigger is the CODEOWNER's standing
+pre-authorization for
 one manual comment, posted by the PR owner or the branch-owning agent acting
 for them - it is not automatic, and no fix, new head, or second device grants
 another. At most one requested review is in flight repo-wide across devices.
@@ -721,9 +728,10 @@ findings, and it does not record trigger state - the manual section does.
 
 The gate reads exactly two things from the ledger, both from the first
 marked workflow comment that yields a valid head: the head line (inside the
-auto markers), and a standalone `Qodo: no review on <head>` line in the
-**manual section**, outside code blocks (optional bullet, backticks and
-leading whitespace). A waiver written anywhere else, or in a ledger naming a
+auto markers), and one standalone `<Provider>: no review on <head>` line per
+waived provider in the **manual section**, outside code blocks (the provider
+starts at column 0; an optional `-`/`*` bullet and backticks around the SHA are
+allowed). A waiver written anywhere else, or in a ledger naming a
 different head, is ignored. Refresh the ledger before merging. The machine
 block's Bot-B check line is informational - it is a `gh pr checks` bucket and
 can read `pass` for a no-op run - and is never a verdict; certify Bot B only
@@ -795,33 +803,45 @@ comment plus a billing notice is still pending.
   keys. The no-op list is the gate's `CODERABBIT_NOOP_RE`; this document does
   not duplicate it.
 
-### Greptile (observed on #462, not assigned)
+### Greptile (Bot A)
 
-- Identity: `greptile-apps[bot]`; check name `Greptile Review`.
+- Identity: `greptile-apps[bot]`; check name `Greptile Review`; app slug
+  `greptile-apps`.
 - `auto_review`: yes (reviewed #462 ~4 min after open, no trigger);
-  `re_reviews_new_heads`: yes (a check run on every pushed head).
-- `reports_head_sha`: the review's `commit_id`; for threads
-  `originalCommit.oid` - `commit.oid` is mutable and must not be used.
+  `re_reviews_new_heads`: yes (a check run on every pushed head). The check run
+  on the head is the coverage proof; no review object is required - it often
+  posts findings without one (13 of 20 heads observed).
+- `reports_head_sha`: inline-comment `commit_id` is mutable after a
+  force-push; bind threads by `originalCommit.oid` and the check run by
+  `head_sha`.
 - `inline_threads`: yes (P1/P2 badges, empty review body);
-  `summary_only_findings`: none observed.
-- `resolve_trigger`: none documented - do not invent one; its threads were
-  observed resolved by the app itself after fixes, but the resolver is not
-  exposed. `auto_approve`: no approval observed (state COMMENTED).
-- `rate_limit_probe`: none documented; `seat`: app installed.
+  `summary_only_findings`: none observed. Its summary is injected into the PR
+  body (`<!-- greptile_comment -->`): an app-injected block, not an owner edit.
+- `resolve_trigger`: none documented - do not invent one; the app resolved its
+  own threads after fixes on #462, but the resolver is not exposed. A maintainer
+  resolves an outdated thread after confirming it no longer applies, with a
+  ledger disposition. `auto_approve`: no approval observed (state COMMENTED).
+- `rate_limit_probe`: none documented; `seat`: app installed. It does not
+  review bot-authored PRs (no run on dependabot PRs #464/#456).
 
 ### Bot-authored PRs (dependabot)
 
 Bot-authored PRs are exempt from the Bot-B standing trigger (no seat
 reserved), so Bot A + CI + the unresolved-threads check carry them, exactly
-like a human PR before its trigger fires. Do not spend review cycles on
-unseated bot authors; assign a seat only if the CODEOWNER wants a Bot-B review
-on bot PRs.
+like a human PR before its trigger fires. Greptile does not review bot-authored
+PRs (no run on dependabot PRs #464/#456), so its coverage leg is exempt there
+while Qodo still covers them; the gate reads the author and skips only the
+Greptile leg. Do not spend review cycles on unseated bot authors; assign a seat
+only if the CODEOWNER wants a Bot-B review on bot PRs.
 
 ## Known limits of the machine check
 
-- "Bot A resolved" beyond "Bot A reviewed the head" is a human judgement:
-  Bot A edits one comment in place, so its resolution state is not
-  machine-readable.
+- "Bot A resolved" beyond "Bot A reviewed the head" is a human judgement for
+  Qodo: it edits one comment in place, so its resolution state is not
+  machine-readable. Greptile thread resolution is machine-readable
+  (`reviewThreads.isResolved`), but the gate only counts unresolved threads.
+- The gate counts CodeRabbit request comments but cannot prove ORDERING: that
+  every automatic finding was triaged before the trigger stays attested.
 - Edited or deleted comments change the audit trail; the gate reads current
   bodies only.
 - Full vs incremental Bot-B runs are indistinguishable to the machine gate
