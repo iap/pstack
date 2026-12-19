@@ -1181,7 +1181,7 @@ def test_list_paragraph_continuation_keeps_the_nested_fence():
     # A lazy continuation line does not end the list item, so the four-space
     # fence below is still list content and the comment opener is literal.
     body = (
-        "- Example\ncontinued description\n\n"
+        "- Example\n<em>continued</em>\n\n"
         "    ```html\n    <!-- literal example\n    ```\n\n"
         "## Bot review (gate)\n" + checked
     )
