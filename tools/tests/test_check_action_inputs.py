@@ -20,6 +20,16 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import check_action_inputs  # noqa: E402
 
 
+def test_urllib_transport_accepts_the_ref_argument():
+    fetch = check_action_inputs.make_fetch(
+        "urllib",
+        urllib_fetch=lambda url: "inputs:\n  token:\n    description: token\n",
+    )
+    assert check_action_inputs.declared_inputs(
+        Path("."), "actions/checkout@v4", fetch
+    ) == {"token"}
+
+
 def _workflow(tmp_path: Path, uses: str, with_: dict | None = None) -> Path:
     step: dict = {"uses": uses}
     if with_ is not None:
