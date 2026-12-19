@@ -34,6 +34,17 @@ const BOX = /^\s*- \[[ x]\] (.*)$/;
 // deeper fence-like line stays code inside the outer block.
 const FENCE = /^[ \t]*(`{3,}|~{3,})/;
 const CLOSER = /^[ \t]*(`{3,}|~{3,})\s*$/;
+// Leading indentation in columns: a tab advances to the next four-column stop,
+// so a tab-indented line is four columns deep, not one.
+const indentColumns = (text) => {
+	let column = 0;
+	for (const ch of text) {
+		if (ch === " ") column += 1;
+		else if (ch === "\t") column += 4 - (column % 4);
+		else break;
+	}
+	return column;
+};
 
 const file = process.argv[2];
 if (!file) {
@@ -69,7 +80,7 @@ let fence = null;
 for (let i = start; i < raw.length; i++) {
 	const text = raw[i];
 	const n = i + 1;
-	const indent = text.length - text.trimStart().length;
+	const indent = indentColumns(text);
 	const run = text.match(fence === null ? FENCE : CLOSER)?.[1];
 	let delimiter = false;
 	if (run) {
