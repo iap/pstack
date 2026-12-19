@@ -148,14 +148,15 @@ def _login(entry: dict) -> str:
 _FENCE_RE = re.compile(r"^( *)(`{3,}|~{3,})[ \t]*(\S.*)?$")
 _LIST_ITEM_RE = re.compile(r"^( *)([-*+]|\d{1,9}[.)])( +)(\S.*)?$")
 # A thematic break wins over a list item: `- - -` is a rule, not a bullet.
-_THEMATIC_RE = re.compile(r"^ {0,3}(?:[-*_][ \t]*){3,}$")
+# The markers must all be the same character.
+_THEMATIC_RE = re.compile(r"^ {0,3}([-*_])(?:[ \t]*\1){2,}[ \t]*$")
 # Blocks that cannot be a lazy paragraph continuation, so they end a list item.
 # `<` only counts for HTML block starts (CommonMark type 1-7, tag names
 # case-insensitive): an inline tag such as <em> continues a paragraph instead
 # of ending the list.
 _BLOCK_START_RE = re.compile(
     r"^ {0,3}(?:#{1,6}(?:[ \t]|$)|>|(?:[-*+]|\d{1,9}[.)])[ \t]"
-    r"|[-*_](?:[ \t]*[-*_]){2,}[ \t]*$|`{3,}|~{3,}"
+    r"|([-*_])(?:[ \t]*\1){2,}[ \t]*$|`{3,}|~{3,}"
     r"|<(?:!--|\?|!|/?(?:address|article|aside|base|basefont|blockquote|body"
     r"|caption|center|col|colgroup|dd|details|dialog|dir|div|dl|dt|fieldset"
     r"|figcaption|figure|footer|form|frame|frameset|h[1-6]|head|header|hr|html"
@@ -231,7 +232,8 @@ def _visible_markdown(text: str) -> str:
             # still list content there.
             list_indent = None
         pending_blank = False
-        if thematic:
+        if thematic and indent < (list_indent or 0):
+            # A rule inside the item keeps the list; an unindented one ends it.
             list_indent = None
         if item:
             list_indent = len(item.group(1)) + len(item.group(2)) + len(item.group(3))

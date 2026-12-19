@@ -1201,6 +1201,32 @@ def test_horizontal_rule_and_uppercase_html_end_the_list():
         assert not gate._ledger_no_review("Qodo", head, [_ledger_comment(ledger)]), opener
 
 
+def test_thematic_break_variants():
+    head = "a" * 40
+    labels = (
+        "Qodo [bot] findings triaged",
+        "Greptile findings triaged",
+        "CodeRabbit feedback triaged",
+        "All Bot 1 + Bot 2 review threads resolved",
+        "Round ledger comment updated",
+    )
+    checked = "\n".join(f"- [x] {label}" for label in labels)
+    # Mixed markers are paragraph text and an indented rule is list content:
+    # both keep the list open, so the nested fence stays code.
+    for rule in ("*-*", "  ***"):
+        body = (
+            f"- Example\n{rule}\n\n    ```html\n    <!-- literal example\n    ```\n\n"
+            "## Bot review (gate)\n" + checked
+        )
+        assert gate.bot_section(body) == (list(labels), []), rule
+        ledger = _ledger_body(
+            head,
+            f"- Example\n{rule}\n\n    ```\n    <!-- literal example\n    ```\n"
+            f"- Qodo: no review on {head}\n",
+        )
+        assert gate._ledger_no_review("Qodo", head, [_ledger_comment(ledger)]), rule
+
+
 def test_four_space_fence_does_not_keep_a_comment_open():
     head = "a" * 40
     # GitHub renders a 4-space-indented fence as an indented code block, so the
