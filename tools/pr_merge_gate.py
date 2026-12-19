@@ -145,10 +145,56 @@ def _login(entry: dict) -> str:
     return str(user.get("login") or "").casefold() if isinstance(user, dict) else ""
 
 
+_FENCE_LINE_RE = re.compile(r"^[ \t]*(`{3,}|~{3,})[ \t]*(\S.*)?$")
+
+
 def _visible_markdown(text: str) -> str:
-    """Text GitHub renders: closed HTML comments removed, an unclosed one hides the rest."""
-    stripped = re.sub(r"<!--.*?-->", "", text or "", flags=re.DOTALL)
-    return stripped.split("<!--", 1)[0]
+    """Text GitHub renders: HTML comments removed outside fenced code.
+
+    An unterminated comment outside a fence hides the rest of the body, as it
+    does when rendered; inside a fence the opener is ordinary code, so the
+    fence must be tracked before the comment is.
+    """
+    kept: list[str] = []
+    fence: tuple[str, int] | None = None
+    in_comment = False
+    for line in (text or "").splitlines():
+        marker = _FENCE_LINE_RE.match(line)
+        if fence is not None:
+            kept.append(line)
+            if (
+                marker
+                and marker.group(1)[0] == fence[0]
+                and len(marker.group(1)) >= fence[1]
+                and not (marker.group(2) or "")
+            ):
+                fence = None
+            continue
+        if not in_comment and marker:
+            fence = (marker.group(1)[0], len(marker.group(1)))
+            kept.append(line)
+            continue
+        visible: list[str] = []
+        rest = line
+        while rest:
+            if in_comment:
+                end = rest.find("-->")
+                if end < 0:
+                    rest = ""
+                else:
+                    rest = rest[end + 3:]
+                    in_comment = False
+            else:
+                start = rest.find("<!--")
+                if start < 0:
+                    visible.append(rest)
+                    rest = ""
+                else:
+                    visible.append(rest[:start])
+                    rest = rest[start + 4:]
+                    in_comment = True
+        kept.append("".join(visible))
+    return "\n".join(kept)
 
 
 def _rate_limit_notice(comment: dict) -> bool:

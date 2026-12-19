@@ -1088,6 +1088,34 @@ def test_unclosed_html_comment_hides_the_rest_of_the_body():
     assert gate.bot_section(body) == ([], list(labels))
 
 
+def test_unclosed_comment_inside_a_fence_stays_visible():
+    head = "a" * 40
+    fenced = "```\n<!-- example opener\n```\n"
+    labels = (
+        "Qodo [bot] findings triaged",
+        "Greptile findings triaged",
+        "CodeRabbit feedback triaged",
+        "All Bot 1 + Bot 2 review threads resolved",
+        "Round ledger comment updated",
+    )
+    checked = "\n".join(f"- [x] {label}" for label in labels)
+    assert gate.bot_section(f"{fenced}## Bot review (gate)\n{checked}\n") == (
+        list(labels),
+        [],
+    )
+
+    ledger = _ledger_body(head, f"{fenced}- Qodo: no review on {head}\n")
+    assert gate._ledger_no_review("Qodo", head, [_ledger_comment(ledger)])
+
+    trigger = {
+        "id": 1,
+        "user": {"login": "iap"},
+        "body": f"{fenced}@coderabbitai review",
+        "created_at": "2026-01-01",
+    }
+    assert gate._trigger_state([trigger]) == (1, 1)
+
+
 def test_ledger_waiver_inside_html_comment_is_ignored():
     head = "a" * 40
     ledger = _ledger_body(head, f"<!--\n- Qodo: no review on {head}\n-->\n")
