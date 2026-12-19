@@ -90,9 +90,10 @@ belongs to the user's environment, not to this repository.
   writing CRLF or a BOM into a file. Save files as UTF-8 without BOM and never
   commit a line-ending-only diff.
 - Models: use panel entries from the runtime `pstack-models.json` (written by
-  `setup-pstack`), the shipped `config/models.json` reference when no runtime
-  panel exists, or provider-qualified `vendor/model[:variant]` slugs. A callable
-  model in an example is an example, not a universal default.
+  `setup-pstack`). When no runtime panel or role entry exists, leave `model`
+  unset to use the effective delegation model. The shipped `config/models.json`
+  is a reference, not a runtime fallback. A callable model in an example is an
+  example, not a universal default.
 
 ## Fail closed
 

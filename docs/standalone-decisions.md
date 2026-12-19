@@ -82,7 +82,7 @@ The final upstream SHA `c47b1284` is recorded in `CHANGELOG.md`, so the history 
 
 Signed-tag → `release.yml` from `master`. The append-only `dist` channel this
 section described was retired in #201: the repository root is the package and
-the Release is the only published artifact. No step in the release path needs an upstream pin; the `UPSTREAM_PIN` declarations and their reproducibility gate are gone, and `tools/check_pins.py` keeps its Hermes pin and notice checks.
+the Release is the only published artifact. No step in the release path needs an upstream pin; the `UPSTREAM_PIN` declarations and their reproducibility gate are gone, and `tools/check_pins.py` keeps only its Hermes pin checks.
 
 ## 8. Workflow — forge-native branches
 

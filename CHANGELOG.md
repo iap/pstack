@@ -2,6 +2,29 @@
 
 All notable changes to the pstack-hermes port tooling will be documented in this file.
 
+## [1.0.4] - 2026-12-19
+
+### Fixed
+- merge gate: read attestations and ledger waivers as GitHub renders them
+  (fenced and inline code, list context, HTML blocks), count only real
+  CodeRabbit quota replies, cap requests at one trigger plus one retry, and
+  accept the `ref` argument in the urllib transport (#487).
+- `watch-pr`: classify Greptile checks as review bots and read their app
+  provenance from the GraphQL rollup (#488).
+- `check-plan.mjs`: stop prose-linting list-nested fences, bound a closing
+  fence to its opener, measure indentation in columns, and report an unreadable
+  path as one line; the bootstrap installer-pid test now binds to a
+  distinctive pid (#489).
+- `orch`: serialize calls on one store handle so overlapping mutations cannot
+  lose updates, and queue `close` behind accepted calls (#491).
+- release: refuse to package when the packaged surface contains a symlink,
+  since Info-ZIP follows directory links (#492).
+- panel: remove the orphan `how critics` role; the panel has 17 roles (#493).
+
+### Changed
+- Shipped skills resolve their own paths from the skill directory, and repo
+  docs were reconciled with the standalone tree (#494, #495).
+
 ## [1.0.3] - 2026-12-16
 
 ### Fixed
