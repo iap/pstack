@@ -682,7 +682,7 @@ def _ledger_no_review(provider: str, head: str, comments: list[dict]) -> bool:
     if ledger_head != head:
         return False
     pattern = re.compile(
-        rf"^[-*]?[ \t]*{re.escape(provider)}:[ \t]*no review on[ \t]*`?{re.escape(head)}`?[ \t]*$",
+        rf"^(?:[-*][ \t]+)?{re.escape(provider)}:[ \t]*no review on[ \t]*`?{re.escape(head)}`?[ \t]*$",
         re.IGNORECASE | re.MULTILINE,
     )
     return bool(pattern.search(_outside_fenced_blocks(manual)))

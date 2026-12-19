@@ -464,6 +464,7 @@ def test_ledger_waiver_must_be_a_standalone_line():
         f"- triage row: an earlier note said Qodo: no review on {head}\n",
         f"> Qodo: no review on {head}\n",
         f"    - Qodo: no review on {head}\n",
+        f"    Qodo: no review on {head}\n",
         f"```\n- Qodo: no review on {head}\n```\n",
         f"- Qodo: no review on\n  {head}\n",
     ):
