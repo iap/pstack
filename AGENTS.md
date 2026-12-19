@@ -36,9 +36,10 @@ Everything below follows from that rule.
   Details: [docs/agent/dev-ops.md](docs/agent/dev-ops.md).
 - **Claim before you start; one owner per PR.** Post a claim on the issue,
   keep at most one standing CodeRabbit review in flight repo-wide across devices
-  (triggered once per PR by its owner after Bot 1 is clean; Qodo reviews
-  every PR automatically), and never push to, retarget, or merge another
-  agent's PR.
+  (triggered once per PR by its owner after every automatic reviewer's findings
+  are triaged; Qodo reviews every PR automatically, Greptile every PR except
+  bot-authored ones), and never push
+  to, retarget, or merge another agent's PR.
   Details: [docs/agent/dev-ops.md](docs/agent/dev-ops.md).
 
 ## Do not
@@ -145,7 +146,8 @@ bun run typecheck   # deps + tsc for both watch-pr and orch/bootstrap projects
 Follow [docs/agent/bot-reviews.md](docs/agent/bot-reviews.md). Verify every
 finding against the contract and current code before changing behavior, reply
 in the same thread with evidence, and never resolve threads yourself.
-Gate order: Qodo first (auto), triage its findings; then exactly one
-CodeRabbit review per PR from its owner (incremental, or full review only
-on a release PR), never re-triggered.
+Gate order: automatic reviewers first (Qodo + Greptile), triage ALL their
+findings; then exactly one CodeRabbit review per PR from its owner
+(incremental, or full review only on a release PR), never re-triggered; drain
+CodeRabbit's findings afterwards.
 <!-- /coderabbit-ai-generated:v1 -->

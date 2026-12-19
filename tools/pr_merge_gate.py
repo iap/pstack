@@ -3,19 +3,20 @@
 
 Green CI is not the merge gate. The repository requires all of:
 
-- every Qodo finding fixed or answered with evidence (the machine gate does
-  not prove the owner's one standing CodeRabbit review; when one ran, its
-  findings are triaged like Qodo's);
+- every automatic reviewer's finding fixed or answered with evidence (Qodo and
+  Greptile; the machine gate does not prove the owner's one standing
+  CodeRabbit review, but when one ran, its findings are triaged like theirs);
 - every review thread resolved;
 - CI green, local gates passing.
 
 This tool checks the machine-readable half: the check runs (CI green, no
-failed or unfinished run, CodeRabbit runs provenance-checked when present),
+failed or unfinished run, CodeRabbit and Greptile runs provenance-checked),
 the head named by the latest Qodo review comment (marker and repo-scoped
-commit link), the unchecked boxes in the PR
+commit link), a successful Greptile check on the head, the number of
+CodeRabbit review requests, the unchecked boxes in the PR
 body's ``## Bot review (gate)`` section, unresolved review threads, and that
 the round-ledger comment names the current head
-(same-repo PRs only; the ledger workflow does not publish for forks). Qodo
+(same-repo PRs only; the ledger workflow does not publish for forks). Bot
 triage decisions and local gates stay human - the tool never claims they are
 done, only that nothing machine-visible blocks the merge.
 
@@ -60,6 +61,19 @@ UNFINISHED = {"QUEUED", "IN_PROGRESS", "WAITING", "REQUESTED", "PENDING", "EXPEC
 # `stale` is a completed-but-worthless check-run conclusion: the verdict is gone.
 STALE = {"STALE"}
 QODO_LOGINS = frozenset({"qodo-code-review[bot]"})
+# Bot A is a provider SET (Qodo + Greptile): every provider must be clean or
+# waived. Greptile's app slug is the only trustworthy identity for its check.
+GREPTILE_APP = "greptile-apps"
+GREPTILE_LOGINS = frozenset({"greptile-apps[bot]"})
+GREPTILE_CHECK_NAME = "Greptile Review"
+# The single standing CodeRabbit trigger is a WHOLE-COMMENT command. Matching
+# the whole visible body (not a substring) keeps a quoted or fenced example out
+# of the count. Bot logins are excluded separately: their summaries quote it.
+CODERABBIT_TRIGGER_RE = re.compile(r"@coderabbitai\s+(?:full\s+)?review", re.IGNORECASE)
+CODERABBIT_RATE_LIMIT_RE = re.compile(r"review limit reached|rate.?limit", re.IGNORECASE)
+# Exact bot identity for the rate-limit notice: a human login that merely
+# starts with "coderabbit" must not discount a spent request.
+CODERABBIT_LOGINS = frozenset({"coderabbitai[bot]"})
 # A commit link with its repository parts, so ownership is checked after the
 # link is identified (never by filtering first and promoting an earlier one).
 COMMIT_URL_RE = re.compile(
@@ -92,6 +106,7 @@ BOX_NEGATION_RE = re.compile(r"\b(?:not|never)\b", re.IGNORECASE)
 # whether the box is ticked.
 REQUIRED_BOXES: dict[str, str | tuple[str, ...]] = {
     "Qodo findings triaged": "qodo [bot] findings triaged",
+    "Greptile findings triaged": "greptile findings triaged",
     # One CodeRabbit attestation; it attests triage, never approval - live
     # checks carry the truth either way.
     "CodeRabbit feedback triaged": "coderabbit feedback triaged",
@@ -121,6 +136,53 @@ def _app(entry: dict) -> str:
 def _login(entry: dict) -> str:
     user = entry.get("user")
     return str(user.get("login") or "").casefold() if isinstance(user, dict) else ""
+
+
+def _trigger_state(comments: list[dict]) -> tuple[int, int]:
+    """(attempts, spent) for CodeRabbit review requests.
+
+    A request is a WHOLE-COMMENT command from a human account; bot comments are
+    excluded because their summaries quote the command. ``attempts`` counts
+    every request; ``spent`` discounts one followed by a CodeRabbit rate-limit
+    notice before the next request, because that attempt consumed no review.
+    The contract allows one trigger plus at most one retry, so both numbers are
+    gated: attempts <= 2 and spent <= 1.
+    """
+    ordered = sorted(
+        comments,
+        key=lambda c: (str(c.get("created_at") or ""), int(c.get("id") or 0)),
+    )
+    triggers: list[int] = []
+    for index, comment in enumerate(ordered):
+        login = _login(comment)
+        if not login or login.endswith("[bot]"):
+            continue
+        visible = _outside_fenced_blocks(
+            re.sub(r"<!--.*?-->", "", str(comment.get("body") or ""), flags=re.DOTALL)
+        ).strip()
+        if CODERABBIT_TRIGGER_RE.fullmatch(visible):
+            triggers.append(index)
+    spent = 0
+    for pos, index in enumerate(triggers):
+        end = triggers[pos + 1] if pos + 1 < len(triggers) else len(ordered)
+        rate_limited = any(
+            _login(c) in CODERABBIT_LOGINS
+            and CODERABBIT_RATE_LIMIT_RE.search(str(c.get("body") or ""))
+            for c in ordered[index + 1:end]
+        )
+        if not rate_limited:
+            spent += 1
+    return len(triggers), spent
+
+
+def _override_problem(ledger_required: bool, *, qodo: bool, greptile: bool) -> str | None:
+    """Fork-only overrides must not bypass a same-repo PR's ledger waiver."""
+    if not ledger_required or not (qodo or greptile):
+        return None
+    return (
+        "fork overrides (--allow-no-qodo-review/--allow-no-greptile-review) are "
+        "not allowed on same-repo PRs; record the per-provider ledger waiver instead"
+    )
 
 
 def _commit_links(text: str) -> list[tuple[str, str, str]]:
@@ -302,6 +364,27 @@ def _coderabbit_verdict_present(check_runs: list[dict]) -> bool:
     return _coderabbit_success(max(runs, key=_run_key))
 
 
+def _greptile_coverage(check_runs: list[dict]) -> bool:
+    """True when the newest Greptile run on this head completed successfully.
+
+    The check proves the automatic reviewer ran; it is not a findings verdict -
+    a successful run can still open inline threads. No review object is
+    required: Greptile often reports findings without one, and its review
+    commit_id is mutable after a force-push.
+    """
+    runs = [
+        entry
+        for entry in check_runs or []
+        if _app(entry) == GREPTILE_APP
+        and _name(entry).casefold() == GREPTILE_CHECK_NAME.casefold()
+        and not entry.get("_synthetic")
+    ]
+    if not runs:
+        return False
+    newest = max(runs, key=_run_key)
+    return _conclusion(newest) == "SUCCESS" and not newest.get("_pr_ambiguous")
+
+
 def evaluate(
     check_runs: list[dict],
     body: str,
@@ -311,6 +394,10 @@ def evaluate(
     head_sha: str | None = None,
     qodo_commit: str | None = None,
     qodo_no_review: bool = False,
+    greptile_no_review: bool = False,
+    cr_triggers: int | None = None,
+    cr_attempts: int | None = None,
+    bot_authored: bool = False,
     ledger_required: bool = True,
     pr_state: str | None = None,
     is_draft: bool = False,
@@ -386,6 +473,13 @@ def evaluate(
                     f"{name} check has no app provenance; "
                     "a matching name is not a bot verdict"
                 )
+        if "greptile" in name.lower() and app != GREPTILE_APP:
+            # Greptile is now a Bot-A verdict source: a name match alone is not
+            # its check.
+            problems.append(
+                f"{name} check comes from app '{app or 'unknown'}', not "
+                f"'{GREPTILE_APP}'; a matching name is not a bot verdict"
+            )
 
     problems.extend(_coderabbit_problems(check_runs))
 
@@ -396,6 +490,22 @@ def evaluate(
                 f"Qodo review is on {named} != head {head_sha[:8]}; "
                 "wait for its re-review, record `Qodo: no review on <head>` "
                 "(same-repo), or pass --allow-no-qodo-review (fork)"
+            )
+        if not _greptile_coverage(check_runs) and not greptile_no_review and not bot_authored:
+            problems.append(
+                "no successful Greptile Review check on this head; wait for its "
+                "automatic review, record `Greptile: no review on <head>` "
+                "(same-repo), or pass --allow-no-greptile-review (fork)"
+            )
+        if cr_triggers is not None and cr_triggers > 1:
+            problems.append(
+                f"CodeRabbit requested {cr_triggers} times; exactly one standing "
+                "trigger is allowed per PR"
+            )
+        if cr_attempts is not None and cr_attempts > 2:
+            problems.append(
+                f"CodeRabbit requested {cr_attempts} times; one trigger plus at "
+                "most one retry is allowed per PR"
             )
 
     section = bot_section(body)
@@ -547,12 +657,12 @@ def _outside_fenced_blocks(text: str) -> str:
     return "\n".join(kept)
 
 
-def _ledger_no_qodo(head: str, comments: list[dict]) -> bool:
-    """True when the ledger's manual section records `Qodo: no review on <head>`.
+def _ledger_no_review(provider: str, head: str, comments: list[dict]) -> bool:
+    """True when the ledger's manual section records `<provider>: no review on <head>`.
 
     The waiver must be a standalone top-level line, outside code blocks, in the
     same ledger comment that names this head. A quotation, an indented or
-    fenced example, or a triage row does not waive the Qodo coverage leg.
+    fenced example, or a triage row does not waive that provider's coverage leg.
     """
     if not head:
         return False
@@ -560,7 +670,7 @@ def _ledger_no_qodo(head: str, comments: list[dict]) -> bool:
     if ledger_head != head:
         return False
     pattern = re.compile(
-        rf"^[-*]?[ \t]*Qodo:[ \t]*no review on[ \t]*`?{re.escape(head)}`?[ \t]*$",
+        rf"^[-*]?[ \t]*{re.escape(provider)}:[ \t]*no review on[ \t]*`?{re.escape(head)}`?[ \t]*$",
         re.IGNORECASE | re.MULTILINE,
     )
     return bool(pattern.search(_outside_fenced_blocks(manual)))
@@ -607,6 +717,7 @@ def fetch(
     pr: int, repo: str
 ) -> tuple[
     list[dict], str, int, str | None, str | None, str | None, bool, bool, str, bool,
+    bool, int, int, bool,
 ]:
     """Read the head's check runs and the PR body through `gh`."""
     view = subprocess.run(
@@ -697,7 +808,7 @@ def fetch(
         runs.extend(page.get("check_runs") or [])
     associated: list[dict] = []
     for entry in runs:
-        if _app(entry) == CODERABBIT_APP:
+        if _app(entry) in {CODERABBIT_APP, GREPTILE_APP}:
             association = _pr_association(entry, pr)
             if association is False:
                 continue
@@ -712,7 +823,8 @@ def fetch(
     comments = [c for page in comment_pages for c in (page or [])]
     ledger_head = _ledger_head(comments)
     qodo_commit = _latest_qodo_commit(comments, repo)
-    qodo_no_review = _ledger_no_qodo(sha, comments)
+    qodo_no_review = _ledger_no_review("Qodo", sha, comments)
+    greptile_no_review = _ledger_no_review("Greptile", sha, comments)
 
     pull: dict = pull_obj if isinstance(pull_obj, dict) else {}
     try:
@@ -735,6 +847,12 @@ def fetch(
     if not ledger_required:
         ledger_head = None
 
+    # The one standing CodeRabbit trigger is counted from whole-comment
+    # requests; bot-quoted copies and a rate-limited retry do not count twice.
+    author_obj = pull.get("user")
+    author = str(author_obj.get("login") or "").casefold() if isinstance(author_obj, dict) else ""
+    bot_authored = author.endswith("[bot]")
+    cr_attempts, cr_triggers = _trigger_state(comments)
 
     return (
         runs + status_entries(status_pages),
@@ -747,6 +865,10 @@ def fetch(
         ledger_required,
         pr_state,
         is_draft,
+        greptile_no_review,
+        cr_triggers,
+        cr_attempts,
+        bot_authored,
     )
 
 
@@ -767,6 +889,11 @@ def main(argv: list[str] | None = None) -> int:
         "--allow-no-qodo-review",
         action="store_true",
         help="maintainer override after the bounded Qodo wait (fork PRs have no ledger)",
+    )
+    ap.add_argument(
+        "--allow-no-greptile-review",
+        action="store_true",
+        help="maintainer override after the bounded Greptile wait (fork PRs have no ledger)",
     )
     args = ap.parse_args(argv)
 
@@ -790,6 +917,10 @@ def main(argv: list[str] | None = None) -> int:
             head_sha = None
             qodo_commit = None
             qodo_no_review = False
+            greptile_no_review = False
+            cr_triggers = None
+            cr_attempts = None
+            bot_authored = False
             ledger_required = False
             pr_state = None
             is_draft = False
@@ -805,12 +936,25 @@ def main(argv: list[str] | None = None) -> int:
                 ledger_required,
                 pr_state,
                 is_draft,
+                greptile_no_review,
+                cr_triggers,
+                cr_attempts,
+                bot_authored,
             ) = fetch(args.pr, args.repo)
     except (OSError, RuntimeError, subprocess.SubprocessError, json.JSONDecodeError) as exc:
         print(f"merge-gate: cannot read PR #{args.pr}: {exc}", file=sys.stderr)
         return 2
 
+    override = _override_problem(
+        ledger_required,
+        qodo=args.allow_no_qodo_review,
+        greptile=args.allow_no_greptile_review,
+    )
+    if override:
+        print(f"merge-gate: {override}", file=sys.stderr)
+        return 2
     qodo_no_review = qodo_no_review or args.allow_no_qodo_review
+    greptile_no_review = greptile_no_review or args.allow_no_greptile_review
     problems = evaluate(
         runs,
         body,
@@ -819,21 +963,25 @@ def main(argv: list[str] | None = None) -> int:
         head_sha=head_sha,
         qodo_commit=qodo_commit,
         qodo_no_review=qodo_no_review,
+        greptile_no_review=greptile_no_review,
+        cr_triggers=cr_triggers,
+        cr_attempts=cr_attempts,
+        bot_authored=bot_authored,
         ledger_required=ledger_required,
         pr_state=pr_state,
         is_draft=is_draft,
     )
     if offline and not args.allow_incomplete:
         problems.append(
-            "offline mode: CodeRabbit review head, Qodo artifact, threads, and "
-            "round ledger were not checked; rerun online or pass --allow-incomplete"
+            "offline mode: CodeRabbit review head, Qodo/Greptile artifacts, threads, "
+            "and round ledger were not checked; rerun online or pass --allow-incomplete"
         )
     if not problems:
         if offline:
             print(f"PR #{args.pr}: offline check-run/body subset is clean (incomplete)")
         else:
             print(f"PR #{args.pr}: machine-checkable merge gate is clean")
-            print("  still human: Qodo triage, local gates")
+            print("  still human: Qodo/Greptile triage, local gates")
             has_coderabbit_run = any(_app(e) == CODERABBIT_APP for e in runs)
             if has_coderabbit_run and not _coderabbit_verdict_present(runs):
                 print(
