@@ -9,7 +9,9 @@ source. `AGENTS.md` product policy remains the owner of contractual values;
 A literal value is allowed only when it is a product-policy or repository-contract
 entry: `master` for this repository's CI and release gates, GitHub (`gh`) as the
 default stack, LF-only encoding, the `pstack` identity, the hermes
-vocabulary, and the model panel in `config/models.json`. Everything else is
+vocabulary, and the shipped reference panel in `config/models.json`. The
+runtime panel is `pstack-models.json` beside hermes `config.yaml`, written by
+`setup-pstack`; the shipped file is only its reference. Everything else is
 environment-dependent and must be resolved at runtime.
 
 ## Stack provider (canonical)
@@ -38,6 +40,10 @@ offers `graphite`, the orch CLI dropped its `auto`/`graphite` providers
 (stage 1), and the playbook short form keeps only the saved-value
 migration sentence above. Saved `graphite` panels keep working as
 `github` with restacks incomplete; no panel migration is required.
+
+Origin is an explicit operator opt-in, never a default: use it only when the
+operator asks for it and `command -v origin` succeeds. Otherwise stay on `gh`
+and record the fallback.
 
 ## Shipped surfaces
 
@@ -83,9 +89,10 @@ belongs to the user's environment, not to this repository.
   setting cannot corrupt a checkout; the real hazard is an editor or tool
   writing CRLF or a BOM into a file. Save files as UTF-8 without BOM and never
   commit a line-ending-only diff.
-- Models: use panel entries from `config/models.json` or provider-qualified
-  `vendor/model[:variant]` slugs. A callable model in an example is an example,
-  not a universal default.
+- Models: use panel entries from the runtime `pstack-models.json` (written by
+  `setup-pstack`), the shipped `config/models.json` reference when no runtime
+  panel exists, or provider-qualified `vendor/model[:variant]` slugs. A callable
+  model in an example is an example, not a universal default.
 
 ## Fail closed
 

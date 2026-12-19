@@ -70,25 +70,19 @@ The README owns install, verification summary, and naming-table sections. Keep t
 The copyright-holder line was aligned in the brand PR - a deliberate change with
 a reviewer check, not a drive-by. Any further change to it stays a deliberate PR.
 
-## 6. Provenance — rewritten standalone, then retired with the converter
+## 6. Provenance — retired with the converter
 
-Decision (ordering matters):
+The standalone refactor (#156) removed the converter and its provenance machinery. `.build-provenance.txt` no longer exists, and no PR checklist, template or release step reads `source_commit` or `converted_at`.
 
-1. **First, retire the gates that consume provenance fields.** `tools/pr_checklist.py`, `.github/PULL_REQUEST_TEMPLATE.md`, and the release provenance check in `.github/workflows/release.yml` still require `source_commit` and `converted_at` from `.build-provenance.txt`. Removing the fields before removing those checks breaks release and PR gating.
-2. **Then, delete the upstream fields** (`source_url`, `source_commit`, `converter`) and rewrite `.build-provenance.txt` as a standalone record (package name, version, built-from repo, final upstream SHA `c47b1284` as historical context only) — **only in the drop PR, at the moment the converter is removed.** Before that point a converter rebuild regenerates the file with upstream fields, so any earlier rewrite is clobbered and could let release/dist publish a stale or upstream-flavored record.
-3. **Then, when the converter is dropped, remove `.build-provenance.txt` entirely** if nothing reads it.
+The ordering that made it safe is kept as the record: retire the gates that consume the fields first, then delete the fields, then the file. Never the reverse.
 
-Gates first, fields second, file last — never the reverse.
-
-Final upstream SHA `c47b1284` is also recorded in `CHANGELOG.md` so the history survives the file.
+The final upstream SHA `c47b1284` is recorded in `CHANGELOG.md`, so the history survives the file.
 
 ## 7. Releases — unchanged dispatch
 
 Signed-tag → `release.yml` from `master`. The append-only `dist` channel this
 section described was retired in #201: the repository root is the package and
-the Release is the only published artifact. The only change is that no step in the release path needs the upstream pin: remove `UPSTREAM_PIN` declarations and the reproducibility gate during the drop PR.
-
-**Pin checker (required, part of the drop plan).** CI runs `tools/check_pins.py`, which fails when the `UPSTREAM_PIN` declarations are absent. The drop PR must therefore update `tools/check_pins.py` in the same change — remove the upstream lockstep check so the standalone change does not block CI, while preserving the checker's separate Hermes pin and notice checks as appropriate.
+the Release is the only published artifact. No step in the release path needs an upstream pin; the `UPSTREAM_PIN` declarations and their reproducibility gate are gone, and `tools/check_pins.py` keeps its Hermes pin and notice checks.
 
 ## 8. Workflow — forge-native branches
 

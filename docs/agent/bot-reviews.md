@@ -855,7 +855,7 @@ only if the CODEOWNER wants a Bot-B review on bot PRs.
 
 `uv run --frozen ruff check tools` · `uv run --frozen pytest -q` ·
 `uv run --frozen tools/validate.py` (includes the banned-construct scan) ·
-`python tools/check_docs.py`. See `AGENTS.md` § Verify for the full block.
+`uv run --frozen python tools/check_docs.py`. See `AGENTS.md` § Verify for the full block.
 
 ## Related
 

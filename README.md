@@ -36,14 +36,18 @@ The scripts some skills instruct the agent to run need extra tools:
 | Tool | Needed for | Notes |
 |---|---|---|
 | `hermes` | install, load, and run the skills | no version floor declared |
-| `bun` | `skills/poteto-mode/scripts/` (watch-pr, orch, tests) | no minimum pinned |
-| `node` | `skills/poteto-mode/scripts/check-plan.mjs` | no minimum pinned |
+| `bun` | `skills/poteto-mode/scripts/` (watch-pr, orch, tests) and `skills/statechart/scripts/` | statechart needs Bun 1.1.5 or later; each script tree has its own lockfile |
+| `node` | `skills/poteto-mode/scripts/check-plan.mjs`, `skills/statechart/scripts/statechart.ts` | statechart needs Node 22.18 to 22.x, or 23.6 or later |
+| `deno` | optional for `skills/statechart/scripts/statechart.ts` | Deno 2.0 or later |
 | `bash` | `skills/show-me-your-work/scripts/log.sh`, `skills/poteto-mode/scripts/worktree-audit.sh` | standard on macOS/Linux |
+| `git` | branch, worktree and merge operations in the workflow skills | any modern git |
 | `gh` | PR create/edit/view/watch/merge in the workflow skills | GitHub CLI |
 
 Developing this repository additionally needs Python >= 3.11 and `uv`; the dev
 dependencies (pytest, ruff, pyyaml, actionlint-py, shellcheck-py) are locked in
-`uv.lock`.
+`uv.lock`. The TypeScript trees keep their own lockfiles
+(`skills/poteto-mode/scripts/bun.lock`, checked against its `package.json` by
+`tools/check_dual_lock.py`, and `skills/statechart/scripts/bun.lock`).
 
 ## Install
 
@@ -175,6 +179,16 @@ tracked the retired `dist` branch - cannot update in place: back up local edits,
 remove the old install, then install the root package. If the old install was
 pinned, add `--ref <new-package-SHA>` to the reinstall command so the pin is not
 silently dropped.
+
+Your setup outlives the plugin. `pstack-models.json` and any
+`skills.external_dirs` entry live in the hermes home, not in the package:
+updates keep them, and `hermes plugins remove` leaves them behind. Delete the
+panel file and the `external_dirs` entry yourself for a clean removal.
+
+Git-backed updates autostash your local edits and re-apply them. When the
+re-apply conflicts, the edits stay in a git stash inside the plugin checkout:
+list it with `git -C <plugin dir> stash list` and recover it before you remove
+or reinstall the plugin, because removing the plugin deletes that stash.
 
 ## What ships
 

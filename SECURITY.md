@@ -11,14 +11,9 @@ Please use **GitHub's private vulnerability reporting** on this repository
 (Security tab → Report a vulnerability). Reports stay private until a fix is
 ready.
 
-## This is a port — read this before reporting anywhere
+## This is an adaptation — read this before reporting anywhere
 
-`pstack-hermes` is an **unofficial adaptation** of Lauren Tan's Cursor plugin
-for the Hermes Agent platform. The skills loaded from this package are **not**
-upstream text: they are upstream text plus this project's adaptation passes
-(T1–T12) — Cursor-only mechanics reworded to hermes mechanisms, two upstream
-containers excluded for install-scanner compliance, and one hermes-native
-replacement skill added.
+`pstack-hermes` is a **standalone Hermes package** derived from Lauren Tan's pstack agent method (originally a Cursor plugin). The skills loaded from this package are **not** upstream text: they are hand-written here and adapted to Hermes mechanisms, with two upstream containers excluded for install-scanner compliance and one hermes-native replacement skill added. `docs/standalone-decisions.md` records the package identity, versioning and provenance decisions.
 
 Anything caused by those adaptations — or by how this package is configured,
 installed, or enabled — is **this project's responsibility, not upstream's**.
@@ -29,9 +24,9 @@ Report it here.
 | Observation | Reality |
 |---|---|
 | `make-bot-ui` and `automations/benny` are missing | Excluded deliberately: their installer / copy-instruction patterns hard-block the community-source install scanner. The make-bot-ui slot is filled by the hermes-native `hermesbot` skill. |
-| Skills say `delegate_task`, `clarify`, `session_search`, `hermes cron`, or `goal.md` where Cursor docs say Task / AskQuestion / transcript files / `/loop` / `/goal` | Port adaptation passes (T6–T12). The Cursor originals do not exist on hermes. |
+| Skills say `delegate_task`, `clarify`, `session_search`, `hermes cron`, or `goal.md` where Cursor docs say Task / AskQuestion / transcript files / `/loop` / `/goal` | Hermes adaptation. The Cursor originals do not exist on hermes. |
 | `config/models.json` panel and `inherit-parent` defaults | Port-local configuration written by `setup-pstack`. A bad or unresolvable model slug here is a local configuration problem. |
-| The package no longer matches upstream pstack file-for-file | Expected. See the differences contract in the package README and the pass ledger with reviewer checks in [issue #94](https://github.com/iap/pstack-hermes/issues/94). |
+| The package does not match upstream pstack file-for-file | Expected: it is standalone, not a converted copy. See `docs/standalone-decisions.md` and `CHANGELOG.md`. |
 | Plan-checker marker, ban list, validator behavior | This repository's own tooling (`tools/`) — report here. |
 
 ### Where to report what
