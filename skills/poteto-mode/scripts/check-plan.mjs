@@ -27,11 +27,11 @@ const HOW_TO_READ_MARKERS = [
 ];
 const PERF_ITEMS = ["Metric.", "Probe.", "Baseline.", "Rule."];
 const BOX = /^\s*- \[[ x]\] (.*)$/;
-// CommonMark: an opening fence is indented 0-3 SPACES (a tab is 4 columns
-// and starts an indented code block), and a closing fence is the same
-// character, at least as long, with only trailing whitespace after it.
-const FENCE = /^[ ]{0,3}(`{3,}|~{3,})/;
-const CLOSER = /^[ ]{0,3}(`{3,}|~{3,})\s*$/;
+// A fence nested in a list item is indented past three spaces, and its body is
+// code either way (an indented code block is also code), so the linter accepts
+// any indentation: prose-linting code is the bug, skipping prose is benign.
+const FENCE = /^[ \t]*(`{3,}|~{3,})/;
+const CLOSER = /^[ \t]*(`{3,}|~{3,})\s*$/;
 
 const file = process.argv[2];
 if (!file) {
@@ -39,7 +39,14 @@ if (!file) {
 	process.exit(2);
 }
 
-const raw = fs.readFileSync(file, "utf8").split(/\r?\n/);
+let source;
+try {
+	source = fs.readFileSync(file, "utf8");
+} catch (error) {
+	console.error(`check-plan.mjs: cannot read ${file}: ${error.code ?? error.message}`);
+	process.exit(2);
+}
+const raw = source.split(/\r?\n/);
 const problems = [];
 const fail = (line, message) => problems.push(`${file}:${line}: ${message}`);
 

@@ -117,6 +117,31 @@ describe("check-plan.mjs", () => {
     expect(result.stderr).not.toContain("mid-sentence colon");
   });
 
+  test("ignores prose rules inside a list-nested fence", () => {
+    const block = [
+      "- example",
+      "",
+      "    ```text: an info string is not prose",
+      "    Title: This has \u2013 a dash, \u201ccurly quotes\u201d, and colon: yes",
+      "    ```",
+    ].join("\n");
+    const result = check(plan({ extra: block }));
+    expect(result.status).toBe(0);
+    expect(result.stderr).toBe("");
+  });
+
+  test("reports an unreadable plan path without a stack trace", () => {
+    const result = spawnSync(
+      "node",
+      [CHECK_PLAN, join(tmpdir(), "check-plan-missing", "plan.md")],
+      { encoding: "utf8" }
+    );
+    expect(result.status).toBe(2);
+    expect(result.stderr).toContain("cannot read");
+    expect(result.stderr).toContain("ENOENT");
+    expect(result.stderr.trim().split("\n")).toHaveLength(1);
+  });
+
   test("ignores prose rules inside indented backtick fences and on the fence lines", () => {
     const block = [
       "  ```text: an info string is not prose",
