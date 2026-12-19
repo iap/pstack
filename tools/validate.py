@@ -547,6 +547,7 @@ def check_path_lengths(pkg: Path, rep: Report, tracked: set[str] | None = None) 
         if rel.parts and rel.parts[0] in ZIP_PACKAGE_ROOTS:
             candidates.add(rel.as_posix())
     overlong: list[str] = []
+    overlong_dirs: set[str] = set()
     longest = 0
     for rel_posix in sorted(candidates):
         rel = Path(rel_posix)
@@ -561,12 +562,17 @@ def check_path_lengths(pkg: Path, rep: Report, tracked: set[str] | None = None) 
         for i in range(1, len(parts)):
             ancestor = "/".join(parts[:i])
             if _utf16_len(ancestor) > MAX_DIR_PATH:
-                overlong.append(ancestor + "/")
+                overlong_dirs.add(ancestor + "/")
     if overlong:
         rep.fail(
             f"paths over {MAX_PACKAGE_PATH} UTF-16 units (Windows MAX_PATH): {overlong}"
         )
-    else:
+    if overlong_dirs:
+        rep.fail(
+            f"directories over {MAX_DIR_PATH} UTF-16 units (legacy Windows "
+            f"directory limit): {sorted(overlong_dirs)}"
+        )
+    if not overlong and not overlong_dirs:
         rep.ok(f"longest path {longest} UTF-16 units (limit {MAX_PACKAGE_PATH})")
 
 

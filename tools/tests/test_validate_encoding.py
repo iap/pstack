@@ -294,6 +294,23 @@ def test_path_length_gate_passes_short_paths_and_ignores_generated_deps(tmp_path
     assert any("longest path" in m for m in rep.passed)
 
 
+def test_path_length_gate_reports_directory_limit_separately(tmp_path):
+    # A directory can exceed MAX_DIR_PATH while the file under it still fits
+    # MAX_PACKAGE_PATH, so the failure must name the limit that was hit.
+    rel_dir = "skills/" + "d" * (validate.MAX_DIR_PATH + 1 - len("skills/"))
+    deep = tmp_path / rel_dir
+    deep.mkdir(parents=True)
+    (deep / "f.txt").write_text("x\n")
+    assert len(rel_dir + "/f.txt") <= validate.MAX_PACKAGE_PATH
+
+    rep = validate.Report()
+    validate.check_path_lengths(tmp_path, rep)
+
+    assert rep.failed
+    assert any(rel_dir + "/" in m and str(validate.MAX_DIR_PATH) in m for m in rep.failed)
+    assert not any(str(validate.MAX_PACKAGE_PATH) in m for m in rep.failed)
+
+
 def test_path_length_gate_tracked_branch_and_boundary():
     # Tracked branch (the CI shape): shallow path, exactly at the limit
     # passes, one over fails (deep fixtures belong to the ancestor test).
