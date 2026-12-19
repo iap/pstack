@@ -212,6 +212,15 @@ def validate_case(case: dict) -> str | None:
             for entry in value:
                 if not any(part.strip() for part in entry.split("|")):
                     return f"{case_id}: expect.{field} entry {entry!r} has no effective alternative"
+        if field == "must_not_match":
+            for pattern in value:
+                try:
+                    re.compile(pattern)
+                except (re.error, OverflowError) as exc:
+                    return (
+                        f"{case_id}: expect.must_not_match pattern {pattern!r} "
+                        f"is not a valid regex: {exc}"
+                    )
     if "files_changed" in expect:
         changed = expect["files_changed"]
         if not isinstance(changed, list):
@@ -289,7 +298,10 @@ def score(case: dict, response: str) -> tuple[bool, list[str]]:
         if any(_phrase_present(lowered, alt) for alt in forbidden):
             failures.append(f"forbidden present: {term}")
     for pattern in expect.get("must_not_match", []):
-        if re.search(pattern, lowered):
+        # Match the response as written, case-insensitively: matching a
+        # lowercased copy silently broke any pattern with uppercase text or
+        # a case-sensitive character class.
+        if re.search(pattern, response, re.IGNORECASE):
             failures.append(f"forbidden match: {pattern}")
     for gate in expect.get("gates", []):
         if gate.lower() not in lowered:
@@ -863,7 +875,9 @@ def _project_path(project: Path, relative: str) -> Path:
 
 def seed_fixtures(project: Path, case: dict) -> None:
     """Write a case's fixtures into the temp project before the run."""
-    for relative, content in case.get("fixtures", {}).items():
+    # validate_case tolerates a null fixtures field locally; a case that
+    # reaches the run with it must not crash here.
+    for relative, content in (case.get("fixtures") or {}).items():
         target = _project_path(project, relative)
         target.parent.mkdir(parents=True, exist_ok=True)
         target.write_text(content, encoding="utf-8")

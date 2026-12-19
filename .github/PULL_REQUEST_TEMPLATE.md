@@ -7,8 +7,9 @@ Keep this short: a template nobody finishes is worse than none.
 Every Verification checkbox below is something CI or tools/pr_checklist.py
 can actually verify; the "Affected surface" boxes are scope declarations, and
 the "Bot review (gate)" section includes human-only attestation.
-`tools/pr_merge_gate.py` also machine-checks CodeRabbit provenance, the Qodo
-reviewed head, unresolved threads, and the round ledger.
+`tools/pr_merge_gate.py` also machine-checks CodeRabbit and Greptile
+provenance, the Qodo reviewed head, Greptile coverage, the CodeRabbit request
+count, unresolved threads, and the round ledger.
 Boxes that cannot be verified were deleted, not softened.
 Instructions live in HTML comments and never render in the PR form.
 Full gate list mirrors the CONTRIBUTING "Pull requests" section.
@@ -27,7 +28,7 @@ exact-command exception; no per-PR attribution checkbox.
 
 ## Affected surface
 - [ ] tooling (`tools/`, CI, docs)
-- [ ] package (`plugin.json`, `skills/`, `config/`, `README.md`, `LICENSE`)
+- [ ] package (`plugin.json`, `skills/`, `config/`, `README.md`, `LICENSE`, `NOTICE.md`)
 
 ## Verification
 <!-- Paste the command output. A checked box with no output below it is flagged
@@ -62,9 +63,10 @@ exact-command exception; no per-PR attribution checkbox.
      screenshots, follow-ups. Optional. -->
 
 ## Bot review (gate)
-<!-- Qodo runs automatically on open/reopen/ready. CodeRabbit (Bot 2) gets exactly one standing trigger per PR from its owner after Bot 1 is clean: incremental normally, full review only on a release PR.
+<!-- Qodo and Greptile run automatically on open/reopen/ready. Triage EVERY automatic reviewer's findings first. CodeRabbit (Bot 2) then gets exactly one standing trigger per PR from its owner: incremental normally, full review only on a release PR; drain its findings afterwards.
      See docs/agent/bot-reviews.md and CONTRIBUTING.md "Bot review gate". -->
 - [ ] Qodo [bot] findings triaged (fixed or answered with evidence) on this head
+- [ ] Greptile findings triaged (fixed or answered with evidence) on this head
 - [ ] CodeRabbit feedback triaged from the single standing review (ledger attests incremental vs full + run id, or documented exemption/disposition; automatic approval needs no attestation)
 - [ ] All Bot 1 + Bot 2 review threads resolved (per-bot triggers fired; cross-repo-conflict dismissals closed by maintainer resolution; `@coderabbitai resolve` as a whole comment after every CodeRabbit finding is fixed/answered)
 - [ ] Round ledger comment updated (round, head SHA, bot, open findings, action, status)

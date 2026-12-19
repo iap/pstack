@@ -115,7 +115,7 @@ def _is_absolute_or_rooted(target: str) -> bool:
     return len(stripped) >= 2 and stripped[0].isalpha() and stripped[1] == ":"
 
 
-def _is_ignored_name(name: str) -> bool:
+def is_ignored_name(name: str) -> bool:
     """True when *name* is generated scratch staging omits.
 
     One matcher for candidate collection, traversal, the staged-content
@@ -179,7 +179,7 @@ def _walk_stack(
         elif part == ".":
             continue
         else:
-            if (not stack and not _top_level_matches(part, selected)) or _is_ignored_name(part):
+            if (not stack and not _top_level_matches(part, selected)) or is_ignored_name(part):
                 return None
             stack.append(part)
             walked = root.joinpath(*stack)
@@ -282,7 +282,7 @@ def _reject_directory_cycles(pkg: Path, entries: list[Path]) -> None:
         except OSError:
             return
         for child in children:
-            if _is_ignored_name(child.name):
+            if is_ignored_name(child.name):
                 continue
             if child.is_symlink() or child.is_dir():
                 if not child.is_dir():
@@ -337,7 +337,7 @@ def _copy_tree_typed(src: Path, dst: Path) -> None:
     """
     dst.mkdir(parents=True, exist_ok=True)
     for child in sorted(src.iterdir()):
-        if _is_ignored_name(child.name):
+        if is_ignored_name(child.name):
             continue
         target = dst / child.name
         if child.is_symlink():
@@ -376,7 +376,7 @@ def _reject_escaping_symlinks(
             candidates.append(entry)
         if entry.is_dir() and not entry.is_symlink():
             for dirpath, dirnames, filenames in os.walk(entry):
-                dirnames[:] = [d for d in dirnames if not _is_ignored_name(d)]
+                dirnames[:] = [d for d in dirnames if not is_ignored_name(d)]
                 for name in list(dirnames):
                     candidate = Path(dirpath) / name
                     if _is_junction(candidate):
@@ -385,7 +385,7 @@ def _reject_escaping_symlinks(
                             "replace it with real directories or a relative symlink"
                         )
                 for name in dirnames + filenames:
-                    if _is_ignored_name(name):
+                    if is_ignored_name(name):
                         # copytree omits ignored names wholesale; validating
                         # an ignored dangling link would let excluded
                         # scratch veto staging.
@@ -454,7 +454,7 @@ def _reject_escaping_symlinks(
         parts = target.relative_to(root).parts
         if parts and (
             not _top_level_matches(parts[0], selected)
-            or any(_is_ignored_name(part) for part in parts)
+            or any(is_ignored_name(part) for part in parts)
         ):
             raise ValueError(
                 f"symlink {candidate} resolves to {target}, which is not staged content; "
@@ -546,12 +546,12 @@ _MAX_SCAN_ENTRIES = 1_000_000
 def _is_scanned_node_modules_name(name: str) -> bool:
     """True when *name* is pruned as ``node_modules`` by the scanner walk.
 
-    Shares staging's platform case rule via `_is_ignored_name`: pruned
+    Shares staging's platform case rule via `is_ignored_name`: pruned
     case-insensitively on win32 (where the filesystem folds case) and by
     exact name elsewhere, so a ``NODE_MODULES`` directory is scanned on
     case-sensitive filesystems.
     """
-    return name.lower() == "node_modules" and _is_ignored_name(name)
+    return name.lower() == "node_modules" and is_ignored_name(name)
 
 
 # Repo-local Git environment overrides that must not redirect the lookup

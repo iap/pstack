@@ -42,6 +42,18 @@ def _restore_script(steps, build_idx):
     return restores[-1]
 
 
+def test_release_source_rejects_symlinks():
+    steps = _steps()
+    script = next(
+        step["run"]
+        for step in steps
+        if step.get("name") == "Reject symlinks in the packaged surface"
+    )
+    assert "find plugin.json skills config README.md LICENSE NOTICE.md -type l" in script
+    assert "::error::release source contains symlinks" in script
+    assert "exit 1" in script
+
+
 def test_release_build_action_and_tools_come_from_master():
     action = BUILD_ACTION.read_text(encoding="utf-8")
     tool_paths = sorted(set(re.findall(r"\btools/[\w./-]+", action)))

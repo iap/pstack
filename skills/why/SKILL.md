@@ -82,7 +82,7 @@ Launch all matching investigators in a single message so they run concurrently. 
 Subagent config (each):
 - `delegate_task`: role `leaf`
 - `model`: the `why investigators` line from the model panel (`pstack-models.json` in the hermes config dir next to `config.yaml`) (fallback: the effective delegation model (`delegation.model` when set, else the model the delegation route supplies if any, else the parent chat model))
-- agent mode, so investigators can record findings if needed; they still shouldn't write code.
+- agent mode, so investigators can record findings if needed; they still shouldn't write code. Findings return through `delegate_task`.
 
 Each investigator gets:
 1. The base prompt from `references/investigator-prompt.md`

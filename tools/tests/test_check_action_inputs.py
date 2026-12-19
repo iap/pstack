@@ -20,6 +20,16 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import check_action_inputs  # noqa: E402
 
 
+def test_urllib_transport_accepts_the_ref_argument():
+    fetch = check_action_inputs.make_fetch(
+        "urllib",
+        urllib_fetch=lambda url: "inputs:\n  token:\n    description: token\n",
+    )
+    assert check_action_inputs.declared_inputs(
+        Path("."), "actions/checkout@v4", fetch
+    ) == {"token"}
+
+
 def _workflow(tmp_path: Path, uses: str, with_: dict | None = None) -> Path:
     step: dict = {"uses": uses}
     if with_ is not None:
@@ -340,3 +350,95 @@ def test_remote_action_with_slash_ref_and_subdirectory(tmp_path):
 
     code, report = check_action_inputs.check(tmp_path, fetch=fetch)
     assert code == 0, report
+
+
+@pytest.mark.parametrize(
+    "doc",
+    [
+        ["not", "a", "mapping"],
+        {"jobs": ["not", "a", "mapping"]},
+        {"jobs": {"j": "not a mapping"}},
+        {"jobs": {"j": {"steps": "not a list"}}},
+        {"jobs": {"j": {"steps": ["not a mapping"]}}},
+        {"jobs": {"j": {"steps": [{"uses": 123}]}}},
+        {"jobs": {"j": {"steps": [{"uses": "./x", "with": ["not", "a", "mapping"]}]}}},
+        {"jobs": {"j": {"steps": [{"uses": "./x", "with": {1: "value"}}]}}},
+    ],
+)
+def test_malformed_workflow_structure_is_a_tool_error(tmp_path, doc):
+    workflows = tmp_path / ".github" / "workflows"
+    workflows.mkdir(parents=True)
+    (workflows / "t.yml").write_text(yaml.safe_dump(doc), encoding="utf-8")
+
+    code, report = check_action_inputs.check(tmp_path, fetch=lambda *_args, **_kw: None)
+
+    assert code == 2
+    assert any("malformed structure" in line for line in report)
+
+
+def test_malformed_structures_do_not_hide_later_tool_errors(tmp_path):
+    workflows = tmp_path / ".github" / "workflows"
+    workflows.mkdir(parents=True)
+    (workflows / "a.yml").write_text("- not-a-mapping\n", encoding="utf-8")
+    action_dir = tmp_path / ".github" / "actions" / "demo"
+    action_dir.mkdir(parents=True)
+    (action_dir / "action.yml").write_text("- not-a-mapping\n", encoding="utf-8")
+
+    code, report = check_action_inputs.check(tmp_path, fetch=lambda *_args, **_kw: None)
+
+    assert code == 2
+    assert any("a.yml" in line and "malformed structure" in line for line in report)
+    assert any("action.yml" in line and "malformed structure" in line for line in report)
+
+
+@pytest.mark.parametrize(
+    "doc",
+    [
+        ["not", "a", "mapping"],
+        {"inputs": ["not", "a", "mapping"]},
+        {"inputs": {1: {"description": "bad key"}}},
+    ],
+)
+def test_malformed_declared_action_inputs_are_a_tool_error(tmp_path, doc):
+    _workflow(tmp_path, "actions/labeler@" + "c" * 40, {"x": "y"})
+    body = yaml.safe_dump(doc)
+    code, report = check_action_inputs.check(
+        tmp_path, fetch=lambda *_args, **_kw: body
+    )
+
+    assert code == 2
+    assert any("cannot resolve" in line for line in report)
+
+
+def test_docker_action_is_skipped(tmp_path):
+    _workflow(tmp_path, "docker://alpine:3.19", {"ignored": "value"})
+    code, report = check_action_inputs.check(tmp_path, fetch=lambda *_args, **_kw: None)
+    assert code == 0
+    assert any("skip:" in line for line in report)
+
+def test_unquoted_on_identifiers_stay_strings(tmp_path):
+    # YAML 1.1 turns a bare `on` into the boolean True; GitHub Actions reads
+    # it as the string "on", so the checker must too (job key and input id).
+    _write_action(
+        tmp_path,
+        "demo",
+        {"on": {"description": "on", "required": False}},
+        [{"shell": "bash", "run": "true"}],
+    )
+    d = tmp_path / ".github" / "workflows"
+    d.mkdir(parents=True)
+    (d / "t.yml").write_text(
+        "on: push\n"
+        "jobs:\n"
+        "  on:\n"
+        "    runs-on: ubuntu-latest\n"
+        "    steps:\n"
+        "      - uses: ./.github/actions/demo\n"
+        "        with:\n"
+        "          on: value\n",
+        encoding="utf-8",
+    )
+    results = list(check_action_inputs.iter_usages(tmp_path))
+    assert len(results) == 1, results
+    assert results[0][2] == "./.github/actions/demo"
+    assert results[0][3] == {"on": "value"}, results

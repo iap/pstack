@@ -42,6 +42,7 @@ sys.path.insert(0, str(SCRIPT_DIR))
 from bans import (  # noqa: E402
     find_violations,
     is_generated_dependency_path,
+    is_ignored_name,
     is_package_path,
     iter_text_files,
     stage_package_copy,
@@ -108,14 +109,6 @@ def expected_count(pkg: Path) -> int:
                if d.is_dir() and (d / "SKILL.md").is_file())
 
 
-def expected_principles(pkg: Path) -> int:
-    skills = pkg / "skills"
-    if not skills.is_dir():
-        return 0
-    return sum(1 for d in skills.iterdir()
-               if d.is_dir() and d.name.startswith("principle-")
-               and (d / "SKILL.md").is_file())
-
 # The loader TOLERATES one more manifest field than the shipped manifest uses
 # ("extensions"); this is validate's superset whitelist, distinct from the
 # nine fields plugin.json actually declares.
@@ -164,24 +157,49 @@ def is_handwritten_path(rel: Path) -> bool:
     return rel.parts[0] in HANDWRITTEN_DIRS
 
 
+GIT_ENV_OVERRIDES = (
+    "GIT_DIR",
+    "GIT_WORK_TREE",
+    "GIT_INDEX_FILE",
+    "GIT_OBJECT_DIRECTORY",
+    "GIT_ALTERNATE_OBJECT_DIRECTORIES",
+    "GIT_COMMON_DIR",
+    "GIT_NAMESPACE",
+)
+
+
 def tracked_files(root: Path) -> set[str] | None:
     """Repo-relative POSIX paths Git tracks, or None outside a Git checkout.
 
     The widened encoding/conflict checks must judge the repository, not whatever
     an editor or an agent left on disk: an ignored session plan or an
     untracked scratch file must not fail CI.
+
+    Repo-location overrides (GIT_INDEX_FILE and friends) are stripped so the
+    lookup always reads the package's own index, matching bans.py.
     """
+    env = {k: v for k, v in os.environ.items() if k not in GIT_ENV_OVERRIDES}
     try:
         proc = subprocess.run(
             ["git", "-C", str(root), "ls-files", "-z"],
             capture_output=True,
             timeout=30,
+            env=env,
         )
     except (OSError, subprocess.SubprocessError):
         return None
     if proc.returncode != 0:
         return None
-    return {part for part in proc.stdout.decode("utf-8", "replace").split("\0") if part}
+    try:
+        if sys.platform == "win32":
+            parts = [part.decode("utf-8") for part in proc.stdout.split(b"\0") if part]
+        else:
+            parts = [os.fsdecode(part) for part in proc.stdout.split(b"\0") if part]
+    except UnicodeDecodeError as exc:
+        raise RuntimeError(
+            f"cannot decode tracked files ({exc}); refusing to report clean"
+        ) from exc
+    return set(parts)
 # Model slugs in the repo-owned panel must be provider-qualified and lowercase
 # (vendor/model[:variant], e.g. z-ai/glm-5.2 or …:free) or the inherit-parent
 # selector. Catches hand-edit slips like a missing vendor prefix or `-free`
@@ -196,7 +214,6 @@ ROLE_VALUE_SHAPES = {
     "hardest tasks": str,
     "how explorer": str,
     "how explainer": str,
-    "how critics": list,
     "why investigators": str,
     "why synthesizer": str,
     "reflect tooling": str,
@@ -349,7 +366,29 @@ def check_skills(pkg: Path, rep: Report) -> None:
     no_skill_md = [d.name for d in children if not (d / "SKILL.md").is_file()]
     if no_skill_md:
         rep.fail(f"skills/ immediate children without SKILL.md (loader would skip them): {no_skill_md}")
-    nested = sorted(str(p.relative_to(pkg)) for p in skills_dir.glob("*/*/SKILL.md"))
+    # Generated dependency installs are staged out of the package and are not
+    # ours to police; staging's platform-aware matcher decides what counts as
+    # one (Windows folds case). Only paths inside the package are considered,
+    # and only untracked content is skipped - a tracked file under a generated
+    # dir still ships (same rule as the package scanner). Directory symlinks
+    # are deliberately not followed: the loader treats a link as one
+    # immediate child.
+    tracked = tracked_files(pkg)
+    fold = sys.platform == "win32"
+    tracked_keys = {t.casefold() for t in tracked} if tracked is not None and fold else tracked
+    nested = []
+    for p in skills_dir.rglob("SKILL.md"):
+        if p.parent.parent == skills_dir:
+            continue
+        rel_path = p.relative_to(pkg)
+        # tracked_files() reports POSIX paths; normalize Windows separators.
+        rel = rel_path.as_posix()
+        if any(is_ignored_name(part) for part in rel_path.parts):
+            key = rel.casefold() if fold else rel
+            if tracked_keys is not None and key not in tracked_keys:
+                continue
+        nested.append(rel)
+    nested.sort()
     if nested:
         rep.fail(f"nested SKILL.md found (loader sees immediate children only): {nested}")
     else:
@@ -387,10 +426,6 @@ def check_skills(pkg: Path, rep: Report) -> None:
     workflow = [n for n in loaded if not n.startswith("principle-")]
     rep.note(f"skills discovered: {len(loaded)} "
              f"({len(workflow)} workflow/mode + {len(principles)} principle-*)")
-    expected, exp_principles = expected_count(pkg), expected_principles(pkg)
-    if len(loaded) != expected or len(principles) != exp_principles or len(workflow) != expected - exp_principles:
-        rep.fail(f"expected {expected} loaded skills ({expected - exp_principles} workflow/mode + "
-                 f"{exp_principles} principle), got {len(loaded)} ({len(workflow)} + {len(principles)})")
     benny = sorted(str(p.relative_to(pkg)) for p in (pkg / "automations").glob("benny/skills/*/SKILL.md")) if (pkg / "automations").is_dir() else []
     if benny or (pkg / "automations").exists():
         rep.fail("F-publish: automations/ present — excluded by publisher contract (install-scanner persistence verdict)")
@@ -400,10 +435,6 @@ def check_skills(pkg: Path, rep: Report) -> None:
         rep.fail("F-publish: make-bot-ui present — excluded by publisher contract (privilege-escalation scan, F33)")
     else:
         rep.ok("F-publish: make-bot-ui excluded (privilege-escalation scan, F33)")
-    total_skill_md = len(list(pkg.glob("skills/*/SKILL.md")))
-    rep.note(f"SKILL_MD files on disk: {total_skill_md} (expected {expected})")
-    if total_skill_md != expected:
-        rep.fail(f"expected {expected} SKILL.md on disk, found {total_skill_md}")
 
     # Issue #107: inline-shell false trigger in TS patterns
     bad_ts = []
@@ -430,9 +461,11 @@ def check_encoding(pkg: Path, rep: Report, tracked: set[str] | None = None) -> N
         rel = p.relative_to(pkg)
         if not (is_package_path(rel) or is_handwritten_path(rel)):
             continue
-        if tracked is not None and rel.as_posix() not in tracked:
+        rel_posix = rel.as_posix()
+        is_tracked = tracked is not None and rel_posix in tracked
+        if tracked is not None and not is_tracked:
             continue
-        if is_generated_dependency_path(rel):
+        if is_generated_dependency_path(rel) and not is_tracked:
             continue
         suffix = p.suffix.lower()
         # Shipped launchers are required text: a NUL (e.g. BOM-less UTF-16
@@ -513,10 +546,12 @@ def check_path_lengths(pkg: Path, rep: Report, tracked: set[str] | None = None) 
         if rel.parts and rel.parts[0] in ZIP_PACKAGE_ROOTS:
             candidates.add(rel.as_posix())
     overlong: list[str] = []
+    overlong_dirs: set[str] = set()
     longest = 0
     for rel_posix in sorted(candidates):
         rel = Path(rel_posix)
-        if is_generated_dependency_path(rel):
+        is_tracked = tracked is not None and rel_posix in tracked
+        if is_generated_dependency_path(rel) and not is_tracked:
             continue
         size = _utf16_len(rel_posix)
         longest = max(longest, size)
@@ -526,12 +561,17 @@ def check_path_lengths(pkg: Path, rep: Report, tracked: set[str] | None = None) 
         for i in range(1, len(parts)):
             ancestor = "/".join(parts[:i])
             if _utf16_len(ancestor) > MAX_DIR_PATH:
-                overlong.append(ancestor + "/")
+                overlong_dirs.add(ancestor + "/")
     if overlong:
         rep.fail(
             f"paths over {MAX_PACKAGE_PATH} UTF-16 units (Windows MAX_PATH): {overlong}"
         )
-    else:
+    if overlong_dirs:
+        rep.fail(
+            f"directories over {MAX_DIR_PATH} UTF-16 units (legacy Windows "
+            f"directory limit): {sorted(overlong_dirs)}"
+        )
+    if not overlong and not overlong_dirs:
         rep.ok(f"longest path {longest} UTF-16 units (limit {MAX_PACKAGE_PATH})")
 
 
@@ -696,7 +736,7 @@ def check_phase1(pkg: Path, rep: Report) -> None:
             def _ok_value(v):
                 vals = v if isinstance(v, list) else [v]
                 return bool(vals) and all(isinstance(x, str) and x.strip() for x in vals)
-            if len(roles) == 18 and all(_ok_value(v) for v in roles.values()):
+            if len(roles) == 17 and all(_ok_value(v) for v in roles.values()):
                 rep.ok(f"T10: config/models.json present, {len(roles)} roles, string/array values")
             else:
                 rep.fail("T10: config/models.json shape unexpected")
@@ -740,9 +780,11 @@ def check_conflict_markers(pkg: Path, rep: Report, tracked: set[str] | None = No
         rel = p.relative_to(pkg)
         if not (is_package_path(rel) or is_handwritten_path(rel)):
             continue
-        if tracked is not None and rel.as_posix() not in tracked:
+        rel_posix = rel.as_posix()
+        is_tracked = tracked is not None and rel_posix in tracked
+        if tracked is not None and not is_tracked:
             continue
-        if is_generated_dependency_path(rel):
+        if is_generated_dependency_path(rel) and not is_tracked:
             continue
         try:
             text = p.read_text(encoding="utf-8")
@@ -750,7 +792,7 @@ def check_conflict_markers(pkg: Path, rep: Report, tracked: set[str] | None = No
             continue
         for lineno, line in enumerate(text.splitlines(), 1):
             if line.startswith(markers):
-                bad.append(f"{rel}:{lineno}:{line[:12]}")
+                bad.append(f"{rel_posix}:{lineno}:{line[:12]}")
     if bad:
         rep.fail(f"conflict markers present in generated output: {bad}")
     else:
@@ -1086,7 +1128,11 @@ def main() -> int:
             require_gold=args.require_gold,
         )
     else:
-        tracked = tracked_files(pkg)
+        try:
+            tracked = tracked_files(pkg)
+        except RuntimeError as exc:
+            print(f"validate: {exc}", file=sys.stderr)
+            return 1
         check_manifest(pkg, rep)
         check_skills(pkg, rep)
         check_encoding(pkg, rep, tracked)

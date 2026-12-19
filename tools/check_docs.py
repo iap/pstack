@@ -442,6 +442,44 @@ def check_portable_trunk_refs(root: Path = ROOT) -> list[str]:
     return problems
 
 
+def _strip_shell_comment(text: str) -> str:
+    """Cut a `#` comment only where bash starts one: at an unquoted word start.
+
+    `foo#bar` is one argument, a `#` inside quotes or after a backslash is an
+    ordinary character (`# don't remove` must not break shlex on the
+    apostrophe), and only a `#` beginning a word starts a comment.
+    """
+    quote = ""
+    at_word_start = True
+    index = 0
+    while index < len(text):
+        ch = text[index]
+        if quote == "'":
+            if ch == "'":
+                quote = ""
+        elif quote == '"':
+            if ch == "\\":
+                index += 2
+                continue
+            if ch == '"':
+                quote = ""
+        elif ch == "\\":
+            index += 2
+            at_word_start = False
+            continue
+        elif ch in ("'", '"'):
+            quote = ch
+            at_word_start = False
+        elif ch == "#" and at_word_start:
+            return text[:index]
+        elif ch.isspace():
+            at_word_start = True
+        else:
+            at_word_start = False
+        index += 1
+    return text
+
+
 def check_release_sources(root: Path = ROOT) -> list[str]:
     workflow = root / ".github" / "workflows" / "release.yml"
     if not workflow.is_file():
@@ -453,9 +491,22 @@ def check_release_sources(root: Path = ROOT) -> list[str]:
         # check would otherwise report clean forever.
         return ["release.yml: no zip invocation found; the packaging check cannot run"]
     for match in matches:
-        for token in match.group("paths").split():
+        try:
+            tokens = shlex.split(
+                _strip_shell_comment(match.group("paths")), comments=False
+            )
+        except ValueError as exc:
+            problems.append(f"release.yml: cannot parse packaged paths: {exc}")
+            continue
+        for token in tokens:
             token = token.strip().rstrip("/")
-            if not token or "$" in token:
+            if not token:
+                continue
+            if "$" in token or "`" in token:
+                problems.append(
+                    "release.yml: packaged path uses an unsupported shell expansion: "
+                    f"{token}"
+                )
                 continue
             if not (root / token).exists():
                 problems.append(f"release.yml: packaged path does not exist: {token}")
@@ -680,16 +731,29 @@ VOCAB_GATE_SOURCES = {
 }
 VOCAB_GATE_SCOPES = {"t9_toks": "check_phase1"}
 VOCAB_AUGMENTED = "<augmented>"
+VOCAB_READ_ONLY_METHODS = frozenset({
+    "items", "keys", "values", "get", "copy", "count", "index",
+    "__contains__", "__eq__", "__ne__", "__iter__", "__len__",
+    "__repr__", "__str__", "__hash__", "__getitem__", "__bool__",
+    "union", "intersection", "difference", "issubset", "issuperset",
+    "symmetric_difference",
+})
 
 
 def _vocab_literals(
     sources: dict[Path, str],
 ) -> dict[Path, dict[str, list[str] | dict[str, str] | str]]:
     names = {spec[0] for spec in VOCAB_GATE_SOURCES.values()}
+    scoped_tokens_by_func: dict[str, set[str]] = {}
+    for token, func in VOCAB_GATE_SCOPES.items():
+        scoped_tokens_by_func.setdefault(func, set()).add(token)
+    module_names = names - set(VOCAB_GATE_SCOPES)
+    scope_types = (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)
     found: dict[Path, dict[str, list[str] | dict[str, str] | str]] = {}
     for path, source in sources.items():
         tree = ast.parse(source)
         per_file: dict[str, list[str] | dict[str, str] | str] = {}
+
         def _own_nodes(nodes: list[ast.stmt]):
             # Yield nodes in the given statements' own scope only: nested
             # function/class bodies are separate scopes (a nested `global`
@@ -702,68 +766,251 @@ def _vocab_literals(
                 yield node
                 if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
                     continue  # nested scope: its body is not this scope's nodes
-                children = [
-                    child
-                    for child in ast.iter_child_nodes(node)
-                    if not isinstance(
-                        child, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)
-                    )
-                ]
-                stack.extend(reversed(children))
+                if isinstance(
+                    node, (ast.ListComp, ast.SetComp, ast.DictComp, ast.GeneratorExp)
+                ):
+                    continue  # comprehension scope: scanned with its own names
+                # Push every child, INCLUDING nested scopes: a def inside an
+                # `if`/`try` block must still be yielded (and walked as its own
+                # scope), or a conditional helper could mutate a gate constant
+                # unseen. The `continue` above keeps a scope's body out of
+                # this scope's nodes.
+                stack.extend(reversed(list(ast.iter_child_nodes(node))))
 
-        def augmented_names(nodes: list[ast.stmt], allowed: set[str]) -> set[str]:
-            return {
-                child.target.id
-                for child in _own_nodes(nodes)
-                if isinstance(child, ast.AugAssign)
-                and isinstance(child.target, ast.Name)
-                and child.target.id in allowed
-            }
+        def _root_gate(node: ast.AST) -> str | None:
+            while True:
+                if isinstance(node, (ast.Subscript, ast.Attribute, ast.Starred)):
+                    node = node.value
+                elif isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute):
+                    node = node.func.value
+                else:
+                    break
+            return node.id if isinstance(node, ast.Name) else None
 
-        # Mutation detection, per scope, fail-closed:
-        # - module-level augassigns (own-scope walk of the module body);
-        # - any function OR class scope declaring `global <gate>` and
-        #   augassigning it in its own body mutates the module literal
-        #   (a purely local binding of the same name is out of scope);
-        # - the scoped function's own augassigns, plus nested helpers
-        #   declaring `nonlocal <scoped>` (writes resolve to the tracked
-        #   enclosing binding).
-        augmented = augmented_names(tree.body, names - set(VOCAB_GATE_SCOPES))
-        for node in ast.walk(tree):
-            if not isinstance(
-                node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)
-            ):
-                continue
-            own = list(_own_nodes(node.body))
-            declared_global = {
-                name
-                for child in own
-                if isinstance(child, ast.Global)
-                for name in child.names
-            }
-            if declared_global & names:
-                augmented |= augmented_names(node.body, declared_global & names)
-            if (
-                isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))
-                and node.name in VOCAB_GATE_SCOPES.values()
-            ):
-                scoped = {name for name, func in VOCAB_GATE_SCOPES.items() if func == node.name}
-                augmented |= augmented_names(node.body, scoped)
-                for child in ast.walk(node):
-                    if child is node or not isinstance(
-                        child, (ast.FunctionDef, ast.AsyncFunctionDef)
+        def _declarations(node: ast.FunctionDef | ast.AsyncFunctionDef | ast.ClassDef):
+            declared_global: set[str] = set()
+            declared_nonlocal: set[str] = set()
+            for child in _own_nodes(node.body):
+                if isinstance(child, ast.Global):
+                    declared_global.update(child.names)
+                elif isinstance(child, ast.Nonlocal):
+                    declared_nonlocal.update(child.names)
+            return declared_global, declared_nonlocal
+
+        def _bound_names(node: ast.FunctionDef | ast.AsyncFunctionDef | ast.ClassDef) -> set[str]:
+            bound: set[str] = set()
+            if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                args = node.args
+                for arg in (*args.posonlyargs, *args.args, *args.kwonlyargs):
+                    bound.add(arg.arg)
+                if args.vararg is not None:
+                    bound.add(args.vararg.arg)
+                if args.kwarg is not None:
+                    bound.add(args.kwarg.arg)
+            # A comprehension's iteration target binds only inside the
+            # comprehension (Python 3), never in the enclosing helper, so it
+            # must not shadow an inherited gate name for mutation detection.
+            comprehension_targets: set[int] = set()
+            for child in _own_nodes(node.body):
+                if isinstance(
+                    child, (ast.ListComp, ast.SetComp, ast.DictComp, ast.GeneratorExp)
+                ):
+                    for generator in child.generators:
+                        for target in ast.walk(generator.target):
+                            if isinstance(target, ast.Name):
+                                comprehension_targets.add(id(target))
+            for child in _own_nodes(node.body):
+                if isinstance(child, scope_types):
+                    bound.add(child.name)
+                    continue
+                if isinstance(child, ast.Name) and isinstance(child.ctx, (ast.Store, ast.Del)):
+                    if id(child) not in comprehension_targets:
+                        bound.add(child.id)
+                elif isinstance(child, ast.Import):
+                    for alias in child.names:
+                        bound.add(alias.asname or alias.name.split(".")[0])
+                elif isinstance(child, ast.ImportFrom):
+                    for alias in child.names:
+                        if alias.name != "*":
+                            bound.add(alias.asname or alias.name)
+                elif isinstance(child, ast.ExceptHandler) and child.name:
+                    bound.add(child.name)
+            return bound
+
+        def _mutations_in(
+            nodes: list[ast.stmt],
+            resolved: dict[str, tuple[str, ...]],
+            captured_names: set[str],
+        ) -> set[tuple[str, tuple[str, ...]]]:
+            found_mutations: set[tuple[str, tuple[str, ...]]] = set()
+
+            def record(
+                root: str | None, env: dict[str, tuple[str, ...]] | None = None
+            ) -> None:
+                scope = resolved if env is None else env
+                if root is not None and root in scope:
+                    found_mutations.add((root, scope[root]))
+
+            def _scan_expression(
+                expr: ast.AST, env: dict[str, tuple[str, ...]]
+            ) -> None:
+                comprehensions: list[ast.AST] = []
+                for part in ast.walk(expr):
+                    if isinstance(
+                        part, (ast.ListComp, ast.SetComp, ast.DictComp, ast.GeneratorExp)
                     ):
-                        continue
-                    declared_nonlocal = {
-                        name
-                        for grandchild in _own_nodes(child.body)
-                        if isinstance(grandchild, ast.Nonlocal)
-                        for name in grandchild.names
-                    }
-                    if declared_nonlocal & scoped:
-                        augmented |= augmented_names(
-                            child.body, declared_nonlocal & scoped
-                        )
+                        comprehensions.append(part)
+                    elif isinstance(part, ast.Call) and isinstance(part.func, ast.Attribute):
+                        root = _root_gate(part.func.value)
+                        if root is not None and part.func.attr not in VOCAB_READ_ONLY_METHODS:
+                            record(root, env)
+                    elif isinstance(part, ast.NamedExpr) and isinstance(part.target, ast.Name):
+                        # A walrus binds in the enclosing scope, not the
+                        # comprehension.
+                        record(part.target.id)
+                for comp in comprehensions:
+                    _scan_comprehension(comp, env)
+
+            def _bind_target(
+                target: ast.AST, env: dict[str, tuple[str, ...]]
+            ) -> None:
+                # Only a plain name pattern BINDS a new local. A subscript or
+                # attribute target writes through the outer object
+                # (`for G["k"] in ...` mutates G), so it shadows nothing and
+                # is recorded as a mutation.
+                if isinstance(target, ast.Name):
+                    env[target.id] = ("comprehension", target.id)
+                elif isinstance(target, (ast.Tuple, ast.List)):
+                    for element in target.elts:
+                        _bind_target(element, env)
+                elif isinstance(target, ast.Starred):
+                    _bind_target(target.value, env)
+                else:
+                    record(_root_gate(target), env)
+
+            def _scan_comprehension(
+                comp: ast.AST, outer_env: dict[str, tuple[str, ...]]
+            ) -> None:
+                # A comprehension has its own name scope: each generator's
+                # target shadows outer names for later clauses and the
+                # element, so a call on the target mutates a temporary, not
+                # the gate.
+                env = dict(outer_env)
+                for generator in comp.generators:  # type: ignore[attr-defined]
+                    _scan_expression(generator.iter, env)
+                    _bind_target(generator.target, env)
+                    for condition in generator.ifs:
+                        _scan_expression(condition, env)
+                if isinstance(comp, ast.DictComp):
+                    _scan_expression(comp.key, env)
+                    _scan_expression(comp.value, env)
+                else:
+                    _scan_expression(comp.elt, env)  # type: ignore[attr-defined]
+
+            def record_target(target: ast.AST, *, include_name: bool) -> None:
+                if isinstance(target, ast.Name):
+                    if include_name:
+                        record(target.id)
+                    return
+                if isinstance(target, (ast.Tuple, ast.List)):
+                    for element in target.elts:
+                        record_target(element, include_name=include_name)
+                    return
+                if isinstance(target, ast.Starred):
+                    record_target(target.value, include_name=include_name)
+                    return
+                record(_root_gate(target))
+
+            for child in _own_nodes(nodes):
+                if isinstance(child, ast.AugAssign):
+                    record_target(child.target, include_name=True)
+                elif isinstance(child, ast.Assign):
+                    for target in child.targets:
+                        if isinstance(target, ast.Name):
+                            if target.id not in captured_names:
+                                record(target.id)
+                        else:
+                            record_target(target, include_name=False)
+                elif isinstance(child, ast.AnnAssign):
+                    target = child.target
+                    if isinstance(target, ast.Name):
+                        if target.id not in captured_names and child.value is not None:
+                            record(target.id)
+                    else:
+                        record_target(target, include_name=False)
+                elif isinstance(child, ast.Delete):
+                    for target in child.targets:
+                        record_target(target, include_name=True)
+                elif isinstance(child, ast.NamedExpr):
+                    if isinstance(child.target, ast.Name):
+                        record(child.target.id)
+                elif isinstance(child, ast.Call) and isinstance(child.func, ast.Attribute):
+                    root = _root_gate(child.func.value)
+                    if root is not None and child.func.attr not in VOCAB_READ_ONLY_METHODS:
+                        record(root)
+                elif isinstance(
+                    child, (ast.ListComp, ast.SetComp, ast.DictComp, ast.GeneratorExp)
+                ):
+                    _scan_comprehension(child, resolved)
+            return found_mutations
+
+        mutated: set[tuple[str, tuple[str, ...]]] = set()
+
+        def _walk_block(
+            nodes: list[ast.stmt],
+            resolved: dict[str, tuple[str, ...]],
+            lexical_env: dict[str, tuple[str, ...]],
+            captured_names: set[str],
+            mutated_names: set[tuple[str, tuple[str, ...]]] = mutated,
+        ) -> None:
+            mutated_names.update(_mutations_in(nodes, resolved, captured_names))
+            child_scopes = [
+                child for child in _own_nodes(nodes) if isinstance(child, scope_types)
+            ]
+            for child in child_scopes:
+                declared_global, declared_nonlocal = _declarations(child)
+                bound = _bound_names(child)
+                inherited = dict(lexical_env)
+                child_resolved = dict(lexical_env)
+                for name in declared_global:
+                    if name in module_names:
+                        child_resolved[name] = ("module", name)
+                    else:
+                        child_resolved.pop(name, None)
+                for name in declared_nonlocal:
+                    if name in inherited:
+                        child_resolved[name] = inherited[name]
+                    else:
+                        child_resolved.pop(name, None)
+                locals_ = bound - declared_global - declared_nonlocal
+                for name in locals_:
+                    child_resolved.pop(name, None)
+                if isinstance(child, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                    captured_here: set[str] = set()
+                    for token in scoped_tokens_by_func.get(child.name, ()):
+                        if token in locals_:
+                            child_resolved[token] = ("scope", child.name, token)
+                            captured_here.add(token)
+                    _walk_block(
+                        child.body,
+                        child_resolved,
+                        child_resolved,
+                        captured_here,
+                    )
+                else:
+                    # A class body resolves its own name lookup with class-local
+                    # bindings; methods and nested classes skip the class
+                    # namespace and close over the lexical scope outside it.
+                    _walk_block(
+                        child.body,
+                        child_resolved,
+                        lexical_env,
+                        set(),
+                    )
+
+        module_resolved = {name: ("module", name) for name in module_names}
+        _walk_block(tree.body, module_resolved, module_resolved, module_names)
+        augmented = {name for name, origin in mutated if origin[0] in {"module", "scope"}}
 
         def capture(
             node: ast.AST,
@@ -772,24 +1019,34 @@ def _vocab_literals(
             augmented: set[str] = augmented,
             per_file: dict[str, list[str] | dict[str, str] | str] = per_file,
         ) -> None:
-            targets = node.targets if isinstance(node, ast.Assign) else (
-                [node.target] if isinstance(node, ast.AnnAssign) else []
-            )
+            if isinstance(node, ast.Assign):
+                targets = node.targets
+                value_node = node.value
+            elif isinstance(node, ast.AnnAssign):
+                targets = [node.target]
+                value_node = node.value
+            else:
+                return
             for target in targets:
                 if not isinstance(target, ast.Name) or target.id not in allowed:
                     continue
                 if target.id in augmented:
                     per_file[target.id] = VOCAB_AUGMENTED
                     continue
+                if value_node is None:
+                    continue
                 try:
-                    value = ast.literal_eval(node.value)
+                    value = ast.literal_eval(value_node)
                 except (ValueError, TypeError):
+                    per_file[target.id] = VOCAB_AUGMENTED
                     continue
                 if isinstance(value, (list, tuple, dict)):
                     per_file[target.id] = value
+                else:
+                    per_file[target.id] = VOCAB_AUGMENTED
 
         for node in tree.body:
-            capture(node, names - set(VOCAB_GATE_SCOPES))
+            capture(node, module_names)
         for node in ast.walk(tree):
             if not isinstance(node, ast.FunctionDef) or node.name not in VOCAB_GATE_SCOPES.values():
                 continue
@@ -798,6 +1055,8 @@ def _vocab_literals(
             # is a different variable and must not overwrite this capture.
             for child in _own_nodes(node.body):
                 capture(child, scoped)
+        for name in augmented:
+            per_file[name] = VOCAB_AUGMENTED
         found[path] = per_file
     return found
 
@@ -845,7 +1104,8 @@ def check_vocab_map(root: Path = ROOT) -> list[str]:
         value = literals[path][name]
         if value == VOCAB_AUGMENTED:
             problems.append(
-                f"{path.as_posix()}: {name} uses an augmented assignment; the literal gate cannot verify it"
+                f"{path.as_posix()}: {name} uses an augmented assignment or mutation; "
+                "the literal gate cannot verify it"
             )
             continue
         code = set(value)

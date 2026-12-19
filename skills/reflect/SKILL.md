@@ -20,7 +20,7 @@ The parent locates the current session via `session_search` (hermes stores sessi
 
 ### 2. Spawn three reviewers in parallel
 
-One message, three `delegate_task` calls (role: `leaf`), with `model` set as below, agent mode. Reviewers need MCP access for context lookups (tickets, chat threads, observability traces referenced in the transcript).
+One message, three `delegate_task` calls (role: `leaf`), with `model` set as below, agent mode. Reviewers need MCP access for context lookups (tickets, chat threads, observability traces referenced in the transcript). Findings return through `delegate_task`.
 
 Each reviewer and the synthesizer name a role line in the pstack model panel (`pstack-models.json` in the hermes config dir next to `config.yaml`). Set `model` to that line's value when the rule and the line exist. Leave `model` unset when the rule or the line is missing, or when the value is `inherit-parent`, so the delegate runs on the effective delegation model (`delegation.model` when set, else the model the delegation route supplies if any, else the parent chat model). If delegate_task rejects a configured slug, leave `model` unset for that spawn and say so.
 
@@ -34,7 +34,7 @@ Pass each template verbatim, substituting the Hermes session id or digest where 
 
 ### 3. Synthesize
 
-One `delegate_task` call (role: `leaf`), using the `reflect judgment, divergent, synthesizer` line from the model panel (`pstack-models.json` in the hermes config dir next to `config.yaml`) (fallback: the effective delegation model (`delegation.model` when set, else the model the delegation route supplies if any, else the parent chat model)), agent mode. The synthesizer's quality check includes spot-verifying citations, which can require MCP access. Use `references/synthesizer.md` verbatim, with each reviewer's full output inlined where marked. The synthesizer returns a structured Accepted / Rejected / Backlog list.
+One `delegate_task` call (role: `leaf`), using the `reflect judgment, divergent, synthesizer` line from the model panel (`pstack-models.json` in the hermes config dir next to `config.yaml`) (fallback: the effective delegation model (`delegation.model` when set, else the model the delegation route supplies if any, else the parent chat model)), agent mode. The synthesizer's quality check includes spot-verifying citations, which can require MCP access; findings return through `delegate_task`. Use `references/synthesizer.md` verbatim, with each reviewer's full output inlined where marked. The synthesizer returns a structured Accepted / Rejected / Backlog list.
 
 ### 4. Structural enforcement check
 
@@ -49,9 +49,9 @@ Backlog items file to whatever devex / backlog tracker your team uses automatica
 For each approved Accepted item, follow the Routing field exactly:
 
 - Trivial existing-skill edit (a one-line bullet, a tightened sentence, a stale fact corrected): parent does directly.
-- Substantive existing-skill edit (a new section, a new pattern table, more than ~10 lines): hand to the hermes skill-authoring flow (the hermes-agent skill's guidance, or `skill_manage(action='create')`) and run its draft / test / iterate loop.
-- `tune description: <skill path>` (the skill exists but didn't trigger when it should have): hand to the hermes skill-authoring flow's description pass.
-- `new skill: <kebab-name>`: hand creation to the hermes skill-authoring flow. Do not invent the shape ad hoc.
+- Substantive existing-skill edit (a new section, a new pattern table, more than ~10 lines): follow the poteto-mode skill's `playbooks/authoring-a-skill.md` (and the **automate-me** skill) and run its draft / test / iterate loop. `skill_manage` is for local, tap, or forked skills only - never a stock plugin skill.
+- `tune description: <skill path>` (the skill exists but didn't trigger when it should have): run the description pass in the poteto-mode skill's `playbooks/authoring-a-skill.md` (local, tap, or forked skills only).
+- `new skill: <kebab-name>`: create it per the poteto-mode skill's `playbooks/authoring-a-skill.md` (a local skill, a tap, or a fork - never into a stock plugin). Do not invent the shape ad hoc.
 
 If your environment ships a SKILL.md validator, run it on every touched skill before declaring done. Skip this step if it doesn't.
 

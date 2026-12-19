@@ -38,6 +38,19 @@ def test_score_missing_and_forbidden():
     assert any("verify" in line for line in failures)
 
 
+def test_validate_case_rejects_invalid_must_not_match_regex():
+    case = _case()
+    case["expect"] = {"must_not_match": ["("]}
+    problem = eval_run.validate_case(case)
+    assert problem is not None
+    assert "demo" in problem
+    assert "must_not_match" in problem
+    assert "(" in problem
+
+    case["expect"] = {"must_not_match": [r"failed\s+to"]}
+    assert eval_run.validate_case(case) is None
+
+
 def test_setup_profiles_rubric_rejects_failed_write_mentioning_file():
     # Structural completion signal must not pass when the write failed:
     # failure wording near pstack-models.json is a must_not_match.
@@ -2048,3 +2061,30 @@ def test_protected_pytest_argv_hardens_config_loading(monkeypatch, tmp_path):
     assert "-P" in argv
     assert "--noconftest" in argv
     assert argv[argv.index("-c") + 1].endswith("pytest.ini")
+
+
+def test_validate_case_rejects_oversized_regex_repetition():
+    # re.compile raises OverflowError (not re.error) for a repetition count
+    # above 2**32-1; it must be a case-specific validation problem.
+    case = {
+        "id": "overflow",
+        "prompt": "p",
+        "expect": {"must_not_match": ["a{4294967296}"]},
+    }
+    problem = eval_run.validate_case(case)
+    assert problem is not None and "overflow" in problem
+
+
+
+def test_score_must_not_match_is_case_insensitive():
+    case = _case()
+    case["expect"]["must_not_match"] = ["ERROR"]
+    ok, failures = eval_run.score(case, "an Error happened after verify with poteto-mode")
+    assert not ok
+    assert any("forbidden match" in f for f in failures)
+
+
+def test_seed_fixtures_tolerates_a_null_fixtures_field(tmp_path):
+    # validate_case tolerates fixtures: null locally; the run must not crash.
+    eval_run.seed_fixtures(tmp_path, {"id": "demo", "fixtures": None})
+    assert list(tmp_path.iterdir()) == []

@@ -345,6 +345,83 @@ def test_verify_rejects_non_string_license_and_nested_manifest(tmp_path):
     assert any("unlisted file cases/manifest.json" in p for p in problems)
 
 
+@pytest.mark.parametrize(
+    "dataset", ["owner", "owner/", "/data", "a/b/c", "owner/data name"]
+)
+def test_manifest_dataset_must_be_owner_name(tmp_path, dataset):
+    pack_dir = _build(tmp_path)
+    manifest = json.loads((pack_dir / "manifest.json").read_text(encoding="utf-8"))
+    manifest["dataset"] = dataset
+    problems = hf_pack.validate_manifest(manifest, pack_dir)
+    assert any("dataset" in p and "owner/name" in p for p in problems)
+
+
+@pytest.mark.parametrize(
+    "built_at",
+    [
+        "not-a-dateZ",
+        "2026-12-11Z",
+        "2026-12-11T09:08:30",
+        "2026-12-11T09:08:30+00:00",
+        123,
+    ],
+)
+def test_manifest_built_at_must_parse_as_utc_iso(tmp_path, built_at):
+    pack_dir = _build(tmp_path)
+    manifest = json.loads((pack_dir / "manifest.json").read_text(encoding="utf-8"))
+    manifest["built_at"] = built_at
+    problems = hf_pack.validate_manifest(manifest, pack_dir)
+    assert any("built_at" in p for p in problems)
+
+
+@pytest.mark.parametrize(
+    ("field", "value"),
+    [
+        ("config", ""),
+        ("config", "  "),
+        ("config", None),
+        ("config", ["default"]),
+        ("split", ""),
+        ("split", "   "),
+        ("split", 123),
+    ],
+)
+def test_manifest_requires_non_empty_config_and_split(tmp_path, field, value):
+    pack_dir = _build(tmp_path)
+    manifest = json.loads((pack_dir / "manifest.json").read_text(encoding="utf-8"))
+    manifest[field] = value
+    problems = hf_pack.validate_manifest(manifest, pack_dir)
+    assert any(field in p and "non-empty string" in p for p in problems)
+
+
+def test_verify_rejects_missing_config_and_split(tmp_path):
+    pack_dir = _build(tmp_path)
+    _rewrite_manifest(pack_dir, lambda m: (m.pop("config"), m.pop("split")))
+    problems = hf_pack.verify_pack(pack_dir)
+    assert any("config" in p for p in problems)
+    assert any("split" in p for p in problems)
+
+
+@pytest.mark.parametrize(
+    ("overrides", "field"),
+    [
+        ({"dataset": "owner"}, "dataset"),
+        ({"dataset": "a/b/c"}, "dataset"),
+        ({"config": ""}, "config"),
+        ({"split": ""}, "split"),
+    ],
+)
+def test_build_rejects_invalid_dataset_config_split(tmp_path, overrides, field):
+    values = {"dataset": "owner/data", "config": "default", "split": "train"}
+    values.update(overrides)
+    with pytest.raises(ValueError, match=field):
+        hf_pack.build_pack(
+            "demo", values["dataset"], REV, "MIT", [0],
+            packs_dir=tmp_path, config=values["config"], split=values["split"],
+            fetch_rows=_fake_rows,
+        )
+
+
 def test_verify_all_fails_on_missing_packs_dir(tmp_path):
     assert hf_pack.verify_all(tmp_path / "typo") != []
 

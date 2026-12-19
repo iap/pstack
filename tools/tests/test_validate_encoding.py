@@ -1,7 +1,10 @@
 """Encoding checks ignore generated dependency installs inside the package tree."""
 
+import os
+import sys
 from pathlib import Path
 
+import pytest
 import validate
 
 
@@ -262,7 +265,6 @@ def test_expected_count_missing_skills_dir_is_zero(tmp_path):
     # A package without skills/ must report 0, not crash the gold-load
     # comparison with FileNotFoundError after check_skills already failed.
     assert validate.expected_count(tmp_path) == 0
-    assert validate.expected_principles(tmp_path) == 0
 
 
 def test_path_length_gate_flags_overlong_package_path(tmp_path):
@@ -290,6 +292,23 @@ def test_path_length_gate_passes_short_paths_and_ignores_generated_deps(tmp_path
 
     assert not rep.failed
     assert any("longest path" in m for m in rep.passed)
+
+
+def test_path_length_gate_reports_directory_limit_separately(tmp_path):
+    # A directory can exceed MAX_DIR_PATH while the file under it still fits
+    # MAX_PACKAGE_PATH, so the failure must name the limit that was hit.
+    rel_dir = "skills/" + "d" * (validate.MAX_DIR_PATH + 1 - len("skills/"))
+    deep = tmp_path / rel_dir
+    deep.mkdir(parents=True)
+    (deep / "f.txt").write_text("x\n")
+    assert len(rel_dir + "/f.txt") <= validate.MAX_PACKAGE_PATH
+
+    rep = validate.Report()
+    validate.check_path_lengths(tmp_path, rep)
+
+    assert rep.failed
+    assert any(rel_dir + "/" in m and str(validate.MAX_DIR_PATH) in m for m in rep.failed)
+    assert not any(str(validate.MAX_PACKAGE_PATH) in m for m in rep.failed)
 
 
 def test_path_length_gate_tracked_branch_and_boundary():
@@ -357,3 +376,111 @@ def test_path_length_gate_checks_directory_ancestors():
     rep = validate.Report()
     validate.check_path_lengths(Path("."), rep, tracked={at_dir + "/f.txt"})
     assert not rep.failed
+
+
+def test_untracked_generated_dependency_stays_skipped_with_tracked_set(tmp_path):
+    vendor = tmp_path / "skills" / "poteto-mode" / "scripts" / "node_modules" / "pkg"
+    vendor.mkdir(parents=True)
+    (vendor / "README.md").write_bytes(b"third-party readme\r\n")
+    skill = tmp_path / "skills" / "demo" / "SKILL.md"
+    skill.parent.mkdir(parents=True)
+    skill.write_bytes(b"---\nname: demo\ndescription: demo\n---\n")
+    tracked = {"skills/demo/SKILL.md"}
+
+    rep = validate.Report()
+    validate.check_encoding(tmp_path, rep, tracked=tracked)
+    assert not rep.failed
+
+    rep = validate.Report()
+    validate.check_conflict_markers(tmp_path, rep, tracked=tracked)
+    assert not rep.failed
+
+
+def test_tracked_generated_dependency_encoding_is_checked(tmp_path):
+    vendor = tmp_path / "skills" / "poteto-mode" / "scripts" / "node_modules" / "pkg"
+    vendor.mkdir(parents=True)
+    rel = (vendor / "README.md").relative_to(tmp_path).as_posix()
+    (vendor / "README.md").write_bytes(b"force-added readme\r\n")
+
+    rep = validate.Report()
+    validate.check_encoding(tmp_path, rep, tracked={rel})
+
+    assert rep.failed
+    assert any("CRLF" in message and rel in message for message in rep.failed)
+
+
+def test_tracked_generated_dependency_conflict_marker_is_checked(tmp_path):
+    vendor = tmp_path / "skills" / "poteto-mode" / "scripts" / "node_modules" / "pkg"
+    vendor.mkdir(parents=True)
+    rel = (vendor / "README.md").relative_to(tmp_path).as_posix()
+    (vendor / "README.md").write_text("<<<<<<< HEAD\nvendored\n", encoding="utf-8")
+
+    rep = validate.Report()
+    validate.check_conflict_markers(tmp_path, rep, tracked={rel})
+
+    assert rep.failed
+    assert any("conflict markers" in message and rel in message for message in rep.failed)
+
+
+def test_tracked_generated_dependency_path_length_is_checked(tmp_path):
+    rel = "skills/poteto-mode/scripts/node_modules/" + ("n" * 90) + "/index.js"
+    assert len(rel) > validate.MAX_PACKAGE_PATH
+
+    rep = validate.Report()
+    validate.check_path_lengths(tmp_path, rep, tracked={rel})
+
+    assert rep.failed
+    assert any("node_modules" in message for message in rep.failed)
+
+
+def test_tracked_files_preserves_non_utf8_paths_on_posix(tmp_path, monkeypatch):
+    if sys.platform == "win32":
+        return
+
+    class Proc:
+        returncode = 0
+        stdout = b"skills/bad-\xff/SKILL.md\0skills/ok/SKILL.md\0"
+
+    monkeypatch.setattr(validate.subprocess, "run", lambda *args, **kwargs: Proc())
+
+    tracked = validate.tracked_files(tmp_path)
+
+    weird = os.fsdecode(b"bad-\xff")
+    assert tracked is not None
+    assert f"skills/{weird}/SKILL.md" in tracked
+    assert "skills/ok/SKILL.md" in tracked
+
+
+def test_tracked_files_strips_repo_location_overrides(tmp_path, monkeypatch):
+    # A caller's GIT_INDEX_FILE must not redirect the lookup away from the
+    # package's own index (same rule as the scanner).
+    monkeypatch.setenv("GIT_INDEX_FILE", str(tmp_path / "alternate-index"))
+    monkeypatch.setenv("KEEP_ME", "kept")
+    seen = {}
+
+    class Proc:
+        returncode = 0
+        stdout = b"skills/ok/SKILL.md\0"
+
+    def fake_run(args, **kwargs):
+        seen.update(kwargs.get("env") or {})
+        return Proc()
+
+    monkeypatch.setattr(validate.subprocess, "run", fake_run)
+
+    assert validate.tracked_files(tmp_path) == {"skills/ok/SKILL.md"}
+    assert "GIT_INDEX_FILE" not in seen
+    assert seen.get("KEEP_ME") == "kept"
+
+
+def test_tracked_files_rejects_undecodable_names_on_windows(tmp_path, monkeypatch):
+    monkeypatch.setattr(validate.sys, "platform", "win32")
+
+    class Proc:
+        returncode = 0
+        stdout = b"skills/\xff/SKILL.md\0"
+
+    monkeypatch.setattr(validate.subprocess, "run", lambda *args, **kwargs: Proc())
+
+    with pytest.raises(RuntimeError, match="cannot decode tracked files"):
+        validate.tracked_files(tmp_path)

@@ -1,4 +1,5 @@
 import { WatcherQueryError, resolveChecks } from "./github.ts";
+import { latestRun } from "./checks-order.ts";
 import type * as T from "./types.ts";
 import { nonEmpty } from "./types.ts";
 export function assessGitHubMerge(args: {
@@ -53,9 +54,19 @@ const AUTOMATION_TOKENS = [
   "review automation",
   "coderabbit",
   "qodo",
+  "greptile",
 ] as const;
 const isReviewBotCheck = (check: T.Check): boolean =>
   AUTOMATION_TOKENS.some((token) => check.name.toLowerCase().includes(token));
+// GitHub's app slug for Greptile, parity with GREPTILE_APP in
+// tools/pr_merge_gate.py: a matching check name alone is not provenance.
+export const GREPTILE_APP_SLUG = "greptile-apps";
+// A Greptile pass clears a skipped run only with verified provenance. The
+// `gh pr checks` fast path carries no app field, so absent data never clears
+// (fail-safe: the watcher blocks instead of reporting READY on a lookalike).
+const clearsGreptileSkip = (check: T.Check): boolean =>
+  !check.name.toLowerCase().includes("greptile") ||
+  check.appSlug === GREPTILE_APP_SLUG;
 // GitHub's app slug for CodeRabbit, parity with CODERABBIT_APP in
 // tools/pr_merge_gate.py. A matching check name alone is not provenance.
 export const CODERABBIT_APP_SLUG = "coderabbitai";
@@ -130,33 +141,6 @@ const CODERABBIT_GROUP_PREFIX = "\u0000coderabbit:";
 // it, else startedAt, else array order. An unstarted queued rerun (no
 // startedAt, high databaseId) therefore outranks an older timestamped
 // run, and equal timestamps are decided by databaseId, not position.
-const latestCheck = (
-  group: readonly T.Check[]
-): { readonly check: T.Check; readonly index: number } | null => {
-  let latest: { readonly check: T.Check; readonly index: number } | null =
-    null;
-  group.forEach((check, index) => {
-    if (latest === null) {
-      latest = { check, index };
-      return;
-    }
-    const current = latest.check;
-    let candidateLater: boolean;
-    if (
-      check.databaseId !== undefined &&
-      current.databaseId !== undefined &&
-      check.databaseId !== current.databaseId
-    ) {
-      candidateLater = check.databaseId > current.databaseId;
-    } else if ((check.startedAt ?? "") !== (current.startedAt ?? "")) {
-      candidateLater = (check.startedAt ?? "") > (current.startedAt ?? "");
-    } else {
-      candidateLater = index > latest.index;
-    }
-    if (candidateLater) latest = { check, index };
-  });
-  return latest;
-};
 const skippedReviewBot = (
   row: T.PrSnapshot,
   coderabbitOptional = false
@@ -179,8 +163,8 @@ const skippedReviewBot = (
       // Latest per identity decides for this group only: a newer
       // skipped supersedes an older pass within the same identity, an
       // older skipped never hides a newer pass, and a run listed out
-      // of order cannot win on position alone (see latestCheck).
-      const latest = latestCheck(group)?.check;
+      // of order cannot win on position alone (see latestRun).
+      const latest = latestRun(group)?.check;
       if (latest === undefined) return false;
       if (effectiveCoderabbitKind(latest) !== "skipped") return false;
       // Optional clears ONLY this exact-name identity when verified or
@@ -198,9 +182,9 @@ const skippedReviewBot = (
       group.some((check) => check.kind === "skipped") &&
       !group.some(
         (check) =>
-          check.kind === "passed" ||
           check.kind === "pending" ||
-          check.reportedState === "SUCCESS"
+          ((check.kind === "passed" || check.reportedState === "SUCCESS") &&
+            clearsGreptileSkip(check))
       )
     );
   });

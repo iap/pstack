@@ -949,7 +949,7 @@ def test_scan_entry_cap_fails_loud_not_silently_clean(tmp_path, monkeypatch):
 
 
 def test_scan_prunes_case_variant_node_modules_only_on_win32(tmp_path):
-    # Mirrors staging's _is_ignored_name rule: win32 folds case, so a
+    # Mirrors staging's is_ignored_name rule: win32 folds case, so a
     # NODE_MODULES variant is pruned there; case-sensitive filesystems
     # match exactly, so the variant is scanned like any other directory.
     pkg = tmp_path / "pkg"

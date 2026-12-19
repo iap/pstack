@@ -25,6 +25,14 @@ def test_text_extensions_have_one_owner():
     assert checker.TEXT_EXTS is validate.TEXT_EXTS
 
 
+def test_source_tree_paths_have_one_owner():
+    import validate
+
+    assert checker.SOURCE_TREE_PATHS == tuple(sorted(validate.ZIP_PACKAGE_ROOTS))
+    assert "NOTICE.md" in checker.SOURCE_TREE_PATHS
+    assert "assets" not in checker.SOURCE_TREE_PATHS
+
+
 def _package(tmp_path: Path, attrs: str | None) -> Path:
     """Build a minimal dist-like package.
 

@@ -50,7 +50,7 @@ Semantics: `github` is the default policy - `gh` chains and PR operations only; 
 - `stealth/free — detected free/stealth slugs only`
 - `custom — choose per role`
 
-Map the preset onto the 18 roles using detected slugs only (`inherit-parent` is always valid; never write an unconfirmed slug). `frontier` starts from the shipped panel - resolve it from the installed package root (the directory containing this skill's `skills/` tree) at `config/models.json`, mirrored in `docs/MODELS.md` - and keeps a default only when it is detected, falling back to the same family's detected slug. If the shipped panel cannot be read, say so plainly and offer `custom` without changing the saved panel. `stealth/free` considers only detected slugs matching `stealth/*` or containing `:free` or `-free`: per role prefer a same-family free variant, else the highest-effort free slug (ladder below; ties go to the first detected); panel lists keep their shipped length, cycling distinct free slugs; a role with no free candidate becomes `inherit-parent`. `custom` skips preset mapping and starts from the current table (step 2), edited per role in (e). On a re-run, a preset replaces role values wholesale - say so before applying.
+Map the preset onto the 17 roles using detected slugs only (`inherit-parent` is always valid; never write an unconfirmed slug). `frontier` starts from the shipped panel - resolve it from the installed package root (the directory containing this skill's `skills/` tree) at `config/models.json` - and keeps a default only when it is detected, falling back to the same family's detected slug. If the shipped panel cannot be read, say so plainly and offer `custom` without changing the saved panel. `stealth/free` considers only detected slugs matching `stealth/*` or containing `:free` or `-free`: per role prefer a same-family free variant, else the highest-effort free slug (ladder below; ties go to the first detected); panel lists keep their shipped length, cycling distinct free slugs; a role with no free candidate becomes `inherit-parent`. `custom` skips preset mapping and starts from the current table (step 2), edited per role in (e). On a re-run, a preset replaces role values wholesale - say so before applying.
 
 **(c) Ask for a budget.** Prefer clarify over free text. Offer these three options with these exact labels, and name the current budget when the rule records one.
 
@@ -85,7 +85,6 @@ Write `pstack-models.json` in the target profile's home (step 0, next to that pr
     "hardest tasks": "inherit-parent",
     "how explorer": "inherit-parent",
     "how explainer": "inherit-parent",
-    "how critics": ["inherit-parent"],
     "why investigators": "inherit-parent",
     "why synthesizer": "inherit-parent",
     "reflect tooling": "inherit-parent",
@@ -98,7 +97,7 @@ Write `pstack-models.json` in the target profile's home (step 0, next to that pr
   }
 }
 ```
-Panel roles (how critics, arena runners, arena cross-judge pool, architect runners, interrogate reviewers) take an ARRAY; one subagent runs per entry, so the list length sets the count. `swarm workers` is the default for every worker unless a race assigns another model per arm.
+Panel roles (arena runners, arena cross-judge pool, architect runners, interrogate reviewers) take an ARRAY; one subagent runs per entry, so the list length sets the count. `swarm workers` is the default for every worker unless a race assigns another model per arm.
 
 ### 6. Confirm
 
@@ -106,4 +105,4 @@ Tell the user the rule was written for the target profile (name it) and that it 
 
 ### 7. Offer a verification skill (optional)
 
-Check whether the project has a way to drive the real app for proof (a `verify-*` skill, or an existing harness). If not, offer once: "want a project-local verification skill, so agents can drive the app the way a user does and prove changes work? I can generate one with /create-verification-skill." On yes, load the create-verification-skill skill via skill_view (it ships in this plugin) and follow it. On no, move on without pushing.
+Check whether the project has a way to drive the real app for proof (a `verify-*` skill, or an existing harness). If not, offer once: "want a project-local verification skill, so agents can drive the app the way a user does and prove changes work? I can generate one with the create-verification-skill skill." On yes, load the create-verification-skill skill via skill_view (it ships in this plugin) and follow it. On no, move on without pushing.
