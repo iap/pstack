@@ -1352,29 +1352,33 @@ SPAN_SPLIT_RE = re.compile(r"[\s|()\[\],;]+")
 def check_agents_command_paths(root: Path = ROOT) -> list[str]:
     """Every repo-relative path named in an AGENTS.md span exists.
 
-    Tokens that name a tool, an env var, a flag, a placeholder, a URL or another
-    repository (``owner/repo``) are skipped: only a token whose first segment
-    exists at the root is judged.
+    Spans may wrap across lines inside a paragraph, so each paragraph is
+    scanned with the matching backtick run. Tokens that name a tool, an env var,
+    a flag, a placeholder, a URL or another repository (``owner/repo``) are
+    skipped: only a token whose first segment exists at the root is judged.
     """
     agents = root / "AGENTS.md"
     if not agents.is_file():
         return []
     problems: list[str] = []
-    for span in re.findall(r"`([^`\n]+)`", _read(agents)):
-        for raw in SPAN_SPLIT_RE.split(span):
-            token = raw.strip("\"'").rstrip(".,:")
-            if (
-                "/" not in token
-                or "://" in token
-                or token.startswith(("/", "$", "-", "~", "<", "."))
-                or "<" in token
-                or ">" in token
-            ):
-                continue
-            if not (root / token.split("/")[0]).exists():
-                continue
-            if not (root / token.rstrip("/")).exists():
-                problems.append(f"AGENTS.md names a missing path: {token}")
+    for paragraph in re.split(r"\n\s*\n", _read(agents)):
+        for span in (m.group(2) for m in re.finditer(r"(`+)(.+?)\1", paragraph, re.DOTALL)):
+            for raw in SPAN_SPLIT_RE.split(span):
+                token = raw.strip("\"'").rstrip(".,:")
+                while token.startswith("./"):
+                    token = token[2:]
+                if (
+                    "/" not in token
+                    or "://" in token
+                    or token.startswith(("/", "$", "-", "~", "<"))
+                    or "<" in token
+                    or ">" in token
+                ):
+                    continue
+                if not (root / token.split("/")[0]).exists():
+                    continue
+                if not (root / token.rstrip("/")).exists():
+                    problems.append(f"AGENTS.md names a missing path: {token}")
     return problems
 
 

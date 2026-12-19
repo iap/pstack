@@ -35,14 +35,28 @@ def test_agents_command_paths_must_exist(tmp_path):
     _write(
         tmp_path / "AGENTS.md",
         "Run `uv run --frozen python tools/gone.py <n>` and read `docs/live.md`.\n"
-        "Also `iap/pstack-hermes`, `https://example.com/x`, and `$HERMES_HOME/x`.\n",
+        "Also `iap/pstack-hermes`, `https://example.com/x`, and `$HERMES_HOME/x`.\n"
+        "Normalized `./tools/also-gone.py` and dot dirs `.github/gone.yml`.\n",
     )
     _write(tmp_path / "docs" / "live.md", "# live\n")
+    _write(tmp_path / "tools" / "live.py", "pass\n")
+    (tmp_path / ".github").mkdir()
+    problems = check_docs.check_agents_command_paths(tmp_path)
+    assert any("tools/gone.py" in item for item in problems)
+    assert any("tools/also-gone.py" in item for item in problems)
+    assert any(".github/gone.yml" in item for item in problems)
+    assert not any("docs/live.md" in item for item in problems)
+    assert len(problems) == 3
+
+
+def test_agents_command_paths_read_wrapped_spans(tmp_path):
+    _write(
+        tmp_path / "AGENTS.md",
+        "Run `uv run --frozen python\n tools/gone.py <n>` now.\n",
+    )
     (tmp_path / "tools").mkdir()
     problems = check_docs.check_agents_command_paths(tmp_path)
     assert any("tools/gone.py" in item for item in problems)
-    assert not any("docs/live.md" in item for item in problems)
-    assert len(problems) == 1
 
 
 def test_broken_readme_link_fails(tmp_path):
