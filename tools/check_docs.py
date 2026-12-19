@@ -1346,6 +1346,80 @@ def check_release_version(root: Path = ROOT) -> list[str]:
     return problems
 
 
+SPAN_SPLIT_RE = re.compile(r"[\s|()\[\],;]+")
+
+
+def _agents_spans(text: str) -> list[str]:
+    """Backticked spans in prose, plus every line inside a fenced block.
+
+    A code span cannot cross a blank line, so prose spans match with that bound
+    instead of splitting the document (a split would break fence pairing). A
+    fenced block is command text by construction, so each of its lines is
+    checked too, blank lines included.
+    """
+    spans: list[str] = []
+    fence: str | None = None
+    prose: list[str] = []
+
+    def flush() -> None:
+        body = "\n".join(prose)
+        spans.extend(
+            match.group(2)
+            for match in re.finditer(r"(`+)((?:(?!\n[ \t]*\n).)+?)\1", body, re.DOTALL)
+        )
+        prose.clear()
+
+    for line in text.splitlines():
+        marker = re.match(r"^ {0,3}(`{3,}|~{3,})", line)
+        if fence is None and marker:
+            flush()
+            fence = marker.group(1)
+        elif (
+            fence is not None
+            and marker
+            and marker.group(1)[0] == fence[0]
+            and len(marker.group(1)) >= len(fence)
+        ):
+            fence = None
+        elif fence is not None:
+            spans.append(line)
+        else:
+            prose.append(line)
+    flush()
+    return spans
+
+
+def check_agents_command_paths(root: Path = ROOT) -> list[str]:
+    """Every repo-relative path named in an AGENTS.md span exists.
+
+    Tokens that name a tool, an env var, a flag, a placeholder, a URL or another
+    repository (``owner/repo``) are skipped: only a token whose first segment
+    exists at the root is judged.
+    """
+    agents = root / "AGENTS.md"
+    if not agents.is_file():
+        return []
+    problems: list[str] = []
+    for span in _agents_spans(_read(agents)):
+        for raw in SPAN_SPLIT_RE.split(span):
+            token = raw.strip("\"'").rstrip(".,:")
+            while token.startswith("./"):
+                token = token[2:]
+            if (
+                "/" not in token
+                or "://" in token
+                or token.startswith(("/", "$", "-", "~", "<"))
+                or "<" in token
+                or ">" in token
+            ):
+                continue
+            if not (root / token.split("/")[0]).exists():
+                continue
+            if not (root / token.rstrip("/")).exists():
+                problems.append(f"AGENTS.md names a missing path: {token}")
+    return problems
+
+
 CHECKS = (
     ("router links resolve", check_router_links),
     ("layout matches .gitattributes", check_layout_manifest),
@@ -1362,6 +1436,7 @@ CHECKS = (
     ("shipped skills keep bot-review vocabulary generic", check_shipped_bot_vocabulary),
     ("README skill catalog matches skills on disk", check_readme_skill_catalog),
     ("README links resolve", check_readme_links),
+    ("AGENTS.md paths exist", check_agents_command_paths),
 )
 
 
