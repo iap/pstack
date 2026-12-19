@@ -131,7 +131,7 @@ welcome as PRs there.
 
 ### External skills the playbooks name
 
-Some playbooks ask for a skill this package does not ship. Install it from your own skill source if you want the full pass; when it is absent the playbook records the verdict as incomplete instead of pretending it ran.
+Some playbooks ask for a skill this package does not ship. Install it from your own skill source if you want the full pass. When one is absent the playbook records that pass as incomplete instead of pretending it ran: an absent `deslop` leaves the slop-strip pass incomplete, and an absent control skill leaves the live verdict incomplete when one is required.
 
 | Skill | What it adds |
 |---|---|
