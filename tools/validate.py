@@ -214,7 +214,6 @@ ROLE_VALUE_SHAPES = {
     "hardest tasks": str,
     "how explorer": str,
     "how explainer": str,
-    "how critics": list,
     "why investigators": str,
     "why synthesizer": str,
     "reflect tooling": str,
@@ -737,7 +736,7 @@ def check_phase1(pkg: Path, rep: Report) -> None:
             def _ok_value(v):
                 vals = v if isinstance(v, list) else [v]
                 return bool(vals) and all(isinstance(x, str) and x.strip() for x in vals)
-            if len(roles) == 18 and all(_ok_value(v) for v in roles.values()):
+            if len(roles) == 17 and all(_ok_value(v) for v in roles.values()):
                 rep.ok(f"T10: config/models.json present, {len(roles)} roles, string/array values")
             else:
                 rep.fail("T10: config/models.json shape unexpected")

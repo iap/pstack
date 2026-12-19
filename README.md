@@ -135,7 +135,7 @@ allows it and the executable performing admission sync is long-path-aware
    skills are discovered, and registration loads.
 2. Load the `setup-pstack` skill once. It writes `pstack-models.json` beside
    hermes' `config.yaml`, outside this package, so plugin updates do not discard
-   it - that is the 18-role model panel the workflow skills read.
+   it - that is the 17-role model panel the workflow skills read.
 3. Optionally toggle the plugin with `hermes plugins enable pstack` /
    `hermes plugins disable pstack`.
 
@@ -192,7 +192,7 @@ root `plugin.json` (agent-plugins-v1 manifest, 9 whitelisted fields).
 | Principles - Meta | 1 | `encode-lessons-in-structure` |
 
 Every principle is named `principle-<name>` in `skills/` and listed in the
-`poteto-mode` index. Also shipped outside the skill catalog: `config/models.json` (18-role panel),
+`poteto-mode` index. Also shipped outside the skill catalog: `config/models.json` (17-role panel),
 `NOTICE.md`, and the package `LICENSE` (`hermesbot`, the control surface on the
 gateway webhook that fills the excluded `make-bot-ui` slot, and `hermes-agent`,
 the harness entry point, are part of the 33 workflow skills above). The adapter documentation for pstack in Hermes Agent is repository
