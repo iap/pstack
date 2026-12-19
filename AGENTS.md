@@ -61,8 +61,9 @@ Everything below follows from that rule.
   #157). The `DELEGATION_VOCAB_BANS` / `TRANSCRIPT_VOCAB_BANS` lists in
   `tools/bans.py` are intentionally empty (reverted), so
   `scanner_gate.py --vocab-only` is a no-op; `HERMES_ADAPTATION_BANS` in
-  `tools/validate.py` still covers separate Markdown-only adaptation checks
-  under `skills/`. The rule also covers prose and paths the gates do not scan.
+  `tools/validate.py` still covers the Hermes-adaptation contract across every
+  decodable package file (skills of any suffix, README/NOTICE, `config/`,
+  `plugin.json`). The rule also covers prose and paths the gates do not scan.
 - Point hermes `skill_manage`, `/learn`, or background learning at **stock**
   plugin skills. Personal procedure → local skills, skill tap, or a fork.
 - Implement GitLab (`glab`).
@@ -113,7 +114,7 @@ Install-relevant changes (manifest, skill discovery, package layout) also run
 Poteto-mode checkers (CI runs these), from `skills/poteto-mode/scripts/`:
 
 ```sh
-bun run test        # deps + bun test orch watch-pr bootstrap.test.ts
+bun run test        # deps + bun test orch watch-pr bootstrap.test.ts check-plan.test.ts host-env.test.ts
 bun run typecheck   # deps + tsc for both watch-pr and orch/bootstrap projects
 ```
 

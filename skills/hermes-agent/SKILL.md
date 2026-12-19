@@ -40,10 +40,9 @@ Tool names: `search_files` for glob/grep-style searches, `read_file` for reads.
 
 If the user types `subagent` or `agent swarm` for delegating, redirect to `delegate_task` (or the **swarm** skill for fan-out: `/swarm` when the skills dir is in `skills.external_dirs`, else `skill_view` id `pstack:swarm` on current Hermes — `agent-plugin-pstack-<digest>:swarm` on older releases). `<digest>` is the first 8 hex digits of the sha256 of the plugin key; use the registered namespace if the directory is renamed.
 
-Vocabulary bans are reverted: `DELEGATION_VOCAB_BANS` and
-`TRANSCRIPT_VOCAB_BANS` in `tools/bans.py` are empty, so the scanner gate no
-longer blocks Cursor words. The redirect above is guidance for correct
-hermes usage, not a gate verdict.
+Vocabulary bans are reverted: the delegation and transcript vocabulary ban
+lists are empty, so the scanner gate no longer blocks Cursor words. The
+redirect above is guidance for correct hermes usage, not a gate verdict.
 
 ## Troubleshooting routing
 
