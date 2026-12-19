@@ -30,6 +30,8 @@ const BOX = /^\s*- \[[ x]\] (.*)$/;
 // A fence nested in a list item is indented past three spaces, and its body is
 // code either way (an indented code block is also code), so the linter accepts
 // any indentation: prose-linting code is the bug, skipping prose is benign.
+// A closer may be indented at most three spaces more than its opener, so a
+// deeper fence-like line stays code inside the outer block.
 const FENCE = /^[ \t]*(`{3,}|~{3,})/;
 const CLOSER = /^[ \t]*(`{3,}|~{3,})\s*$/;
 
@@ -67,12 +69,13 @@ let fence = null;
 for (let i = start; i < raw.length; i++) {
 	const text = raw[i];
 	const n = i + 1;
+	const indent = text.length - text.trimStart().length;
 	const run = text.match(fence === null ? FENCE : CLOSER)?.[1];
 	let delimiter = false;
 	if (run) {
 		delimiter = true;
-		if (fence === null) fence = { ch: run[0], len: run.length };
-		else if (run[0] === fence.ch && run.length >= fence.len) fence = null;
+		if (fence === null) fence = { ch: run[0], len: run.length, indent };
+		else if (run[0] === fence.ch && run.length >= fence.len && indent <= fence.indent + 3) fence = null;
 	}
 	lines.push({ n, text, code: fence !== null || delimiter });
 	if (fence !== null || delimiter) continue;

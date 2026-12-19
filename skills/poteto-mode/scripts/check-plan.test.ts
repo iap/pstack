@@ -130,6 +130,18 @@ describe("check-plan.mjs", () => {
     expect(result.stderr).toBe("");
   });
 
+  test("a deeper fence-like run does not close an outer fence", () => {
+    const block = [
+      "```text",
+      "    ```",
+      "    Title: example with colon: yes",
+      "```",
+    ].join("\n");
+    const result = check(plan({ extra: block }));
+    expect(result.status).toBe(0);
+    expect(result.stderr).toBe("");
+  });
+
   test("reports an unreadable plan path without a stack trace", () => {
     const result = spawnSync(
       "node",
