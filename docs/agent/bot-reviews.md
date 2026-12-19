@@ -728,9 +728,10 @@ findings, and it does not record trigger state - the manual section does.
 
 The gate reads exactly two things from the ledger, both from the first
 marked workflow comment that yields a valid head: the head line (inside the
-auto markers), and a standalone `Qodo: no review on <head>` line in the
-**manual section**, outside code blocks (optional bullet, backticks and
-leading whitespace). A waiver written anywhere else, or in a ledger naming a
+auto markers), and one standalone `<Provider>: no review on <head>` line per
+waived provider in the **manual section**, outside code blocks (the provider
+starts at column 0; an optional `-`/`*` bullet and backticks around the SHA are
+allowed). A waiver written anywhere else, or in a ledger naming a
 different head, is ignored. Refresh the ledger before merging. The machine
 block's Bot-B check line is informational - it is a `gh pr checks` bucket and
 can read `pass` for a no-op run - and is never a verdict; certify Bot B only
