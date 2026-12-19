@@ -1188,6 +1188,19 @@ def test_list_paragraph_continuation_keeps_the_nested_fence():
     assert gate.bot_section(body) == (list(labels), [])
 
 
+def test_horizontal_rule_and_uppercase_html_end_the_list():
+    head = "a" * 40
+    hidden = "    ```\n<!-- hidden\n    ```\n\n"
+    section = "## Bot review (gate)\n- [x] Qodo [bot] findings triaged\n"
+    for opener in ("***", "<DIV></DIV>"):
+        body = f"- Example\n{opener}\n\n{hidden}{section}"
+        assert gate.bot_section(body) is None, opener
+        ledger = _ledger_body(
+            head, f"- Example\n{opener}\n\n{hidden}- Qodo: no review on {head}\n"
+        )
+        assert not gate._ledger_no_review("Qodo", head, [_ledger_comment(ledger)]), opener
+
+
 def test_four_space_fence_does_not_keep_a_comment_open():
     head = "a" * 40
     # GitHub renders a 4-space-indented fence as an indented code block, so the

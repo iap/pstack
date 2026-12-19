@@ -148,16 +148,19 @@ def _login(entry: dict) -> str:
 _FENCE_RE = re.compile(r"^( *)(`{3,}|~{3,})[ \t]*(\S.*)?$")
 _LIST_ITEM_RE = re.compile(r"^( *)([-*+]|\d{1,9}[.)])( +)(\S.*)?$")
 # Blocks that cannot be a lazy paragraph continuation, so they end a list item.
-# `<` only counts for HTML block starts (CommonMark type 1-7): an inline tag
-# such as <em> continues a paragraph instead of ending the list.
+# `<` only counts for HTML block starts (CommonMark type 1-7, tag names
+# case-insensitive): an inline tag such as <em> continues a paragraph instead
+# of ending the list.
 _BLOCK_START_RE = re.compile(
-    r"^ {0,3}(?:#{1,6}(?:[ \t]|$)|>|(?:[-*+]|\d{1,9}[.)])[ \t]|`{3,}|~{3,}"
+    r"^ {0,3}(?:#{1,6}(?:[ \t]|$)|>|(?:[-*+]|\d{1,9}[.)])[ \t]"
+    r"|[-*_](?:[ \t]*[-*_]){2,}[ \t]*$|`{3,}|~{3,}"
     r"|<(?:!--|\?|!|/?(?:address|article|aside|base|basefont|blockquote|body"
     r"|caption|center|col|colgroup|dd|details|dialog|dir|div|dl|dt|fieldset"
     r"|figcaption|figure|footer|form|frame|frameset|h[1-6]|head|header|hr|html"
     r"|iframe|legend|li|link|main|menu|menuitem|nav|noframes|ol|optgroup|option"
     r"|p|param|search|section|summary|table|tbody|td|tfoot|th|thead|title|tr"
-    r"|track|ul|script|pre|style|textarea)\b))"
+    r"|track|ul|script|pre|style|textarea)\b))",
+    re.IGNORECASE,
 )
 
 
