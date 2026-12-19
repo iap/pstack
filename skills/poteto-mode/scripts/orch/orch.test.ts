@@ -484,6 +484,30 @@ describe("Store", () => {
     });
   });
 
+  it("serializes concurrent unit adds on one handle", async () => {
+    const { store } = await initializedStore();
+    await Promise.all([
+      store.units.add({ id: "a", track: "t" }),
+      store.units.add({ id: "b", track: "t" }),
+    ]);
+    expect((await store.units.list()).map((unit) => unit.id)).toEqual([
+      "a",
+      "b",
+    ]);
+  });
+
+  it("serializes concurrent unit adds on one handle", async () => {
+    const { store } = await initializedStore();
+    await Promise.all([
+      store.units.add({ id: "a", track: "t" }),
+      store.units.add({ id: "b", track: "t" }),
+    ]);
+    expect((await store.units.list()).map((unit) => unit.id)).toEqual([
+      "a",
+      "b",
+    ]);
+  });
+
   it("pushes, peeks, and atomically drains inbox pointers", async () => {
     const { directory, store } = await initializedStore();
 
