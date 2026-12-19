@@ -25,9 +25,8 @@ Decompose the question into 2 to 4 exploration angles, each a distinct slice of 
 
 - `delegate_task`: role `leaf`
 - `model`: the `how explorer` line; unset when the line is missing (the effective delegation model (`delegation.model` when set, else the model the delegation route supplies if any, else the parent chat model))
-- `readonly`: `true`
 
-Each explorer gets the prompt in `references/explorer-prompt.md` with its angle filled in. Then go to Step 3.
+Each explorer gets the prompt in `references/explorer-prompt.md` with its angle filled in, and is told to work read-only: inspect and report, never edit. Then go to Step 3.
 
 ## Step 2b. Direct Explain (simple questions)
 
@@ -35,7 +34,6 @@ Spawn one delegate subagent that explores and explains in one pass:
 
 - `delegate_task`: role `leaf`
 - `model`: the `how explainer` line; unset when the line is missing (the effective delegation model (`delegation.model` when set, else the model the delegation route supplies if any, else the parent chat model))
-- `readonly`: `true`
 
 Build its prompt from `references/explainer-prompt.md` without the explorer-findings section, and instruct the explainer to inspect the code itself before answering (there are no explorer findings to rely on). Go to Step 4.
 
@@ -45,7 +43,6 @@ Once all explorers have returned, spawn one delegate subagent to synthesize thei
 
 - `delegate_task`: role `leaf`
 - `model`: the `how explainer` line; unset when the line is missing (the effective delegation model (`delegation.model` when set, else the model the delegation route supplies if any, else the parent chat model))
-- `readonly`: `true`
 
 Build its prompt from `references/explainer-prompt.md` with every explorer's findings filled in.
 
