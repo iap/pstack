@@ -1,7 +1,10 @@
 """Encoding checks ignore generated dependency installs inside the package tree."""
 
+import os
+import sys
 from pathlib import Path
 
+import pytest
 import validate
 
 
@@ -357,3 +360,89 @@ def test_path_length_gate_checks_directory_ancestors():
     rep = validate.Report()
     validate.check_path_lengths(Path("."), rep, tracked={at_dir + "/f.txt"})
     assert not rep.failed
+
+
+def test_untracked_generated_dependency_stays_skipped_with_tracked_set(tmp_path):
+    vendor = tmp_path / "skills" / "poteto-mode" / "scripts" / "node_modules" / "pkg"
+    vendor.mkdir(parents=True)
+    (vendor / "README.md").write_bytes(b"third-party readme\r\n")
+    skill = tmp_path / "skills" / "demo" / "SKILL.md"
+    skill.parent.mkdir(parents=True)
+    skill.write_bytes(b"---\nname: demo\ndescription: demo\n---\n")
+    tracked = {"skills/demo/SKILL.md"}
+
+    rep = validate.Report()
+    validate.check_encoding(tmp_path, rep, tracked=tracked)
+    assert not rep.failed
+
+    rep = validate.Report()
+    validate.check_conflict_markers(tmp_path, rep, tracked=tracked)
+    assert not rep.failed
+
+
+def test_tracked_generated_dependency_encoding_is_checked(tmp_path):
+    vendor = tmp_path / "skills" / "poteto-mode" / "scripts" / "node_modules" / "pkg"
+    vendor.mkdir(parents=True)
+    rel = (vendor / "README.md").relative_to(tmp_path).as_posix()
+    (vendor / "README.md").write_bytes(b"force-added readme\r\n")
+
+    rep = validate.Report()
+    validate.check_encoding(tmp_path, rep, tracked={rel})
+
+    assert rep.failed
+    assert any("CRLF" in message and rel in message for message in rep.failed)
+
+
+def test_tracked_generated_dependency_conflict_marker_is_checked(tmp_path):
+    vendor = tmp_path / "skills" / "poteto-mode" / "scripts" / "node_modules" / "pkg"
+    vendor.mkdir(parents=True)
+    rel = (vendor / "README.md").relative_to(tmp_path).as_posix()
+    (vendor / "README.md").write_text("<<<<<<< HEAD\nvendored\n", encoding="utf-8")
+
+    rep = validate.Report()
+    validate.check_conflict_markers(tmp_path, rep, tracked={rel})
+
+    assert rep.failed
+    assert any("conflict markers" in message and rel in message for message in rep.failed)
+
+
+def test_tracked_generated_dependency_path_length_is_checked(tmp_path):
+    rel = "skills/poteto-mode/scripts/node_modules/" + ("n" * 90) + "/index.js"
+    assert len(rel) > validate.MAX_PACKAGE_PATH
+
+    rep = validate.Report()
+    validate.check_path_lengths(tmp_path, rep, tracked={rel})
+
+    assert rep.failed
+    assert any("node_modules" in message for message in rep.failed)
+
+
+def test_tracked_files_preserves_non_utf8_paths_on_posix(tmp_path, monkeypatch):
+    if sys.platform == "win32":
+        return
+
+    class Proc:
+        returncode = 0
+        stdout = b"skills/bad-\xff/SKILL.md\0skills/ok/SKILL.md\0"
+
+    monkeypatch.setattr(validate.subprocess, "run", lambda *args, **kwargs: Proc())
+
+    tracked = validate.tracked_files(tmp_path)
+
+    weird = os.fsdecode(b"bad-\xff")
+    assert tracked is not None
+    assert f"skills/{weird}/SKILL.md" in tracked
+    assert "skills/ok/SKILL.md" in tracked
+
+
+def test_tracked_files_rejects_undecodable_names_on_windows(tmp_path, monkeypatch):
+    monkeypatch.setattr(validate.sys, "platform", "win32")
+
+    class Proc:
+        returncode = 0
+        stdout = b"skills/\xff/SKILL.md\0"
+
+    monkeypatch.setattr(validate.subprocess, "run", lambda *args, **kwargs: Proc())
+
+    with pytest.raises(RuntimeError, match="cannot decode tracked files"):
+        validate.tracked_files(tmp_path)

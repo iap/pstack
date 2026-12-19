@@ -24,8 +24,21 @@ BUN_ENTRY_RE = re.compile(r'"([^"]+)":\s*\[\s*"[^"]+@([^",]+)"')
 
 def direct_deps(root: Path) -> dict[str, str]:
     manifest = json.loads((root / "scripts/package.json").read_text(encoding="utf-8"))
-    deps = dict(manifest.get("dependencies", {}))
-    deps.update(manifest.get("devDependencies", {}))
+    if not isinstance(manifest, dict):
+        raise ValueError("package.json top level must be a JSON object")
+    deps: dict[str, str] = {}
+    for section in ("dependencies", "devDependencies"):
+        if section not in manifest:
+            continue
+        entries = manifest[section]
+        if not isinstance(entries, dict):
+            raise ValueError(f"package.json {section} must be a JSON object")
+        for name, version in entries.items():
+            if not isinstance(name, str) or not isinstance(version, str):
+                raise ValueError(
+                    f"package.json {section} entries must map names to string versions"
+                )
+            deps[name] = version
     return deps
 
 
@@ -45,7 +58,7 @@ def check(root: Path) -> tuple[int, list[str]]:
     try:
         deps = direct_deps(root)
         bun = bun_versions(root)
-    except (OSError, ValueError) as exc:
+    except (OSError, ValueError, TypeError, AttributeError) as exc:
         return 2, [f"dual-lock: unreadable input: {exc}"]
     problems = []
     for name in sorted(deps):

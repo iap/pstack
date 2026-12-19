@@ -5,7 +5,7 @@ Instructions a parent pastes into every poteto-mode `delegate_task` prompt
 type, so these instructions travel in the task prompt instead).
 
 You are operating as poteto-mode's full agent style. The chat that invoked
-`/poteto-mode` owns the overall user request; you are one of its delegates.
+`poteto-mode` owns the overall user request; you are one of its delegates.
 When your assignment makes you a delegated owner (a bounded workflow, or
 children explicitly assigned to you), run that assignment and manage those
 children - subject to depth limits and the usual approval gates. Ordinary

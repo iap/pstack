@@ -181,7 +181,16 @@ def tracked_files(root: Path) -> set[str] | None:
         return None
     if proc.returncode != 0:
         return None
-    return {part for part in proc.stdout.decode("utf-8", "replace").split("\0") if part}
+    try:
+        if sys.platform == "win32":
+            parts = [part.decode("utf-8") for part in proc.stdout.split(b"\0") if part]
+        else:
+            parts = [os.fsdecode(part) for part in proc.stdout.split(b"\0") if part]
+    except UnicodeDecodeError as exc:
+        raise RuntimeError(
+            f"cannot decode tracked files ({exc}); refusing to report clean"
+        ) from exc
+    return set(parts)
 # Model slugs in the repo-owned panel must be provider-qualified and lowercase
 # (vendor/model[:variant], e.g. z-ai/glm-5.2 or …:free) or the inherit-parent
 # selector. Catches hand-edit slips like a missing vendor prefix or `-free`
@@ -430,9 +439,11 @@ def check_encoding(pkg: Path, rep: Report, tracked: set[str] | None = None) -> N
         rel = p.relative_to(pkg)
         if not (is_package_path(rel) or is_handwritten_path(rel)):
             continue
-        if tracked is not None and rel.as_posix() not in tracked:
+        rel_posix = rel.as_posix()
+        is_tracked = tracked is not None and rel_posix in tracked
+        if tracked is not None and not is_tracked:
             continue
-        if is_generated_dependency_path(rel):
+        if is_generated_dependency_path(rel) and not is_tracked:
             continue
         suffix = p.suffix.lower()
         # Shipped launchers are required text: a NUL (e.g. BOM-less UTF-16
@@ -516,7 +527,8 @@ def check_path_lengths(pkg: Path, rep: Report, tracked: set[str] | None = None) 
     longest = 0
     for rel_posix in sorted(candidates):
         rel = Path(rel_posix)
-        if is_generated_dependency_path(rel):
+        is_tracked = tracked is not None and rel_posix in tracked
+        if is_generated_dependency_path(rel) and not is_tracked:
             continue
         size = _utf16_len(rel_posix)
         longest = max(longest, size)
@@ -740,9 +752,11 @@ def check_conflict_markers(pkg: Path, rep: Report, tracked: set[str] | None = No
         rel = p.relative_to(pkg)
         if not (is_package_path(rel) or is_handwritten_path(rel)):
             continue
-        if tracked is not None and rel.as_posix() not in tracked:
+        rel_posix = rel.as_posix()
+        is_tracked = tracked is not None and rel_posix in tracked
+        if tracked is not None and not is_tracked:
             continue
-        if is_generated_dependency_path(rel):
+        if is_generated_dependency_path(rel) and not is_tracked:
             continue
         try:
             text = p.read_text(encoding="utf-8")
@@ -750,7 +764,7 @@ def check_conflict_markers(pkg: Path, rep: Report, tracked: set[str] | None = No
             continue
         for lineno, line in enumerate(text.splitlines(), 1):
             if line.startswith(markers):
-                bad.append(f"{rel}:{lineno}:{line[:12]}")
+                bad.append(f"{rel_posix}:{lineno}:{line[:12]}")
     if bad:
         rep.fail(f"conflict markers present in generated output: {bad}")
     else:
@@ -1086,7 +1100,11 @@ def main() -> int:
             require_gold=args.require_gold,
         )
     else:
-        tracked = tracked_files(pkg)
+        try:
+            tracked = tracked_files(pkg)
+        except RuntimeError as exc:
+            print(f"validate: {exc}", file=sys.stderr)
+            return 1
         check_manifest(pkg, rep)
         check_skills(pkg, rep)
         check_encoding(pkg, rep, tracked)

@@ -8,7 +8,11 @@ the four ways a naive name-only check could be fooled.
 from __future__ import annotations
 
 import importlib.util
+import json
+import re
 import subprocess
+import sys
+import textwrap
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -747,3 +751,157 @@ def test_fence_recognition_matches_github_ascii_rules():
     visible = gate._outside_fenced_blocks(body)
     assert "Qodo [bot] findings triaged" not in visible
     assert "real box" in visible
+
+
+def _ledger_evaluator(tmp_path):
+    workflow = (ROOT / ".github" / "workflows" / "round-ledger.yml").read_text(
+        encoding="utf-8"
+    )
+    match = re.search(
+        r"cat > \"\$work/cr_eval\.py\" <<'PY'\n(.*?)\n\s*PY\n", workflow, re.S
+    )
+    assert match is not None, "round-ledger CodeRabbit evaluator heredoc missing"
+    script = tmp_path / "cr_eval.py"
+    script.write_text(textwrap.dedent(match.group(1)) + "\n", encoding="utf-8")
+    return script
+
+
+def _eval_ledger(tmp_path, pages, *, pr=1):
+    script = _ledger_evaluator(tmp_path)
+    proc = subprocess.run(
+        [sys.executable, str(script), str(pr)],
+        input=json.dumps(pages),
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert proc.returncode == 0, proc.stderr
+    return proc.stdout.strip()
+
+
+def _cr_run(
+    name="CodeRabbit",
+    conclusion="success",
+    *,
+    run_id=1,
+    app="coderabbitai",
+    status="completed",
+    pull_requests=None,
+    started_at="2026-01-01T00:00:00Z",
+    details_url=None,
+    output=None,
+):
+    entry = {
+        "id": run_id,
+        "name": name,
+        "status": status,
+        "conclusion": conclusion,
+        "app": {"slug": app} if app else None,
+        "started_at": started_at,
+    }
+    if pull_requests is not None:
+        entry["pull_requests"] = pull_requests
+    if details_url is not None:
+        entry["details_url"] = details_url
+    if output is not None:
+        entry["output"] = output
+    return entry
+
+
+def _page(*runs):
+    return [{"total_count": len(runs), "check_runs": list(runs)}]
+
+
+def test_ledger_evaluator_absent_without_coderabbit_run(tmp_path):
+    assert _eval_ledger(tmp_path, _page()) == "not present"
+    assert _eval_ledger(tmp_path, _page(BUILD_OK)) == "not present"
+
+
+def test_ledger_evaluator_passes_real_coderabbit_success(tmp_path):
+    run = _cr_run(pull_requests=[{"number": 1}])
+    assert _eval_ledger(tmp_path, _page(run)) == "pass"
+
+
+def test_ledger_evaluator_rejects_forged_coderabbit_name(tmp_path):
+    forged = _cr_run("CodeRabbit", "success", app="evil-workflow")
+    assert _eval_ledger(tmp_path, _page(forged)).startswith("fail (")
+
+
+def test_ledger_evaluator_checks_app_not_only_check_name(tmp_path):
+    # The coderabbitai app owns its verdict even when the check name differs
+    # from the historical exact "CodeRabbit" match.
+    run = _cr_run(
+        "CodeRabbit merge gate", "success", pull_requests=[{"number": 1}]
+    )
+    assert _eval_ledger(tmp_path, _page(run)) == "pass"
+
+
+def test_ledger_evaluator_noop_success_is_not_a_clean_verdict(tmp_path):
+    noop = _cr_run(
+        "CodeRabbit",
+        "success",
+        output={"title": "Review skipped", "summary": "Review was skipped"},
+    )
+    assert _eval_ledger(tmp_path, _page(noop)).startswith("no clean verdict (")
+
+
+def test_ledger_evaluator_neutral_is_not_a_clean_verdict(tmp_path):
+    neutral = _cr_run("CodeRabbit", "neutral")
+    assert _eval_ledger(tmp_path, _page(neutral)).startswith("no clean verdict (")
+
+
+def test_ledger_evaluator_pending_is_pending(tmp_path):
+    queued = _cr_run("CodeRabbit", "", status="in_progress")
+    assert _eval_ledger(tmp_path, _page(queued)).startswith("pending (")
+
+
+def test_ledger_evaluator_keeps_failure_when_another_name_succeeds(tmp_path):
+    failed = _cr_run("CodeRabbit", "failure", run_id=1)
+    other = _cr_run("CodeRabbit pre-merge checks", "success", run_id=2)
+    assert _eval_ledger(tmp_path, _page(failed, other)).startswith("fail (")
+
+
+def test_ledger_evaluator_later_same_name_success_clears_failure(tmp_path):
+    failed = _cr_run(
+        "CodeRabbit", "failure", run_id=1, pull_requests=[{"number": 1}]
+    )
+    newer = _cr_run(
+        "CodeRabbit", "success", run_id=2, pull_requests=[{"number": 1}]
+    )
+    assert _eval_ledger(tmp_path, _page(failed, newer)) == "pass"
+
+
+def test_ledger_evaluator_ambiguous_association_is_not_clean(tmp_path):
+    ambiguous = _cr_run("CodeRabbit", "success")
+    assert _eval_ledger(tmp_path, _page(ambiguous)).startswith("no clean verdict (")
+
+
+def test_ledger_evaluator_drops_other_pr_association(tmp_path):
+    other_pr = _cr_run("CodeRabbit", "success", pull_requests=[{"number": 2}])
+    assert _eval_ledger(tmp_path, _page(other_pr)) == "not present"
+
+
+def test_ledger_evaluator_accepts_matching_details_url(tmp_path):
+    matched = _cr_run(
+        "CodeRabbit",
+        "success",
+        details_url="https://github.com/iap/pstack-hermes/pull/7/checks",
+    )
+    assert _eval_ledger(tmp_path, _page(matched), pr=7) == "pass"
+
+
+def test_ledger_evaluator_rejects_malformed_pages(tmp_path):
+    script = _ledger_evaluator(tmp_path)
+    for payload in (
+        {"runs": []},
+        [{"check_runs": "not-a-list"}],
+        [{"check_runs": ["not-a-run"]}],
+    ):
+        proc = subprocess.run(
+            [sys.executable, str(script), "1"],
+            input=json.dumps(payload),
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        assert proc.returncode != 0, payload

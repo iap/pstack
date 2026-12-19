@@ -78,3 +78,41 @@ def test_non_composite_action_is_skipped(tmp_path):
     code, report = check_action_shell.check(root)
     assert code == 0
     assert any("skip" in line for line in report)
+
+
+@pytest.mark.parametrize(
+    "doc",
+    [
+        ["not", "a", "mapping"],
+        {"runs": ["not", "a", "mapping"]},
+        {"runs": {"using": "composite", "steps": "not a list"}},
+        {"runs": {"using": "composite", "steps": ["not a mapping"]}},
+        {"runs": {"using": "composite", "steps": [{"run": 123}]}},
+    ],
+)
+def test_malformed_action_structure_is_a_tool_error(tmp_path, doc):
+    root = _action_tree(tmp_path, doc)
+
+    code, report = check_action_shell.check(root)
+
+    assert code == 2
+    assert any("malformed action structure" in line for line in report)
+
+
+def test_malformed_structures_do_not_hide_later_actions(tmp_path):
+    actions = tmp_path / ".github" / "actions"
+    first = actions / "a"
+    second = actions / "b"
+    first.mkdir(parents=True)
+    second.mkdir(parents=True)
+    (first / "action.yml").write_text("- not-a-mapping\n", encoding="utf-8")
+    (second / "action.yml").write_text(
+        "runs:\n  using: composite\n  steps:\n    - run: 12\n",
+        encoding="utf-8",
+    )
+
+    code, report = check_action_shell.check(tmp_path)
+
+    assert code == 2
+    assert any("a/action.yml" in line for line in report)
+    assert any("b/action.yml" in line for line in report)

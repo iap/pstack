@@ -5,16 +5,26 @@ import {
   mkdtemp,
   readFile,
   readdir,
+  rename,
   rm,
+  stat,
+  symlink,
   utimes,
   writeFile,
 } from "node:fs/promises";
-import { realpathSync, rmSync, writeFileSync } from "node:fs";
+import {
+  existsSync,
+  realpathSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { delimiter, join } from "node:path";
+import { hostEnv } from "../host-env.ts";
 import {
   NotFoundError,
   UserError,
+  localFrontier,
   openStore,
   parseVerdict,
   type OpenStoreOptions,
@@ -56,6 +66,45 @@ async function initializedStore(): Promise<{
   return { directory, store };
 }
 
+async function waitForPath(path: string): Promise<void> {
+  const deadline = Date.now() + 5_000;
+  while (!existsSync(path)) {
+    if (Date.now() > deadline) {
+      throw new Error(`timed out waiting for ${path}`);
+    }
+    await new Promise((resolve) => setTimeout(resolve, 10));
+  }
+}
+
+async function withFakeGit<T>(
+  directory: string,
+  hook: string,
+  operation: () => T
+): Promise<T> {
+  const realGit = Bun.which("git");
+  if (realGit === undefined) {
+    throw new Error("git is required for this test");
+  }
+  const bin = await mkdtemp(join(directory, "bin-git-"));
+  const fake = join(bin, "git");
+  await writeFile(
+    fake,
+    `#!/bin/sh\n${hook}\nexec ${JSON.stringify(realGit)} "$@"\n`
+  );
+  await chmod(fake, 0o755);
+  const originalPath = process.env.PATH;
+  process.env.PATH = `${bin}${delimiter}${originalPath ?? ""}`;
+  try {
+    return operation();
+  } finally {
+    if (originalPath === undefined) {
+      delete process.env.PATH;
+    } else {
+      process.env.PATH = originalPath;
+    }
+  }
+}
+
 function git({
   args,
   repo,
@@ -63,7 +112,13 @@ function git({
   args: readonly string[];
   repo: string;
 }): string {
-  const result = Bun.spawnSync(["git", "-C", repo, ...args]);
+  // Fixture setup must not inherit GIT_DIR/GIT_* overrides from the parent
+  // (hooks, CI): with an inherited GIT_DIR, `init` would not create .git under
+  // the fixture and later config writes would land in the other repository.
+  // Tests that deliberately set an override do it on the command under test.
+  const result = Bun.spawnSync(["git", "-C", repo, ...args], {
+    env: hostEnv() as Record<string, string>,
+  });
   if (result.exitCode !== 0) {
     throw new Error(
       `git ${args.join(" ")} failed: ${result.stderr.toString()}`
@@ -502,6 +557,89 @@ describe("Store", () => {
     expect(await readdir(join(directory, "inbox"))).toEqual([]);
   });
 
+  it("recovers an inbox left in the drain crash window", async () => {
+    const { directory, store } = await initializedStore();
+    await store.inbox.push({
+      agent: "worker-1",
+      unit: "u1",
+      status: "done",
+    });
+    await rename(join(directory, "inbox"), join(directory, ".inbox-drain-crash"));
+
+    expect(await store.inbox.peek()).toEqual([]);
+    expect(await store.inbox.count()).toBe(0);
+    await store.inbox.push({
+      agent: "worker-2",
+      unit: "u2",
+      status: "failed",
+    });
+    expect(await store.inbox.peek()).toHaveLength(2);
+    const drained = await store.inbox.drain();
+    expect(drained.map((row) => row.unit).sort()).toEqual(["u1", "u2"]);
+    expect(await store.inbox.count()).toBe(0);
+  });
+
+  it("merges a parked drain even when inbox exists again", async () => {
+    // Crash after drain recreated inbox/ but before it removed the parked
+    // directory: both exist, and the parked pointers must not be skipped.
+    const { directory, store } = await initializedStore();
+    await store.inbox.push({
+      agent: "worker-1",
+      unit: "u1",
+      status: "done",
+    });
+    await rename(join(directory, "inbox"), join(directory, ".inbox-drain-parked"));
+    await mkdir(join(directory, "inbox"));
+    await store.inbox.push({
+      agent: "worker-2",
+      unit: "u2",
+      status: "failed",
+    });
+
+    const peeked = await store.inbox.peek();
+    expect(peeked.map((row) => row.unit).sort()).toEqual(["u1", "u2"]);
+    expect(existsSync(join(directory, ".inbox-drain-parked"))).toBe(false);
+    expect(await store.inbox.count()).toBe(2);
+  });
+
+  it("drains an inbox left in the drain crash window", async () => {
+    const { directory, store } = await initializedStore();
+    await store.inbox.push({
+      agent: "worker-1",
+      unit: "u1",
+      status: "done",
+    });
+    await rename(join(directory, "inbox"), join(directory, ".inbox-drain-left"));
+
+    const drained = await store.inbox.drain();
+    expect(drained).toHaveLength(1);
+    expect(drained[0]?.unit).toBe("u1");
+    expect(await store.inbox.count()).toBe(0);
+  });
+
+  it("requires an initialized store and recreates a missing inbox", async () => {
+    const directory = await makeDirectory();
+    const uninitialized = useStore(directory);
+    await expect(
+      uninitialized.inbox.push({ agent: "worker", unit: "u1", status: "done" })
+    ).rejects.toThrow("store is not initialized");
+    await expect(uninitialized.inbox.drain()).rejects.toThrow(
+      "store is not initialized"
+    );
+
+    const initialized = await initializedStore();
+    await rm(join(initialized.directory, "inbox"), {
+      recursive: true,
+      force: true,
+    });
+    expect(await initialized.store.inbox.peek()).toEqual([]);
+    expect(await initialized.store.inbox.count()).toBe(0);
+    await initialized.store.inbox.drain();
+    expect(
+      await readdir(join(initialized.directory, "inbox"))
+    ).toEqual([]);
+  });
+
   it("replaces a stale lock whose holder pid is dead", async () => {
     const { directory } = await initializedStore();
     const exited = Bun.spawn([process.execPath, "-e", "process.exit(0)"]);
@@ -541,6 +679,106 @@ describe("Store", () => {
     expect(stolen).toEqual([String(process.pid)]);
     await forced.close();
     expect(await readdir(directory)).not.toContain(".orch.lock");
+  });
+
+  it("surfaces an unreadable lock instead of reporting an unknown holder", async () => {
+    const { directory, store } = await initializedStore();
+    await store.close();
+    const lock = join(directory, ".orch.lock");
+    await mkdir(lock);
+
+    const contender = useStore(directory);
+    await expect(
+      contender.units.add({ id: "u1", track: "build" })
+    ).rejects.toThrow(/store lock at .* could not be read/);
+  });
+
+  it("retries a vanished lock and reports it as vanished", async () => {
+    const { directory, store } = await initializedStore();
+    await store.close();
+    const lock = join(directory, ".orch.lock");
+    await symlink(join(directory, "missing-lock-target"), lock);
+
+    const contender = useStore(directory);
+    await expect(
+      contender.units.add({ id: "u1", track: "build" })
+    ).rejects.toThrow("vanished during acquisition after 5 retries");
+  });
+
+  it.skipIf(process.platform === "win32")(
+    "verifies a lock through one fd when the path is replaced mid-read",
+    async () => {
+      const { directory, store: init } = await initializedStore();
+      await init.close();
+      const lock = join(directory, ".orch.lock");
+      const backup = join(directory, ".orch.lock.fifo");
+      const marker = join(directory, "writer-opened");
+      const release = join(directory, "writer-release");
+      const fifo = Bun.spawnSync(["mkfifo", lock]);
+      if (fifo.exitCode !== 0) {
+        throw new Error(fifo.stderr.toString());
+      }
+      const writer = Bun.spawn([
+        "sh",
+        "-c",
+        `exec 3>"$1"
+printf '%s\\n' "$2" >&3
+: > "$3"
+while [ ! -e "$4" ]; do sleep 0.01; done
+exec 3>&-`,
+        "sh",
+        lock,
+        String(process.pid),
+        marker,
+        release,
+      ]);
+      const contender = useStore(directory, { force: true });
+      const outcome = contender.units
+        .add({ id: "u1", track: "build" })
+        .then(
+          () => ({ kind: "resolved" as const }),
+          (error: unknown) => ({ kind: "rejected" as const, error })
+        );
+      try {
+        await waitForPath(marker);
+        await rename(lock, backup);
+        await writeFile(lock, `${process.pid}\n`);
+        const replacement = await stat(lock);
+        await writeFile(release, "go\n");
+        await writer.exited;
+        const settled = await outcome;
+        expect(settled.kind).toBe("rejected");
+        if (settled.kind === "rejected") {
+          expect(settled.error).toBeInstanceOf(UserError);
+          expect((settled.error as Error).message).toContain(
+            `store lock held by pid ${process.pid}`
+          );
+        }
+        expect((await readFile(lock, "utf8")).trim()).toBe(
+          String(process.pid)
+        );
+        expect((await stat(lock)).ino).toBe(replacement.ino);
+      } finally {
+        await writeFile(release, "go\n").catch(() => {});
+        const killTimer = setTimeout(() => writer.kill(), 1_000);
+        await writer.exited;
+        clearTimeout(killTimer);
+      }
+    }
+  );
+
+  it("preserves a replacement lock when releasing a displaced lock", async () => {
+    const { directory, store } = await initializedStore();
+    const lock = join(directory, ".orch.lock");
+    const backup = join(directory, ".orch.lock.displaced");
+    await rename(lock, backup);
+    await writeFile(lock, `${process.pid}\n`);
+    const replacement = await stat(lock);
+
+    await store.close();
+    expect((await readFile(lock, "utf8")).trim()).toBe(String(process.pid));
+    expect((await stat(lock)).ino).toBe(replacement.ino);
+    await rm(backup, { force: true });
   });
 
   it("never steals a fresh lock recreated during stale takeover", async () => {
@@ -836,6 +1074,42 @@ describe("Store", () => {
     });
   }, 120000);
 
+  it("rejects a disconnected cycle in merged stack history", async () => {
+    const { directory, store } = await initializedStore();
+    const stack = await makeGitStack(directory);
+    await withFakeGh({
+      directory,
+      pullRequests: [
+        {
+          number: 10,
+          headRefName: "stack/base",
+          headRefOid: stack.mergedSha,
+          baseRefName: "main",
+          state: "MERGED",
+        },
+        {
+          number: 20,
+          headRefName: "stack/cycle-a",
+          headRefOid: stack.mergedSha,
+          baseRefName: "stack/cycle-b",
+          state: "MERGED",
+        },
+        {
+          number: 21,
+          headRefName: "stack/cycle-b",
+          headRefOid: stack.closedSha,
+          baseRefName: "stack/cycle-a",
+          state: "MERGED",
+        },
+      ],
+      operation: async () => {
+        await expect(
+          store.frontier.set({ repo: stack.repo, provider: "github" })
+        ).rejects.toThrow("cycle or disconnected PR component");
+      },
+    });
+  }, 120000);
+
   it("clears a seeded frontier to no active PRs", async () => {
     const { directory, store } = await initializedStore();
     const stack = await makeGitStack(directory);
@@ -1068,6 +1342,118 @@ describe("Store", () => {
     await expect(store.units.list()).rejects.toThrow("store is closed");
     await expect(store.status.render()).rejects.toBeInstanceOf(UserError);
   });
+});
+
+describe("local frontier and environment isolation", () => {
+  it("resolves local branches despite an inherited GIT_DIR", async () => {
+    const directory = await makeDirectory();
+    const stack = await makeGitStack(directory);
+    const original = process.env.GIT_DIR;
+    process.env.GIT_DIR = join(directory, "not-a-repo");
+    try {
+      expect(localFrontier(stack.repo).map((row) => row.branches)).toEqual([
+        "main",
+        "stack/merged",
+        "stack/closed",
+        "stack/open",
+      ]);
+    } finally {
+      if (original === undefined) {
+        delete process.env.GIT_DIR;
+      } else {
+        process.env.GIT_DIR = original;
+      }
+    }
+  });
+
+  it.skipIf(process.platform === "win32")(
+    "rejects non-1 merge-base exits in localFrontier",
+    async () => {
+      const directory = await makeDirectory();
+      const stack = await makeGitStack(directory);
+      await withFakeGit(
+        directory,
+        `if [ "$1" = "merge-base" ]; then echo "fatal: bad merge base" >&2; exit 7; fi`,
+        () => {
+          expect(() => localFrontier(stack.repo)).toThrow(
+            /git merge-base --is-ancestor .* failed: exit 7/
+          );
+        }
+      );
+    },
+    30_000
+  );
+
+  it.skipIf(process.platform === "win32")(
+    "rejects signal-killed merge-base probes in localFrontier",
+    async () => {
+      const directory = await makeDirectory();
+      const stack = await makeGitStack(directory);
+      await withFakeGit(
+        directory,
+        `if [ "$1" = "merge-base" ]; then kill -9 $$; fi`,
+        () => {
+          expect(() => localFrontier(stack.repo)).toThrow(
+            /git merge-base --is-ancestor .* failed: signal SIGKILL/
+          );
+        }
+      );
+    },
+    30_000
+  );
+
+  it.skipIf(process.platform === "win32")(
+    "rejects a failed ref rev-parse in localFrontier",
+    async () => {
+      const directory = await makeDirectory();
+      const stack = await makeGitStack(directory);
+      await withFakeGit(
+        directory,
+        `if [ "$1" = "rev-parse" ] && [ "$2" = "refs/heads/stack/merged" ]; then echo "fatal: bad ref" >&2; exit 128; fi`,
+        () => {
+          expect(() => localFrontier(stack.repo)).toThrow(
+            /git rev-parse refs\/heads\/stack\/merged failed: exit 128/
+          );
+        }
+      );
+    },
+    30_000
+  );
+
+  it.skipIf(process.platform === "win32")(
+    "clears inherited Git overrides in worktree-audit.sh",
+    async () => {
+      const directory = await makeDirectory();
+      const repo = join(directory, "repo");
+      await mkdir(repo);
+      git({ repo, args: ["init", "--initial-branch=main"] });
+      git({ repo, args: ["config", "user.name", "Orch Test"] });
+      git({ repo, args: ["config", "user.email", "orch@example.com"] });
+      git({ repo, args: ["config", "commit.gpgsign", "false"] });
+      await writeFile(join(repo, "main.txt"), "main\n");
+      git({ repo, args: ["add", "."] });
+      git({ repo, args: ["commit", "-m", "main"] });
+      const linked = join(directory, "linked");
+      git({ repo, args: ["worktree", "add", "-b", "feature", linked] });
+
+      const bin = join(directory, "bin");
+      await mkdir(bin);
+      await writeFile(join(bin, "gh"), "#!/bin/sh\nprintf '[]\\n'\n");
+      await chmod(join(bin, "gh"), 0o755);
+      const script = join(import.meta.dir, "..", "worktree-audit.sh");
+      const result = Bun.spawnSync(["bash", script, repo], {
+        env: {
+          ...process.env,
+          HOME: directory,
+          PATH: `${bin}${delimiter}${process.env.PATH ?? ""}`,
+          GIT_DIR: join(directory, "not-a-repo"),
+        },
+      });
+      expect(result.exitCode).toBe(0);
+      expect(result.stdout.toString()).toContain("linked");
+    },
+    30_000
+  );
 });
 
 describe("orch CLI", () => {

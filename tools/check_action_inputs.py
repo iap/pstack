@@ -37,6 +37,7 @@ from __future__ import annotations
 import argparse
 import base64
 import functools
+import re
 import shutil
 import subprocess
 import sys
@@ -46,6 +47,33 @@ import urllib.request
 from pathlib import Path
 
 import yaml
+
+
+class _ActionsLoader(yaml.SafeLoader):
+    """YAML as GitHub Actions reads it: `on`, `yes`, `no`, `off` stay strings.
+
+    PyYAML's YAML 1.1 resolver turns a bare `on:` job key (and an input id
+    `on`) into the boolean True, which then fails the identifier type checks.
+    Only true/false (any case) remain booleans here.
+    """
+
+
+_ACTIONS_BOOL = re.compile(r"^(?:true|True|TRUE|false|False|FALSE)$")
+_ActionsLoader.yaml_implicit_resolvers = {
+    first: [
+        (tag, regexp)
+        for tag, regexp in resolvers
+        if tag != "tag:yaml.org,2002:bool"
+    ]
+    for first, resolvers in yaml.SafeLoader.yaml_implicit_resolvers.items()
+}
+_ActionsLoader.add_implicit_resolver(
+    "tag:yaml.org,2002:bool", _ACTIONS_BOOL, list("tTfF")
+)
+
+
+def _load_yaml(text: str) -> object:
+    return yaml.load(text, Loader=_ActionsLoader)
 
 ROOT = Path(__file__).resolve().parents[1]
 RAW_BASE = "https://raw.githubusercontent.com/"
@@ -211,20 +239,59 @@ def make_fetch(
     return auto
 
 
+def _step_mappings(steps: object, label: str) -> list[dict]:
+    if steps is None:
+        return []
+    if not isinstance(steps, list):
+        raise ValueError(f"{label} must be a list")
+    result: list[dict] = []
+    for index, step in enumerate(steps):
+        if not isinstance(step, dict):
+            raise ValueError(f"{label}[{index}] must be a mapping")
+        result.append(step)
+    return result
+
+
 def _steps_from(doc: object) -> list[dict]:
     """All step mappings in a workflow file or a composite action file."""
-    if not isinstance(doc, dict):
+    if doc is None:
         return []
+    if not isinstance(doc, dict):
+        raise ValueError("document top level must be a mapping")
     runs = doc.get("runs")
-    if isinstance(runs, dict) and runs.get("using") == "composite":
-        return list(runs.get("steps") or [])
+    if runs is not None:
+        if not isinstance(runs, dict):
+            raise ValueError("runs must be a mapping")
+        if runs.get("using") == "composite":
+            return _step_mappings(runs.get("steps"), "runs.steps")
+    jobs = doc.get("jobs")
+    if jobs is None:
+        return []
+    if not isinstance(jobs, dict):
+        raise ValueError("jobs must be a mapping")
     steps: list[dict] = []
-    for job in (doc.get("jobs") or {}).values():
-        if isinstance(job, dict):
-            for step in job.get("steps") or []:
-                if isinstance(step, dict):
-                    steps.append(step)
+    for job_name, job in jobs.items():
+        if not isinstance(job_name, str):
+            raise ValueError("job names must be strings")
+        if not isinstance(job, dict):
+            raise ValueError(f"jobs.{job_name} must be a mapping")
+        steps.extend(_step_mappings(job.get("steps"), f"jobs.{job_name}.steps"))
     return steps
+
+
+def _declared_input_ids(doc: object, label: str) -> set[str]:
+    if doc is None:
+        return set()
+    if not isinstance(doc, dict):
+        raise ValueError(f"{label} top level must be a mapping")
+    inputs = doc.get("inputs")
+    if inputs is None:
+        return set()
+    if not isinstance(inputs, dict):
+        raise ValueError(f"{label} inputs must be a mapping")
+    if not all(isinstance(name, str) for name in inputs):
+        raise ValueError(f"{label} input ids must be strings")
+    return set(inputs)
 
 
 def iter_usages(root: Path):
@@ -232,16 +299,36 @@ def iter_usages(root: Path):
     targets = sorted((root / ".github" / "workflows").glob("*.y*ml"))
     targets += sorted((root / ".github" / "actions").glob("*/action.y*ml"))
     for path in targets:
-        try:
-            doc = yaml.safe_load(path.read_text(encoding="utf-8"))
-        except yaml.YAMLError as exc:
-            yield path.relative_to(root).as_posix(), -1, None, exc
-            continue
         rel = path.relative_to(root).as_posix()
-        for i, step in enumerate(_steps_from(doc)):
-            uses = step.get("uses")
-            if isinstance(uses, str):
-                yield rel, i, uses, dict(step.get("with") or {})
+        try:
+            doc = _load_yaml(path.read_text(encoding="utf-8"))
+        except (yaml.YAMLError, OSError, UnicodeDecodeError) as exc:
+            yield rel, -1, None, exc
+            continue
+        try:
+            steps = _steps_from(doc)
+        except ValueError as exc:
+            yield rel, -1, None, exc
+            continue
+        for i, step in enumerate(steps):
+            raw_uses = step.get("uses")
+            if raw_uses is not None and not isinstance(raw_uses, str):
+                yield rel, i, None, ValueError(f"step[{i}] uses must be a string")
+                continue
+            if not isinstance(raw_uses, str):
+                continue
+            raw_with = step.get("with")
+            if raw_with is None:
+                with_ = {}
+            elif isinstance(raw_with, dict):
+                if not all(isinstance(key, str) for key in raw_with):
+                    yield rel, i, None, ValueError(f"step[{i}] with keys must be strings")
+                    continue
+                with_ = raw_with
+            else:
+                yield rel, i, None, ValueError(f"step[{i}] with must be a mapping")
+                continue
+            yield rel, i, raw_uses, with_
 
 
 def declared_inputs(root: Path, uses: str, fetch) -> set[str] | None:
@@ -254,8 +341,8 @@ def declared_inputs(root: Path, uses: str, fetch) -> set[str] | None:
         for name in ("action.yml", "action.yaml"):
             candidate = action_dir / name
             if candidate.is_file():
-                doc = yaml.safe_load(candidate.read_text(encoding="utf-8")) or {}
-                return set((doc.get("inputs") or {}).keys())
+                doc = _load_yaml(candidate.read_text(encoding="utf-8"))
+                return _declared_input_ids(doc, str(candidate))
         raise ValueError(f"no action.yml next to {uses}")
     if uses.startswith("docker://"):
         return None  # Docker actions declare no inputs; nothing to check.
@@ -273,8 +360,8 @@ def declared_inputs(root: Path, uses: str, fetch) -> set[str] | None:
             RAW_URL.format(repo=repo, ref=ref, name=f"{prefix}{name}"), ref=ref
         )
         if body is not None:
-            doc = yaml.safe_load(body) or {}
-            return set((doc.get("inputs") or {}).keys())
+            doc = _load_yaml(body)
+            return _declared_input_ids(doc, f"{repo}@{ref}/{prefix}{name}")
     raise ValueError(f"no action.yml or action.yaml at {repo}@{ref}")
 
 
@@ -297,8 +384,12 @@ def check(
     resolved: dict[tuple[str, str], set[str] | None] = {}
 
     for rel, index, uses, payload in iter_usages(root):
-        if index < 0:
-            report.append(f"error: {rel}: unparseable YAML: {payload}")
+        if isinstance(payload, BaseException):
+            if isinstance(payload, (yaml.YAMLError, OSError, UnicodeDecodeError)):
+                report.append(f"error: {rel}: unparseable YAML: {payload}")
+            else:
+                where = f"{rel} step[{index}]" if index >= 0 else rel
+                report.append(f"error: {where}: malformed structure: {payload}")
             tool_errors += 1
             continue
         if uses is None:

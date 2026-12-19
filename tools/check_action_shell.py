@@ -35,13 +35,32 @@ TMP_NAME = "action-step.sh"
 def run_blocks(action_file: Path) -> list[tuple[int, str]]:
     """Return (step_index, script) for every run: step in a composite action."""
     data = yaml.safe_load(action_file.read_text(encoding="utf-8"))
-    runs = (data or {}).get("runs") or {}
+    if data is None:
+        return []
+    if not isinstance(data, dict):
+        raise ValueError("action YAML top level must be a mapping")
+    runs = data.get("runs")
+    if runs is None:
+        return []
+    if not isinstance(runs, dict):
+        raise ValueError("runs must be a mapping")
     if runs.get("using") != "composite":
         return []
+    steps = runs.get("steps")
+    if steps is None:
+        return []
+    if not isinstance(steps, list):
+        raise ValueError("runs.steps must be a list")
     blocks: list[tuple[int, str]] = []
-    for i, step in enumerate(runs.get("steps") or []):
+    for i, step in enumerate(steps):
+        if not isinstance(step, dict):
+            raise ValueError(f"runs.steps[{i}] must be a mapping")
         script = step.get("run")
-        if isinstance(script, str) and script.strip():
+        if script is None:
+            continue
+        if not isinstance(script, str):
+            raise ValueError(f"runs.steps[{i}].run must be a string")
+        if script.strip():
             blocks.append((i, script))
     return blocks
 
@@ -71,8 +90,11 @@ def check(root: Path = ROOT) -> tuple[int, list[str]]:
         rel = action_file.relative_to(root).as_posix()
         try:
             blocks = run_blocks(action_file)
-        except (yaml.YAMLError, OSError) as exc:
+        except (yaml.YAMLError, OSError, UnicodeDecodeError) as exc:
             tool_errors.append(f"error: {rel}: unparseable action YAML: {exc}")
+            continue
+        except ValueError as exc:
+            tool_errors.append(f"error: {rel}: malformed action structure: {exc}")
             continue
         if not blocks:
             report.append(f"skip: {rel} (no composite run steps)")

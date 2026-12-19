@@ -192,10 +192,10 @@ root `plugin.json` (agent-plugins-v1 manifest, 9 whitelisted fields).
 | Principles - Meta | 1 | `encode-lessons-in-structure` |
 
 Every principle is named `principle-<name>` in `skills/` and listed in the
-`poteto-mode` index. Also shipped: `skills/hermesbot/` (control surface on the
-gateway webhook - fills the excluded `make-bot-ui` slot), `skills/hermes-agent/`
-(harness entry point), `config/models.json` (18-role panel), `NOTICE.md`, and the
-package `LICENSE`. The adapter documentation for pstack in Hermes Agent is repository
+`poteto-mode` index. Also shipped outside the skill catalog: `config/models.json` (18-role panel),
+`NOTICE.md`, and the package `LICENSE` (`hermesbot`, the control surface on the
+gateway webhook that fills the excluded `make-bot-ui` slot, and `hermes-agent`,
+the harness entry point, are part of the 33 workflow skills above). The adapter documentation for pstack in Hermes Agent is repository
 documentation only, at `docs/harness/hermes-platform.md` (not in the release
 archive).
 
