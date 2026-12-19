@@ -59,6 +59,17 @@ def test_agents_command_paths_read_wrapped_spans(tmp_path):
     assert any("tools/gone.py" in item for item in problems)
 
 
+def test_agents_command_paths_read_fenced_blocks_with_blank_lines(tmp_path):
+    _write(
+        tmp_path / "AGENTS.md",
+        "```sh\nuv run --frozen python tools/gone.py\n\nuv run --frozen python tools/also-gone.py\n```\n",
+    )
+    (tmp_path / "tools").mkdir()
+    problems = check_docs.check_agents_command_paths(tmp_path)
+    assert any("tools/gone.py" in item for item in problems)
+    assert any("tools/also-gone.py" in item for item in problems)
+
+
 def test_broken_readme_link_fails(tmp_path):
     # README.md links were outside every link gate (router docs only).
     _write(tmp_path / "README.md", "[gone](docs/nope.md) [ext](https://example.com) [anchor](#x)\n")
