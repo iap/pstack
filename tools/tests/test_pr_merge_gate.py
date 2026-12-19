@@ -1120,6 +1120,31 @@ def test_unclosed_comment_inside_a_fence_stays_visible():
     assert gate._trigger_state([trigger]) == (1, 1)
 
 
+def test_list_nested_fence_and_inline_code_keep_visible_text():
+    labels = (
+        "Qodo [bot] findings triaged",
+        "Greptile findings triaged",
+        "CodeRabbit feedback triaged",
+        "All Bot 1 + Bot 2 review threads resolved",
+        "Round ledger comment updated",
+    )
+    checked = "\n".join(f"- [x] {label}" for label in labels)
+
+    # A fence nested in a list item is real code even at four spaces.
+    body = (
+        "- example\n\n    ```\n    <!-- nested example\n    ```\n\n"
+        "## Bot review (gate)\n" + checked
+    )
+    assert gate.bot_section(body) == (list(labels), [])
+
+    # An opener inside an inline code span is literal, not a comment.
+    inline = (
+        "The parser truncates at an unclosed `<!--` in a body.\n"
+        "## Bot review (gate)\n" + checked
+    )
+    assert gate.bot_section(inline) == (list(labels), [])
+
+
 def test_four_space_fence_does_not_keep_a_comment_open():
     head = "a" * 40
     # GitHub renders a 4-space-indented fence as an indented code block, so the

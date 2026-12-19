@@ -145,55 +145,93 @@ def _login(entry: dict) -> str:
     return str(user.get("login") or "").casefold() if isinstance(user, dict) else ""
 
 
-_FENCE_LINE_RE = re.compile(r"^ {0,3}(`{3,}|~{3,})[ \t]*(\S.*)?$")
+_FENCE_RE = re.compile(r"^( *)(`{3,}|~{3,})[ \t]*(\S.*)?$")
+_LIST_ITEM_RE = re.compile(r"^( *)([-*+]|\d{1,9}[.)])( +)(\S.*)?$")
+
+
+def _strip_comments(line: str, in_comment: bool) -> tuple[str, bool]:
+    """One line with HTML comments removed; inline code spans stay literal."""
+    out: list[str] = []
+    i = 0
+    while i < len(line):
+        if in_comment:
+            end = line.find("-->", i)
+            if end < 0:
+                return "".join(out), True
+            i = end + 3
+            in_comment = False
+            continue
+        if line.startswith("<!--", i):
+            in_comment = True
+            i += 4
+            continue
+        ticks = re.match(r"`+", line[i:])
+        if ticks:
+            run = ticks.group(0)
+            close = line.find(run, i + len(run))
+            if close < 0:
+                out.append(line[i:])
+                return "".join(out), False
+            out.append(line[i:close + len(run)])
+            i = close + len(run)
+            continue
+        out.append(line[i])
+        i += 1
+    return "".join(out), in_comment
 
 
 def _visible_markdown(text: str) -> str:
-    """Text GitHub renders: HTML comments removed outside fenced code.
+    """Text GitHub renders: HTML comments removed outside fenced and inline code.
 
-    An unterminated comment outside a fence hides the rest of the body, as it
-    does when rendered; inside a fence the opener is ordinary code, so the
-    fence must be tracked before the comment is.
+    An unterminated comment outside code hides the rest of the body, as it does
+    when rendered. This is a line scanner, not a full CommonMark parser: it
+    tracks fences (including list-nested ones), inline code spans within a line,
+    and HTML comments.
     """
     kept: list[str] = []
     fence: tuple[str, int] | None = None
+    list_indent: int | None = None
+    pending_blank = False
     in_comment = False
     for line in (text or "").splitlines():
-        marker = _FENCE_LINE_RE.match(line)
+        indent = len(line) - len(line.lstrip(" "))
+        item = _LIST_ITEM_RE.match(line)
+        if not line.strip():
+            pending_blank = True
+            kept.append(line)
+            continue
+        if pending_blank and indent < (list_indent or 0) and not item:
+            list_indent = None
+        pending_blank = False
+        if item:
+            list_indent = len(item.group(1)) + len(item.group(2)) + len(item.group(3))
+        marker = _FENCE_RE.match(line)
         if fence is not None:
             kept.append(line)
             if (
                 marker
-                and marker.group(1)[0] == fence[0]
-                and len(marker.group(1)) >= fence[1]
-                and not (marker.group(2) or "")
+                and marker.group(2)[0] == fence[0]
+                and len(marker.group(2)) >= fence[1]
+                and not (marker.group(3) or "")
             ):
                 fence = None
             continue
-        if not in_comment and marker:
-            fence = (marker.group(1)[0], len(marker.group(1)))
+        if (
+            not in_comment
+            and marker
+            and (
+                indent <= 3
+                or (
+                    list_indent is not None
+                    and list_indent <= indent <= list_indent + 3
+                )
+            )
+        ):
+            fence = (marker.group(2)[0], len(marker.group(2)))
             kept.append(line)
             continue
-        visible: list[str] = []
-        rest = line
-        while rest:
-            if in_comment:
-                end = rest.find("-->")
-                if end < 0:
-                    rest = ""
-                else:
-                    rest = rest[end + 3:]
-                    in_comment = False
-            else:
-                start = rest.find("<!--")
-                if start < 0:
-                    visible.append(rest)
-                    rest = ""
-                else:
-                    visible.append(rest[:start])
-                    rest = rest[start + 4:]
-                    in_comment = True
-        kept.append("".join(visible))
+        visible, in_comment = _strip_comments(line, in_comment)
+        kept.append(visible)
     return "\n".join(kept)
 
 
