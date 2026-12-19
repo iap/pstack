@@ -496,16 +496,15 @@ describe("Store", () => {
     ]);
   });
 
-  it("serializes concurrent unit adds on one handle", async () => {
+  it("lets accepted calls finish before close", async () => {
     const { store } = await initializedStore();
-    await Promise.all([
-      store.units.add({ id: "a", track: "t" }),
-      store.units.add({ id: "b", track: "t" }),
-    ]);
-    expect((await store.units.list()).map((unit) => unit.id)).toEqual([
-      "a",
-      "b",
-    ]);
+    const accepted = Array.from({ length: 20 }, (_, index) =>
+      store.units.add({ id: `u${index}`, track: "t" })
+    );
+    const closing = store.close();
+    await Promise.all(accepted);
+    await closing;
+    await expect(store.units.counts()).rejects.toThrow("store is closed");
   });
 
   it("pushes, peeks, and atomically drains inbox pointers", async () => {

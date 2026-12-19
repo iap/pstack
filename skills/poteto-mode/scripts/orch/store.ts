@@ -2158,5 +2158,9 @@ export function openStore(
     frontier: serializeSection(api.frontier),
     standing: serializeSection(api.standing),
     status: serializeSection(api.status),
+    // Close joins the queue so accepted work finishes first; a call submitted
+    // after closing begins runs behind it and is rejected by ensureOpen.
+    init: serialize(api.init),
+    close: serialize(api.close),
   };
 }
