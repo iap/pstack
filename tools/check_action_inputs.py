@@ -221,7 +221,7 @@ def make_fetch(
         )
     )
     if transport == "urllib":
-        return direct
+        return lambda url, ref=None: direct(url)
     fallback = gh_fetch or fetch_via_gh
 
     def auto(url: str, ref: str | None = None) -> str | None:

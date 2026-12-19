@@ -1744,7 +1744,7 @@ export function openStore(
     await ensureLock();
   };
 
-  return {
+  const api: Store = {
     units: {
       add: async (params) => {
         await beginWrite();
@@ -2122,5 +2122,45 @@ export function openStore(
         await release();
       }
     },
+  };
+  // The file lock excludes other processes, not overlapping calls in this
+  // one: a read-modify-write pair can otherwise lose an update. Queue every
+  // public call on one in-process tail. No method calls another, so this
+  // cannot deadlock.
+  let tail: Promise<unknown> = Promise.resolve();
+  const serialize = <A extends readonly unknown[], R>(
+    fn: (...args: A) => Promise<R>
+  ): ((...args: A) => Promise<R>) =>
+    (...args: A) => {
+      const run = tail.then(
+        () => fn(...args),
+        () => fn(...args)
+      );
+      tail = run.then(
+        () => undefined,
+        () => undefined
+      );
+      return run;
+    };
+  const serializeSection = <T extends object>(section: T): T =>
+    Object.fromEntries(
+      Object.entries(section).map(([name, fn]) => [
+        name,
+        serialize(fn as (...args: readonly unknown[]) => Promise<unknown>),
+      ])
+    ) as T;
+  return {
+    ...api,
+    units: serializeSection(api.units),
+    ledger: serializeSection(api.ledger),
+    inbox: serializeSection(api.inbox),
+    gates: serializeSection(api.gates),
+    frontier: serializeSection(api.frontier),
+    standing: serializeSection(api.standing),
+    status: serializeSection(api.status),
+    // Close joins the queue so accepted work finishes first; a call submitted
+    // after closing begins runs behind it and is rejected by ensureOpen.
+    init: serialize(api.init),
+    close: serialize(api.close),
   };
 }
