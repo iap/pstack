@@ -452,13 +452,52 @@ def check_skills(pkg: Path, rep: Report) -> None:
         rep.ok("issue #107: no inline-shell `!` trigger in TS patterns")
 
 
+def _files_under(root: Path, base: Path, tracked: set[str] | None) -> Iterator[Path]:
+    """Every file under ``root``, never descending a generated install.
+
+    A generated dependency directory is skipped before descending unless a
+    tracked path lives inside it (the per-file filter keeps those). Directory
+    identity guards symlink cycles, which ``rglob`` handled implicitly.
+    """
+    seen: set[tuple[int, int]] = set()
+
+    def keeps_tracked(rel: Path) -> bool:
+        prefix = rel.as_posix() + "/"
+        return tracked is not None and any(path.startswith(prefix) for path in tracked)
+
+    def walk(directory: Path) -> Iterator[Path]:
+        try:
+            info = directory.stat()
+        except OSError:
+            return
+        key = (info.st_dev, info.st_ino)
+        if key in seen:
+            return
+        seen.add(key)
+        for child in directory.iterdir():
+            rel = child.relative_to(base)
+            if child.is_dir():
+                if is_generated_dependency_path(rel) and not keeps_tracked(rel):
+                    continue
+                yield from walk(child)
+            elif child.is_file():
+                if is_generated_dependency_path(rel) and not (
+                    tracked is not None and rel.as_posix() in tracked
+                ):
+                    continue
+                yield child
+
+    yield from walk(root)
+
+
 def admitted_files(pkg: Path, tracked: set[str] | None = None) -> Iterator[Path]:
     """Files under ``pkg`` passing the package/handwritten admission filters.
 
-    The walk prunes at the top level, so its cost tracks the package instead of
-    the whole checkout (scratch dirs, ``.git``, ``.venv``). The prune calls the
-    same predicates the per-file filter does, and those predicates read only the
-    first path component, so the selected set is identical to a full walk.
+    The walk prunes at the top level and inside generated installs, so its cost
+    tracks the package instead of the whole checkout (scratch dirs, ``.git``,
+    ``.venv``, ``node_modules``). The prune calls the same predicates the
+    per-file filter does, and those predicates read only the first path
+    component, so the selected set is identical to a full walk.
     """
     for child in pkg.iterdir():
         rel = child.relative_to(pkg)
@@ -467,35 +506,18 @@ def admitted_files(pkg: Path, tracked: set[str] | None = None) -> Iterator[Path]
         probe = rel / "x" if child.is_dir() else rel
         if not (is_package_path(probe) or is_handwritten_path(probe)):
             continue
-        if is_generated_dependency_path(rel):
-            # The per-file filter keeps a TRACKED file even inside a generated
-            # install, so such a subtree is descended, never pruned.
-            keeps_tracked = tracked is not None and any(
-                path.startswith(rel.as_posix() + "/") for path in tracked
-            )
-            if not keeps_tracked:
-                continue
         if child.is_dir():
-            for path in child.rglob("*"):
-                if not path.is_file():
-                    continue
-                rel_path = path.relative_to(pkg)
-                is_tracked_path = (
-                    tracked is not None and rel_path.as_posix() in tracked
-                )
-                if is_generated_dependency_path(rel_path) and not is_tracked_path:
-                    continue
-                yield path
+            yield from _files_under(child, pkg, tracked)
         elif child.is_file():
             yield child
 
 
-def zip_root_files(pkg: Path) -> Iterator[Path]:
+def zip_root_files(pkg: Path, tracked: set[str] | None = None) -> Iterator[Path]:
     """Files under the shipped package roots, the only paths the release ZIP holds."""
     for root in sorted(ZIP_PACKAGE_ROOTS):
         path = pkg / root
         if path.is_dir():
-            yield from (child for child in path.rglob("*") if child.is_file())
+            yield from _files_under(path, pkg, tracked)
         elif path.is_file():
             yield path
 
@@ -588,7 +610,7 @@ def check_path_lengths(pkg: Path, rep: Report, tracked: set[str] | None = None) 
     candidates: set[str] = set()
     if tracked is not None:
         candidates.update(tracked)
-    for path in zip_root_files(pkg):
+    for path in zip_root_files(pkg, tracked):
         candidates.add(path.relative_to(pkg).as_posix())
     overlong: list[str] = []
     overlong_dirs: set[str] = set()

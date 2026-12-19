@@ -23,7 +23,7 @@ def test_encoding_check_ignores_root_scratch_files(tmp_path):
     assert any("no CRLF" in message for message in rep.passed)
 
 
-def test_admitted_files_prunes_scratch_and_generated_dirs(tmp_path):
+def test_admitted_files_prunes_scratch_and_generated_dirs(tmp_path, monkeypatch):
     # The pruned walk must select exactly what the per-file filter would.
     for rel, data in {
         "skills/demo/SKILL.md": "package file",
@@ -36,10 +36,21 @@ def test_admitted_files_prunes_scratch_and_generated_dirs(tmp_path):
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(data, encoding="utf-8")
 
+    visited = []
+    original = Path.iterdir
+
+    def recording(self):
+        visited.append(self)
+        return original(self)
+
+    monkeypatch.setattr(Path, "iterdir", recording)
     selected = sorted(
         p.relative_to(tmp_path).as_posix() for p in validate.admitted_files(tmp_path)
     )
     assert selected == ["docs/agent.md", "skills/demo/SKILL.md"]
+    # Pruned before descending, not filtered after visiting.
+    assert tmp_path / "skills" / "demo" / "node_modules" not in visited
+    assert tmp_path / ".pytest-tmp" not in visited
 
 
 def test_encoding_check_still_fails_on_package_file_crlf(tmp_path):
