@@ -115,7 +115,8 @@ def check_hermes_pin(root: Path = ROOT) -> tuple[int, list[str]]:
         problems.append(f"HERMES_PIN declared multiple times in {HERMES_PIN_WORKFLOW}")
 
     if len(hermes_values) != 1 and "HERMES_PIN" not in dupes:
-        # Duplicates collapse in hermes_values, so the dupes check above owns them.
+        # A duplicate declaration is already reported above; don't add a
+        # second message for the same cause.
         problems.append(
             f"HERMES_PIN: expected exactly one declaration in "
             f"{HERMES_PIN_WORKFLOW}, found {len(hermes_values)}"
