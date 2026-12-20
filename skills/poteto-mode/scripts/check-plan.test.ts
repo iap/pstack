@@ -1,9 +1,13 @@
-import { describe, expect, test } from "bun:test";
+import { describe, expect, it } from "bun:test";
 import { spawnSync } from "node:child_process";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
+
+// Every case spawns node, which can exceed bun's 5 s default on a loaded
+// runner (observed on the Windows lane at 5128 ms).
+const test = (name: string, fn: () => void) => it(name, fn, 30_000);
 
 const here = dirname(fileURLToPath(import.meta.url));
 const CHECK_PLAN = join(here, "check-plan.mjs");
