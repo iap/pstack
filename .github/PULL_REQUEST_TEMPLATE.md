@@ -18,8 +18,8 @@ exact-command exception; no per-PR attribution checkbox.
 -->
 # Pull request
 
-## What changed
-<!-- one or two lines: the change, not a narrative -->
+## What and why
+<!-- one or two lines: the change and the reason, not a narrative -->
 
 ## Tracking
 
