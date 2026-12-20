@@ -9,10 +9,8 @@ from __future__ import annotations
 
 import importlib.util
 import json
-import re
 import subprocess
 import sys
-import textwrap
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -758,24 +756,17 @@ def test_fence_recognition_matches_github_ascii_rules():
     assert "real box" in visible
 
 
-def _ledger_evaluator(tmp_path):
-    workflow = (ROOT / ".github" / "workflows" / "round-ledger.yml").read_text(
-        encoding="utf-8"
-    )
-    match = re.search(
-        r"cat > \"\$work/cr_eval\.py\" <<'PY'\n(.*?)\n\s*PY\n", workflow, re.S
-    )
-    assert match is not None, "round-ledger CodeRabbit evaluator heredoc missing"
-    script = tmp_path / "cr_eval.py"
-    script.write_text(textwrap.dedent(match.group(1)) + "\n", encoding="utf-8")
-    return script
-
-
 def _eval_ledger(tmp_path, pages, *, pr=1):
-    script = _ledger_evaluator(tmp_path)
+    payload = tmp_path / "check-runs.json"
+    payload.write_text(json.dumps(pages), encoding="utf-8")
     proc = subprocess.run(
-        [sys.executable, str(script), str(pr)],
-        input=json.dumps(pages),
+        [
+            sys.executable,
+            str(ROOT / "tools" / "pr_merge_gate.py"),
+            str(pr),
+            "--check-runs-line",
+            str(payload),
+        ],
         capture_output=True,
         text=True,
         check=False,
@@ -896,20 +887,21 @@ def test_ledger_evaluator_accepts_matching_details_url(tmp_path):
 
 
 def test_ledger_evaluator_rejects_malformed_pages(tmp_path):
-    script = _ledger_evaluator(tmp_path)
     for payload in (
         {"runs": []},
         [{"check_runs": "not-a-list"}],
         [{"check_runs": ["not-a-run"]}],
     ):
+        path = tmp_path / "bad.json"
+        path.write_text(json.dumps(payload), encoding="utf-8")
         proc = subprocess.run(
-            [sys.executable, str(script), "1"],
-            input=json.dumps(payload),
+            [sys.executable, str(ROOT / "tools" / "pr_merge_gate.py"), "1",
+             "--check-runs-line", str(path)],
             capture_output=True,
             text=True,
             check=False,
         )
-        assert proc.returncode != 0, payload
+        assert proc.returncode == 2, payload
 
 
 def test_greptile_coverage_blocks_without_waiver():
@@ -1248,6 +1240,52 @@ def test_ledger_waiver_inside_html_comment_is_ignored():
     ledger = _ledger_body(head, f"<!--\n- Qodo: no review on {head}\n-->\n")
     comments = [_ledger_comment(ledger)]
     assert not gate._ledger_no_review("Qodo", head, comments)
+
+
+def test_check_runs_line_reads_the_payload():
+    payload = {"check_runs": [
+        run("CodeRabbit", "success") | {"pull_requests": [{"number": 1}]},
+        run("Greptile Review", "success", app="greptile-apps"),
+    ]}
+    assert gate.coderabbit_check_line(gate.load_check_runs(payload, 1)) == "pass"
+
+    # A run tied to another PR is dropped, like fetch does.
+    foreign = run("CodeRabbit", "success") | {"pull_requests": [{"number": 2}]}
+    runs = gate.load_check_runs({"check_runs": [foreign]}, 1)
+    assert runs == []
+    assert gate.coderabbit_check_line(runs) == "not present"
+
+
+def test_check_runs_line_names_each_bad_state():
+    assert gate.coderabbit_check_line(
+        [run("CodeRabbit", "", status="in_progress")]
+    ).startswith("pending")
+    assert gate.coderabbit_check_line([run("CodeRabbit", "failure")]).startswith("fail")
+    assert (
+        gate.coderabbit_check_line([run("CodeRabbit", "skipped")])
+        == "no clean verdict (skipped/neutral/no-op/ambiguous)"
+    )
+    forged = run("CodeRabbit", "success", app="evil")
+    assert "not 'coderabbitai'" in gate.coderabbit_check_line([forged])
+
+
+def test_check_runs_line_cli(tmp_path):
+    script = ROOT / "tools" / "pr_merge_gate.py"
+    payload = tmp_path / "runs.json"
+    payload.write_text(
+        json.dumps({"check_runs": [
+            run("CodeRabbit", "success") | {"pull_requests": [{"number": 1}]},
+        ]}),
+        encoding="utf-8",
+    )
+    proc = subprocess.run(
+        [sys.executable, str(script), "1", "--check-runs-line", str(payload)],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert proc.returncode == 0, proc.stderr
+    assert proc.stdout.strip() == "pass"
 
 
 def test_greptile_coverage_requires_the_review_check_name():

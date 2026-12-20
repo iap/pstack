@@ -1,8 +1,8 @@
 # Installed-user lifecycle test (#194)
 
 `install_smoke.py` is the tier-4 check that installs the published package
-into a throwaway `HERMES_HOME` (pre-seeded with `plugins.scan_on_install=false`
-for the canonical source, #399), runs `hermes plugins doctor --ci`, asserts the
+into a throwaway `HERMES_HOME` with Hermes' default install scanning, runs
+`hermes plugins doctor --ci`, asserts the
 shipped tree (skill count equals the source checkout,
 `skills/poteto-mode/scripts/` with `orch` + `watch-pr`, `package.json` +
 `bun.lock`, `config/models.json`), then `plugins remove` and asserts the
