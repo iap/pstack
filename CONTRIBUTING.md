@@ -37,7 +37,7 @@ converter was retired in #156 — there is no rebuild step.
 
 ```sh
 set -euo pipefail
-uv sync --locked                          # pinned CPython 3.11 + dev group (pyyaml, pytest, ruff)
+uv sync --locked                          # pinned CPython 3.11 + dev group (pyyaml, pytest, ruff, actionlint-py, shellcheck-py)
 uv run --frozen tools/validate.py         # must exit 0 before you start
 uv run --frozen pytest -q                 # unit tests for the tooling
 uv run --frozen ruff check tools          # lint
