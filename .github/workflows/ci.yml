@@ -148,7 +148,7 @@ jobs:
       # Cheapest first: a grep over four files, then the workflow linter,
       # then the composite-action shell gate (actionlint does not descend
       # into .github/actions - see tools/check_action_shell.py).
-      - name: Hermes pin is in lock-step across workflows
+      - name: Hermes pin is well-formed
         run: uv run --frozen python tools/check_pins.py
 
       - name: Dependabot config is valid

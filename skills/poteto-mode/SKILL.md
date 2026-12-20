@@ -42,7 +42,7 @@ Remaining triggers:
 - "Recall my work", "catch me up", reconstructing recent context from chat history and live state for a handoff brief → the **recall** skill.
 - "Teach me this", "help me really understand X" → the **teach** skill (runs **how** and **why**, woven into one explanation).
 - Explicit TDD ask, a failing test, or a regression test with an obvious cheap local target → the **tdd** skill. Skip it when the test path is unclear or expensive.
-- Reading or editing any `.ts` or `.tsx` file → the **typescript-best-practices** skill (also path-triggered from its own frontmatter).
+- Reading or editing any `.ts` or `.tsx` file → the **typescript-best-practices** skill.
 - "Restate that plainly", "in human language, no jargon" → the **bro** skill.
 
 ## Principles

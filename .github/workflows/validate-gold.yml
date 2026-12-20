@@ -56,7 +56,18 @@ jobs:
           rm -rf "$target"
           git init -q "$target"
           git -C "$target" remote add origin "$HERMES_URL"
-          git -C "$target" fetch --depth 1 origin "$HERMES_PIN"
+          # A network blip must not fail the release gate on the first try.
+          for attempt in 1 2 3; do
+            if git -C "$target" fetch --depth 1 origin "$HERMES_PIN"; then
+              break
+            fi
+            if [ "$attempt" = 3 ]; then
+              echo "::error::could not fetch hermes pin $HERMES_PIN after 3 attempts"
+              exit 1
+            fi
+            echo "::warning::fetch attempt $attempt failed; retrying in $((attempt * 10))s"
+            sleep $((attempt * 10))
+          done
           git -C "$target" checkout -q FETCH_HEAD
 
           got="$(git -C "$target" rev-parse HEAD)"
