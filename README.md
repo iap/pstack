@@ -258,6 +258,11 @@ bun run test
 bun run typecheck
 ```
 
+Behavioral evals and the golden-task harness live in the companion repository
+[iap/pstack-hermes-eval](https://github.com/iap/pstack-hermes-eval). The
+installed-user lifecycle smoke stays here
+(`tools/evals/install_smoke.py`).
+
 The Python suite also invokes `node` (`tools/tests/test_check_plan.py`), so Node
 is required for the full pytest gate, not only for the bundled scripts.
 

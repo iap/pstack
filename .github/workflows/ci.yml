@@ -200,7 +200,8 @@ jobs:
 
       - name: Unit tests (poteto-mode scripts)
         working-directory: skills/poteto-mode/scripts
-        run: bun test orch watch-pr bootstrap.test.ts check-plan.test.ts host-env.test.ts
+        # One owner for the file list: package.json's test script.
+        run: bun run test
 
       - name: Typecheck (poteto-mode scripts)
         working-directory: skills/poteto-mode/scripts
