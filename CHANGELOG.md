@@ -64,6 +64,10 @@ All notable changes to the pstack-hermes port tooling will be documented in this
   scan-disabled `install-smoke` fixture (#503), and escape a zero-width
   joiner in the `statechart` fixture (#502).
 - Statechart tooling dependencies bumped (#464).
+- Shared `yaml_dupes` helper replaces the duplicated duplicate-key walkers in
+  `check_dependabot`/`check_pins`; the `validate-gold` workflow retries its
+  network steps; the `reflect` description matches its body; the inert
+  `paths` field left `typescript-best-practices` (#512).
 
 ### Removed
 - The eval harness moved to its own repository; `tools/evals/` keeps only the
