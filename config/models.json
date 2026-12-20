@@ -8,10 +8,6 @@
     "hardest tasks": "anthropic/claude-opus-5.5",
     "how explorer": "inherit-parent",
     "how explainer": "anthropic/claude-opus-5.5",
-    "how critics": [
-      "anthropic/claude-opus-5.5",
-      "google/gemini-4-neon"
-    ],
     "why investigators": "inherit-parent",
     "why synthesizer": "anthropic/claude-opus-5.5",
     "reflect tooling": "anthropic/claude-haiku-5.5",

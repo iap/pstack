@@ -646,6 +646,41 @@ describe("CodeRabbit forgery scope, ordering, and other-bot regression", () => {
     ]);
     expect(classifyPr(onlySkipped)).toMatchObject(skippedBlocker);
   });
+
+  it("classifies Greptile as a review bot", async () => {
+    const onlySkipped = await snapshotWith([
+      skippedCheck("Greptile Review"),
+      passingCheck("ci"),
+    ]);
+    expect(classifyPr(onlySkipped)).toMatchObject(skippedBlocker);
+    const pending = await snapshotWith([
+      pendingCheck("Greptile Review"),
+      passingCheck("ci"),
+    ]);
+    expect(pending).toMatchObject({ kind: "open", reviewAutomationRunning: true });
+  });
+
+  it("a Greptile pass clears a skip only with verified provenance", async () => {
+    const forged = await snapshotWith([
+      skippedCheck("Greptile Review", { appSlug: "greptile-apps" }),
+      passingCheck("Greptile Review", { appSlug: "evil-workflow" }),
+      passingCheck("ci"),
+    ]);
+    expect(classifyPr(forged)).toMatchObject(skippedBlocker);
+    // The `gh pr checks` fast path carries no app slug: fail safe.
+    const ambiguous = await snapshotWith([
+      skippedCheck("Greptile Review", { appSlug: "greptile-apps" }),
+      passingCheck("Greptile Review"),
+      passingCheck("ci"),
+    ]);
+    expect(classifyPr(ambiguous)).toMatchObject(skippedBlocker);
+    const real = await snapshotWith([
+      skippedCheck("Greptile Review", { appSlug: "greptile-apps" }),
+      passingCheck("Greptile Review", { appSlug: "greptile-apps" }),
+      passingCheck("ci"),
+    ]);
+    expect(classifyPr(real).kind).toBe("ready");
+  });
 });
 
 describe("CodeRabbit cross-identity, provenanceAttempted, and databaseId ordering", () => {
@@ -894,6 +929,52 @@ describe("CodeRabbit cross-identity, provenanceAttempted, and databaseId orderin
       }),
     ]);
     expect(classifyPr(cleared).kind).toBe("ready");
+  });
+
+  it("sorts a missing databaseId below any real id, then by startedAt", async () => {
+    // One total order (id, startedAt, rollup index): mixing an id compare
+    // with a startedAt fallback was not transitive, so the surviving run
+    // depended on input order.
+    const noIdNeverOutranks = await snapshotWith([
+      passingCheck("ci"),
+      skippedCheck("CodeRabbit", {
+        appSlug: "coderabbitai",
+        startedAt: "2026-01-01T00:01:00Z",
+        databaseId: 99,
+      }),
+      passingCheck("CodeRabbit", {
+        appSlug: "coderabbitai",
+        startedAt: "2026-01-01T00:09:00Z",
+      }),
+    ]);
+    expect(classifyPr(noIdNeverOutranks)).toMatchObject(skippedBlocker);
+    const realIdWins = await snapshotWith([
+      passingCheck("ci"),
+      passingCheck("CodeRabbit", {
+        appSlug: "coderabbitai",
+        startedAt: "2026-01-01T00:01:00Z",
+        databaseId: 99,
+      }),
+      skippedCheck("CodeRabbit", {
+        appSlug: "coderabbitai",
+        startedAt: "2026-01-01T00:09:00Z",
+      }),
+    ]);
+    expect(classifyPr(realIdWins).kind).toBe("ready");
+    const laterStartedAtWinsOnEqualIds = await snapshotWith([
+      passingCheck("ci"),
+      skippedCheck("CodeRabbit", {
+        appSlug: "coderabbitai",
+        startedAt: "2026-01-01T00:01:00Z",
+        databaseId: 99,
+      }),
+      passingCheck("CodeRabbit", {
+        appSlug: "coderabbitai",
+        startedAt: "2026-01-01T00:09:00Z",
+        databaseId: 99,
+      }),
+    ]);
+    expect(classifyPr(laterStartedAtWinsOnEqualIds).kind).toBe("ready");
   });
 });
 

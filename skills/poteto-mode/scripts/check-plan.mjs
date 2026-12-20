@@ -27,6 +27,24 @@ const HOW_TO_READ_MARKERS = [
 ];
 const PERF_ITEMS = ["Metric.", "Probe.", "Baseline.", "Rule."];
 const BOX = /^\s*- \[[ x]\] (.*)$/;
+// A fence nested in a list item is indented past three spaces, and its body is
+// code either way (an indented code block is also code), so the linter accepts
+// any indentation: prose-linting code is the bug, skipping prose is benign.
+// A closer may be indented at most three spaces more than its opener, so a
+// deeper fence-like line stays code inside the outer block.
+const FENCE = /^[ \t]*(`{3,}|~{3,})/;
+const CLOSER = /^[ \t]*(`{3,}|~{3,})\s*$/;
+// Leading indentation in columns: a tab advances to the next four-column stop,
+// so a tab-indented line is four columns deep, not one.
+const indentColumns = (text) => {
+	let column = 0;
+	for (const ch of text) {
+		if (ch === " ") column += 1;
+		else if (ch === "\t") column += 4 - (column % 4);
+		else break;
+	}
+	return column;
+};
 
 const file = process.argv[2];
 if (!file) {
@@ -34,23 +52,44 @@ if (!file) {
 	process.exit(2);
 }
 
-const raw = fs.readFileSync(file, "utf8").split(/\r?\n/);
+let source;
+try {
+	source = fs.readFileSync(file, "utf8");
+} catch (error) {
+	console.error(`check-plan.mjs: cannot read ${file}: ${error.code ?? error.message}`);
+	process.exit(2);
+}
+const raw = source.split(/\r?\n/);
 const problems = [];
 const fail = (line, message) => problems.push(`${file}:${line}: ${message}`);
 
 let start = 0;
 if (raw[0] === "---") {
-	start = raw.indexOf("---", 1) + 1;
+	const close = raw.indexOf("---", 1);
+	if (close === -1) {
+		fail(1, "unclosed frontmatter");
+		console.log(`0 PR sections, ${problems.length} problems`);
+		for (const p of problems) console.error(p);
+		process.exit(1);
+	}
+	start = close + 1;
 }
 
 const lines = [];
-let fence = false;
+let fence = null;
 for (let i = start; i < raw.length; i++) {
 	const text = raw[i];
 	const n = i + 1;
-	if (/^```/.test(text)) fence = !fence;
-	lines.push({ n, text, code: fence });
-	if (fence) continue;
+	const indent = indentColumns(text);
+	const run = text.match(fence === null ? FENCE : CLOSER)?.[1];
+	let delimiter = false;
+	if (run) {
+		delimiter = true;
+		if (fence === null) fence = { ch: run[0], len: run.length, indent };
+		else if (run[0] === fence.ch && run.length >= fence.len && indent <= fence.indent + 3) fence = null;
+	}
+	lines.push({ n, text, code: fence !== null || delimiter });
+	if (fence !== null || delimiter) continue;
 	const prose = text
 		.replace(/`[^`]*`/g, "`")
 		.replace(/!\[[^\]]*\]\([^)]*\)/g, "")

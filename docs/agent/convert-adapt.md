@@ -36,18 +36,8 @@ guidance, not a complete gate list: the live adaptation check is
 Cursor discovery tokens, and the delegation/transcript token lists in
 `tools/bans.py` are empty (reverted), so `scanner_gate.py --vocab-only` is
 a no-op. `scanner_gate.py` enforces the security bans, not adaptation.
-Single mapping home: [hermes-vocabulary.md](../hermes-vocabulary.md).
-
-| Use | Banned alias |
-|---|---|
-| `delegate_task` | `Task` / `subagent_type` / `run_in_background` / `environment: "cloud"` |
-| `clarify` | `AskQuestion` |
-| `session_search` | `agent-transcripts/*.jsonl` |
-| `hermes cron` wake | terminal `/loop` as the mechanism |
-| `goal.md` in agent store | armed Cursor `/goal` |
-| `hermesbot` | `grokbot` / `make-bot-ui` / Tailscale bot |
-| `skill_manage` (local/tap only) | Cursor `create-skill`; never stock plugin mutation |
-| panel from `tools/assets/model-panel.json` | hand-tuned shipped `config/models.json` |
+Single mapping home: [hermes-vocabulary.md](../hermes-vocabulary.md) -
+the canonical mapping table lives there and is not duplicated here.
 
 ## Verify
 

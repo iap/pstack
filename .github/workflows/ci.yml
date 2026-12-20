@@ -200,7 +200,7 @@ jobs:
 
       - name: Unit tests (poteto-mode scripts)
         working-directory: skills/poteto-mode/scripts
-        run: bun test orch watch-pr bootstrap.test.ts
+        run: bun test orch watch-pr bootstrap.test.ts check-plan.test.ts host-env.test.ts
 
       - name: Typecheck (poteto-mode scripts)
         working-directory: skills/poteto-mode/scripts
@@ -224,7 +224,7 @@ jobs:
         working-directory: skills/statechart/scripts
         run: |
           bun install --frozen-lockfile
-          node --disable-warning=ExperimentalWarning --test test/chart.test.ts test/messages.test.ts test/render.test.ts test/pipeline.test.ts test/plain-tlc.test.ts test/lean-attribute.test.ts test/lean-deps.test.ts test/lean-render.test.ts test/lean-steps.test.ts test/lean-view.test.ts test/tlc-out.test.ts test/corpus.test.ts test/config-fuzz.test.ts test/differential.test.ts test/lean-live.test.ts
+          node --disable-warning=ExperimentalWarning --test test/chart.test.ts test/messages.test.ts test/render.test.ts test/pipeline.test.ts test/plain-tlc.test.ts test/lean-attribute.test.ts test/lean-deps.test.ts test/lean-render.test.ts test/lean-steps.test.ts test/lean-view.test.ts test/tlc-out.test.ts test/corpus.test.ts test/config-fuzz.test.ts test/differential.test.ts test/lean-live.test.ts test/timeout.test.ts
 
   pr-checklist:
     # Advisory: reports whether the PR's machine-checkable claims hold. It never

@@ -1,4 +1,6 @@
 import { spawn } from "node:child_process";
+import { hostEnv } from "../host-env.ts";
+import { isLaterRun } from "./checks-order.ts";
 import type * as T from "./types.ts";
 import { nonEmpty, parsePrNumber } from "./types.ts";
 export const REVIEW_THREADS_QUERY =
@@ -55,6 +57,7 @@ export function run(
 ): Promise<CommandResult> {
   return new Promise((resolve, reject) => {
     const child = spawn(argv[0], argv.slice(1), {
+      env: hostEnv(),
       stdio: ["ignore", "pipe", "pipe"],
       // A hung gh (dead TLS connection, credential prompt) must not wedge the
       // watcher: --timeout is only evaluated between poll steps, never while a
@@ -907,18 +910,9 @@ function latestCoderabbitPerIdentity(
       byIdentity.set(key, { check, index });
       return;
     }
-    const candidateId = check.databaseId ?? Number.NEGATIVE_INFINITY;
-    const currentId =
-      current.check.databaseId ?? Number.NEGATIVE_INFINITY;
-    let candidateLater: boolean;
-    if (candidateId !== currentId) {
-      candidateLater = candidateId > currentId;
-    } else if ((check.startedAt ?? "") !== (current.check.startedAt ?? "")) {
-      candidateLater = (check.startedAt ?? "") > (current.check.startedAt ?? "");
-    } else {
-      candidateLater = index > current.index;
+    if (isLaterRun(check, current.check, index, current.index)) {
+      byIdentity.set(key, { check, index });
     }
-    if (candidateLater) byIdentity.set(key, { check, index });
   });
   return [...byIdentity.values()]
     .sort((a, b) => a.index - b.index)
@@ -973,6 +967,62 @@ function augmentCoderabbitChecks(
     (nonEmpty(markProvenanceAttemptedAll(fast)) ?? fast)
   );
 }
+// Keep in sync with GREPTILE_APP_SLUG in policy.ts.
+const GREPTILE_APP_SLUG = "greptile-apps";
+// Greptile identity: the name claims it, or the app provenance proves it.
+const isGreptileIdentity = (check: T.Check): boolean =>
+  check.name.toLowerCase().includes("greptile") ||
+  check.appSlug === GREPTILE_APP_SLUG;
+// App bucket mirrors policy.ts (verified / absent / present-other) so dedup
+// identity matches the grouping there.
+const greptileAppBucket = (check: T.Check): string =>
+  check.appSlug === GREPTILE_APP_SLUG
+    ? "verified"
+    : check.appSlug === undefined
+      ? "absent"
+      : "present-other";
+// Latest GraphQL Greptile run per identity (normalized name + app bucket).
+function latestGreptilePerIdentity(
+  graphql: readonly T.Check[]
+): readonly T.Check[] {
+  const byIdentity = new Map<
+    string,
+    { readonly check: T.Check; readonly index: number }
+  >();
+  graphql.forEach((check, index) => {
+    const key = `${check.name.trim().toLowerCase()}|${greptileAppBucket(check)}`;
+    const current = byIdentity.get(key);
+    if (current === undefined) {
+      byIdentity.set(key, { check, index });
+      return;
+    }
+    if (isLaterRun(check, current.check, index, current.index)) {
+      byIdentity.set(key, { check, index });
+    }
+  });
+  return [...byIdentity.values()]
+    .sort((a, b) => a.index - b.index)
+    .map((entry) => entry.check);
+}
+// The fast path carries no app field for Greptile, so same-name GraphQL runs
+// are authoritative when the rollup read succeeded: replace them (no join, no
+// cross-run borrowing). Fast entries with no same-name rollup run are kept.
+function augmentGreptileChecks(
+  checks: T.NonEmpty<T.Check>,
+  rollup: readonly T.Check[]
+): T.NonEmpty<T.Check> {
+  if (rollup.length === 0) return checks;
+  const graphql = latestGreptilePerIdentity(rollup.filter(isGreptileIdentity));
+  if (graphql.length === 0) return checks;
+  const kept = checks.filter(
+    (check) =>
+      !isGreptileIdentity(check) ||
+      !graphql.some(
+        (g) => g.name.trim().toLowerCase() === check.name.trim().toLowerCase()
+      )
+  );
+  return nonEmpty([...kept, ...graphql]) ?? checks;
+}
 // `gh pr checks` carries no commit oid, so a fast-path read can race a push
 // between the caller's facts read and this read. When the caller knows the
 // expected head, re-read the PR head and fail closed (retryable) on
@@ -1003,13 +1053,20 @@ export async function resolveChecks(
     // keeps non-CodeRabbit fast entries, so a rollup read that passes its own
     // pin could still return fast checks read at an intervening head.
     await pinFastPathHead(reader, context, expectedHeadOid);
-    if (!direct.some(isCoderabbitIdentity))
+    if (
+      !direct.some(
+        (check) => isCoderabbitIdentity(check) || isGreptileIdentity(check)
+      )
+    )
       return { source: "gh-pr-checks", checks: direct };
     try {
       const rollup = await fetchRollupChecks(reader, context, expectedHeadOid);
       return {
         source: "gh-pr-checks",
-        checks: augmentCoderabbitChecks(direct, rollup),
+        checks: augmentGreptileChecks(
+          augmentCoderabbitChecks(direct, rollup),
+          rollup
+        ),
       };
     } catch (error) {
       // A thrown rollup fetch is a lookup outage, not evidence: returning

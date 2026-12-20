@@ -51,7 +51,7 @@ The poteto-mode checker scripts additionally need
 [Bun](https://bun.sh) (CI runs the same suite):
 
 ```sh
-bun run test                              # deps + `bun test orch watch-pr bootstrap.test.ts` (run from skills/poteto-mode/scripts)
+bun run test                              # deps + `bun test orch watch-pr bootstrap.test.ts check-plan.test.ts host-env.test.ts` (run from skills/poteto-mode/scripts)
 bun run typecheck                         # deps + tsc --noEmit --strict
 ```
 
@@ -61,7 +61,7 @@ The `check-plan` regressions in `pytest` call `node skills/poteto-mode/scripts/c
 ## The pipeline
 
 1. **Edit** — change the package surfaces (`plugin.json`, `skills/`,
-   `config/`, `README.md`, `LICENSE`) directly at the repository
+   `config/`, `README.md`, `LICENSE`, `NOTICE.md`) directly at the repository
    root. The final upstream SHA `c47b1284` survives as historical context in
    `CHANGELOG.md`; git history preserves the retired converter.
 2. **Validate** — `tools/validate.py` runs the five-stage ladder (static →
@@ -93,10 +93,10 @@ The `check-plan` regressions in `pytest` call `node skills/poteto-mode/scripts/c
   resolve the user's trunk and environment at runtime
   ([portable defaults](docs/agent/portable-defaults.md)).
 
-- `plugin.json`, `skills/`, `config/`, `README.md` and
-  `LICENSE` are **hand-written source** at the repository root — edit them
+- `plugin.json`, `skills/`, `config/`, `README.md`, `LICENSE` and
+  `NOTICE.md` are **hand-written source** at the repository root — edit them
   directly, then validate.
-- **Banned constructs** are defined once in `tools/bans.py` (3 security needles: `tailscale.com/install.sh`, `FOR_AGENTS.md`, `127.0.0.1:4173` (http/https/ws/wss)) and the narrower adaptation-pattern list `HERMES_ADAPTATION_BANS` in `tools/validate.py`. The security needles are enforced by `tools/validate.py` and the CI scanner gate (`tools/scanner_gate.py`); `HERMES_ADAPTATION_BANS` and the Phase-1 T9 checks run in `tools/validate.py`. The delegation/transcript vocabulary lists in `tools/bans.py` are intentionally empty (reverted): `scanner_gate.py --vocab-only` is a no-op, so aliases such as `Task` and `AskQuestion` are documented redirects, not gate-blocked tokens. Inline legacy model slugs in skill prose (e.g. a superseded default kept as fallback documentation) are intentional fallback documentation, not banned.
+- **Banned constructs** are defined once in `tools/bans.py` (6 security needles in 3 families: the `tailscale.com/install.sh` installer, the `FOR_AGENTS.md` persistence pattern, and the hardcoded loopback endpoint `127.0.0.1:4173` in `http`, `https`, `ws` and `wss` forms) and the narrower adaptation-pattern list `HERMES_ADAPTATION_BANS` in `tools/validate.py`. The security needles are enforced by `tools/validate.py` and the CI scanner gate (`tools/scanner_gate.py`); `HERMES_ADAPTATION_BANS` and the Phase-1 T9 checks run in `tools/validate.py`. The delegation/transcript vocabulary lists in `tools/bans.py` are intentionally empty (reverted): `scanner_gate.py --vocab-only` is a no-op, so aliases such as `Task` and `AskQuestion` are documented redirects, not gate-blocked tokens. Inline legacy model slugs in skill prose (e.g. a superseded default kept as fallback documentation) are intentional fallback documentation, not banned.
 - Encoding: LF-only, no BOM (`.gitattributes` enforces; validate.py fails on
   drift).
 - Attribution: upstream MIT (© Lauren Tan) is preserved everywhere; new port
@@ -182,7 +182,7 @@ one has already caught (or would have caught) a real defect here.
 ### Add or change a package surface
 
 1. Edit the surface directly (`plugin.json`, `skills/`, `config/`,
-   `README.md`, `LICENSE`).
+   `README.md`, `LICENSE`, `NOTICE.md`).
 2. Create a tracking issue recording the scope and **reviewer check**.
 3. If the change has a checkable scope, add a unit test
    (`tools/tests/` holds the patterns).
@@ -230,16 +230,12 @@ Edit `skills/hermesbot/SKILL.md` directly. Validate.
    section for the version. `plugin.json` version is locally owned since #156.
 2. **Prove the artifact before tagging.** Run the installed-user lifecycle
    against the merged commit: `python tools/evals/install_smoke.py --ref
-   <merged-sha>`. It installs, enables, doctors, removes, re-pins and updates
-   the tree users actually receive. A release that cannot be enabled is not
-   releasable (#205 shipped because this step did not exist). Note: the smoke
-   fixture disables install scanning in its throwaway home (#399) and warns
-   loudly; a lifecycle PASS proves the lifecycle only, not fresh-default
-   installability. Before tagging, also run a separate install-and-enable
-   check of the same SHA in a fresh hermes home with scanning left at its
-   default - or record an explicit release exception referencing #399 when
-   blocked upstream. A lifecycle PASS does not satisfy the default-install
-   check.
+   <merged-sha>`. It installs with Hermes' default install scanning, enables,
+   doctors, removes, re-pins and updates the tree users actually receive. A
+   release that cannot be enabled is not releasable (#205 shipped because this
+   step did not exist). If the install scan blocks the package, record an
+   explicit release exception referencing #399 rather than overriding it
+   silently.
 3. Create a **signed, annotated** `v*` tag on that source commit and push it. The release is then **dispatched
    from `master` (`release` workflow → `Run workflow` → tag `vX.Y.Z`)**, not
    fired from the tag-push itself: workflows triggered by a tag push run the
@@ -288,14 +284,16 @@ adaptation ledgers in `docs/`.
 
 ## Pull requests
 
+Open with the repository template (`.github/PULL_REQUEST_TEMPLATE.md`). It carries the verification block and the `## Bot review (gate)` attestation section. Link the tracking issue, declare the affected surface, and paste each command's real output under its box. The bot review gate below is a pre-merge mandate.
+
 ## Bot review gate (pre-merge mandate)
 
-1. **Qodo [bot]** triggers automatically on PRs and can re-review a new head; do not trigger Qodo manually for its initial review, and wait for a published current-head review before treating it as clean (a post-fix re-review follows `docs/agent/bot-reviews.md`). Wait (bounded) while its current-head review is unpublished — a busy placeholder, billing notice, or no-SHA comment is wait, never clean — then drain its findings first (fix or reply with evidence; summary-only findings count even with zero threads); findings that arrive later on the same head drain in the closure round, not by restarting the sequence.
-2. **CodeRabbit** gets exactly one standing trigger per PR, only after Bot 1 is clean (a substantive current-head review, re-read in full, with no open findings - each fixed or answered with evidence - or ledger-waived) on the head: probe `@coderabbitai rate limit` first (free; a rate-limited attempt consumes no slot: at most one PR-wide retry after its ETA, only after confirming it consumed no review, Bot 1 is clean on the head, and the release classification is unchanged - a classification change or ambiguous consumption escalates instead), then post exactly `@coderabbitai review` — or, on a release PR (diff bumps `plugin.json` version with a matching `CHANGELOG.md` section), `@coderabbitai full review` instead, once only with no other Bot-2 trigger on that PR. Never re-trigger after fixes or on new heads; drain its findings in closure like Bot 1's. Automatic approvals are enabled; an approval never replaces this gate. See `docs/agent/bot-reviews.md` (Standing trigger).
-3. When the single CodeRabbit review has run or Qodo re-reviews a fix head, reply in-thread to threaded findings with evidence (fix or justify) and resolve via the bots' own triggers; for summary-only findings with no thread, record evidence + disposition in a ledger row linked to the summary comment (no thread to resolve). Then verify the machine gate (`python tools/pr_merge_gate.py <n>`). The maintainer or bot resolves the threads.
-4. **Merge only when every finding from either bot is triaged** (fixed or answered with evidence; late Qodo findings on the same head drain in the closure round; the single Bot-2 run is completed and ledger-attested (or exempt/dispositioned - the machine gate alone does not prove it) and its findings are likewise triaged, and an approval never replaces this gate), every review thread is resolved, and CI + local gates pass. Green CI alone is insufficient. A `skipping`/`neutral` CodeRabbit check means no verdict: before the standing Bot-2 trigger it is simply not yet triggered (never clean); after triggering, a skipped (missing seat, rate limit) or `pending` result follows the recovery/escalation path in `docs/agent/bot-reviews.md`, not silent proceed.
+1. **Qodo [bot] and Greptile [bot]** trigger automatically on PRs and can re-review a new head; do not trigger them manually for the initial review, and wait for a published current-head verdict before treating either as clean (post-fix re-reviews follow `docs/agent/bot-reviews.md`). Wait (bounded) per provider while its current-head output is unpublished — a busy placeholder, billing notice, or no-SHA comment is wait, never clean — then drain EVERY automatic reviewer's findings first (fix or reply with evidence; summary-only findings count even with zero threads; Greptile findings are inline threads bound by `originalCommit.oid`); findings that arrive later on the same head drain in the closure round, not by restarting the sequence.
+2. **CodeRabbit** gets exactly one standing trigger per PR, only after every automatic reviewer is clean (each substantive current-head verdict, re-read in full, with no open findings - each fixed or answered with evidence - or ledger-waived) on the head: probe `@coderabbitai rate limit` first (free; a rate-limited attempt consumes no slot: at most one PR-wide retry after its ETA, only after confirming it consumed no review, every automatic reviewer is clean on the head, and the release classification is unchanged - a classification change or ambiguous consumption escalates instead), then post exactly `@coderabbitai review` — or, on a release PR (diff bumps `plugin.json` version with a matching `CHANGELOG.md` section), `@coderabbitai full review` instead, once only with no other Bot-2 trigger on that PR. Never re-trigger after fixes or on new heads; drain its findings in closure like Bot 1's. Automatic approvals are enabled; an approval never replaces this gate. See `docs/agent/bot-reviews.md` (Standing trigger).
+3. When the single CodeRabbit review has run or Qodo re-reviews a fix head, reply in-thread to threaded findings with evidence (fix or justify) and resolve via the bots' own triggers; for summary-only findings with no thread, reply to the summary comment with `@qodo <reason>` and record evidence + disposition in a ledger row linked to that comment (no thread to resolve). Then verify the machine gate (`python tools/pr_merge_gate.py <n>`). The maintainer or bot resolves the threads.
+4. **Merge only when every finding from every bot is triaged** (fixed or answered with evidence; late automatic-reviewer findings on the same head drain in the closure round; the single Bot-2 run is completed and ledger-attested (or exempt/dispositioned - the machine gate alone does not prove it) and its findings are likewise triaged, and an approval never replaces this gate), every review thread is resolved, and CI + local gates pass. Green CI alone is insufficient. A `skipping`/`neutral` CodeRabbit check means no verdict: before the standing Bot-2 trigger it is simply not yet triggered (never clean); after triggering, a skipped (missing seat, rate limit) or `pending` result follows the recovery/escalation path in `docs/agent/bot-reviews.md`, not silent proceed.
 5. Reply to findings with comments explaining what/why (not just resolving). Cross-check for false positives before applying fixes.
-6. **Bot-authored PRs** (e.g. dependabot) need no CodeRabbit review seat: the standing Bot-2 trigger does not apply (no seat reserved), so Bot 1 (Qodo) + CI carry them like any PR before its trigger fires. Assign a seat only if the CODEOWNER wants CodeRabbit reviews on bot PRs. See `docs/agent/bot-reviews.md`.
+6. **Bot-authored PRs** (e.g. dependabot) need no CodeRabbit review seat: the standing Bot-2 trigger does not apply (no seat reserved), so Bot 1 (Qodo) + CI carry them like any PR before its trigger fires (Greptile does not review bot-authored PRs, so its leg is exempt). Assign a seat only if the CODEOWNER wants CodeRabbit reviews on bot PRs. See `docs/agent/bot-reviews.md`.
 7. **Weekly Dependabot batch** — run `python tools/dependabot_batch.py prepare --create-pr` locally (authenticated as you, so the batch PR is human-authored) to land all open bumps in one gated PR; once it merges, review the merged batch diff first, then `python tools/dependabot_batch.py close --batch-pr <n> --apply` closes the originals and deletes their branches (`close` trusts the merged commits, not the PR body: it refuses to close unless the body's supersedes marker matches the commit-bound pairs frozen in the merged batch commits). The tool is intentionally local, not a workflow: a `GITHUB_TOKEN` PR is `github-actions[bot]`, which no Bot-2 seat covers. See `tools/dependabot_batch.py`.
 
 Qodo config: optional repo-level Qodo/PR-Agent config may live at `.pr_agent.toml` or `.qodo/pr-agent.toml`; this repo ships none. If added, keep it to a one-line pointer here and in `AGENTS.md`. See `docs/agent/bot-reviews.md`.
