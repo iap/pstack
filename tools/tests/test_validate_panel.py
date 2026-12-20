@@ -55,13 +55,14 @@ def test_missing_config_with_asset_present_fails(tmp_path):
     assert rep.failed
 
 
-def test_missing_asset_is_a_note_not_a_failure(tmp_path):
-    # Repo-root run only: a missing asset is a local incompleteness, noted.
+def test_missing_asset_fails_at_repo_root_too(tmp_path):
+    # The asset is tracked source: absence means an incomplete checkout, so
+    # the comparison never silently becomes a note.
     rep = validate.Report()
     validate.check_model_panel(validate.REPO_ROOT, rep, asset=tmp_path / "absent-panel.json")
 
-    assert not rep.failed
-    assert rep.notes
+    assert rep.failed
+    assert any("Stage-D" in m and "model panel" in m for m in rep.failed)
 
 
 def test_missing_asset_for_non_repo_package_fails(tmp_path):
