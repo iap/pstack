@@ -109,4 +109,4 @@ Every dynamic resolver needs tests for a `master` default, a `main` default, and
 missing or undiscoverable default. See `tools/tests/test_worktree_audit.py` and
 `tools/tests/test_check_plan.py`. The narrow gate in `tools/check_docs.py` rejects
 literal trunk refs in shipped playbooks. Do not add a blanket model or path regex:
-it would flag intentional examples in `docs/EVALS.md` and other docs.
+it would flag intentional examples in the eval docs and other docs.
