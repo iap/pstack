@@ -267,11 +267,16 @@ def main(argv: list[str] | None = None) -> int:
         staged = workdir / "staged"
         staged.mkdir()
         stage_tree(package, staged, source_tree=args.source_tree)
-        source_hashes = {
-            str(p.relative_to(staged)).replace("\\", "/"): sha256(p)
-            for p in staged.rglob("*")
-            if p.is_file()
-        }
+        try:
+            source_hashes = {
+                str(p.relative_to(staged)).replace("\\", "/"): sha256(p)
+                for p in staged.rglob("*")
+                if p.is_file()
+            }
+        except OSError as exc:
+            # The documented contract: 2 is a tool error, never a verdict.
+            print(f"error: cannot read staged content: {exc}", file=sys.stderr)
+            return 2
 
         clone = clone_like_consumer(staged, workdir)
 

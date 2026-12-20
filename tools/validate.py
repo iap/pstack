@@ -886,15 +886,12 @@ def check_model_panel(pkg: Path, rep: Report, asset: Path | None = None) -> None
     if asset is None:
         asset = SCRIPT_DIR / "assets" / "model-panel.json"
     if not asset.is_file():
-        # A missing panel means no comparison happened. For an explicit
-        # --package tree that is not the repo root that must fail loud, not
-        # note-only; the repo-root run keeps the note (its asset is present
-        # in a complete checkout, and absence there is a local incompleteness).
-        if pkg.resolve() != REPO_ROOT:
-            rep.fail(f"Stage-D: repo model panel asset missing ({asset}); "
-                     "shipped config not compared for non-repo package")
-        else:
-            rep.note("no repo-owned model panel asset present; shipped config not compared")
+        # A tracked asset that is absent means the checkout is incomplete, so
+        # the comparison cannot happen: fail instead of noting it away.
+        rep.fail(
+            f"Stage-D: repo model panel asset missing ({asset}); "
+            "shipped config not compared"
+        )
         return
     cfg = pkg / "config" / "models.json"
     if not cfg.is_file():

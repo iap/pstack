@@ -87,6 +87,19 @@ def test_clean_tree_passes(tmp_path, monkeypatch):
     assert _run(pkg, attrs, monkeypatch) == 0
 
 
+def test_unreadable_staged_content_is_a_tool_error(tmp_path, monkeypatch):
+    # A read failure is exit 2 (tool error), never exit 1 (a verdict).
+    attrs = tmp_path / "attrs"
+    attrs.write_text("* text=auto eol=lf\n*.png binary\n", encoding="utf-8", newline="")
+    pkg = _package(tmp_path, None)
+
+    def unreadable(_path):
+        raise OSError("unreadable")
+
+    monkeypatch.setattr(checker, "sha256", unreadable)
+    assert _run(pkg, attrs, monkeypatch) == 2
+
+
 def test_checker_reports_crlf_when_the_rule_does_not_pin_lf(tmp_path, monkeypatch, capsys):
     """The pre-fix state must be reported as CRLF, on every host.
 

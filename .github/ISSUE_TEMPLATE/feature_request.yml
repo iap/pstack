@@ -1,5 +1,5 @@
 name: Feature or improvement
-description: Suggest an improvement to the plugin, a skill, or the port pipeline
+description: Suggest an improvement to the plugin, a skill, or its tooling
 labels: ["enhancement"]
 body:
   - type: markdown
@@ -15,7 +15,7 @@ body:
         - a skill's content or behavior
         - model / config (see docs/MODELS.md)
         - delegation / subagents
-        - porting / upstream sync
+        - upstream sync
         - documentation
         - other
     validations:
