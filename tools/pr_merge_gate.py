@@ -645,6 +645,8 @@ def evaluate(
     ledger_required: bool = True,
     pr_state: str | None = None,
     is_draft: bool = False,
+    merge_state: str | None = None,
+    review_decision: str | None = None,
 ) -> list[str]:
     """Return the blocking problems; empty means the machine-checkable gate is clean.
 
@@ -655,6 +657,30 @@ def evaluate(
     forever, and a later SKIPPED still supersedes an earlier SUCCESS.
     """
     problems: list[str] = []
+    if review_decision and review_decision.upper() == "CHANGES_REQUESTED":
+        problems.append(
+            "a review requests changes - address it or dismiss that specific stale "
+            "review (docs/agent/bot-reviews.md, Stale blocking reviews)"
+        )
+    state = (merge_state or "").upper()
+    if state == "BLOCKED":
+        problems.append(
+            "GitHub reports the merge as BLOCKED (stale change request, required "
+            "approval for unattributed changes, or a required check) - review "
+            "content alone is not merge eligibility"
+        )
+    elif state == "DIRTY":
+        problems.append("the branch conflicts with its base - update it first")
+    elif state == "BEHIND":
+        problems.append(
+            "the branch is behind its base and this repo requires up-to-date "
+            "branches - update it (merge the base in, never rebase)"
+        )
+    elif state == "UNSTABLE":
+        problems.append(
+            "GitHub reports a non-passing check (UNSTABLE) - diagnose the failed "
+            "check and rerun the gate"
+        )
     if pr_state is not None and pr_state.upper() != "OPEN":
         # A merged or closed PR is not a merge candidate; a mistyped number
         # must not look green.
@@ -909,6 +935,22 @@ def _check_runs_url(repo: str, sha: str) -> str:
     return f"repos/{repo}/commits/{sha}/check-runs?per_page=100&filter=all"
 
 
+def _eligibility(snapshot: dict, head: str) -> tuple[str | None, str | None]:
+    """Merge-button facts from a live snapshot, bound to the evaluated head.
+
+    GitHub recomputes them asynchronously (UNKNOWN is common right after a
+    push), so callers treat only BLOCKED/DIRTY/BEHIND as problems.
+    """
+    live = str(snapshot.get("headRefOid") or "")
+    if live and live != head:
+        raise RuntimeError(
+            f"head moved during evaluation ({head[:8]} -> {live[:8]}); rerun the gate"
+        )
+    merge_state = str(snapshot.get("mergeStateStatus") or "") or None
+    review_decision = str(snapshot.get("reviewDecision") or "") or None
+    return merge_state, review_decision
+
+
 def _pr_association(entry: dict, pr: int) -> bool | None:
     """Whether the check run is tied to this pull request.
 
@@ -933,11 +975,11 @@ def fetch(
     pr: int, repo: str
 ) -> tuple[
     list[dict], str, int, str | None, str | None, str | None, bool, bool, str, bool,
-    bool, int, int, bool,
+    str | None, str | None, bool, int, int, bool,
 ]:
     """Read the head's check runs and the PR body through `gh`."""
     view = subprocess.run(
-        ["gh", "pr", "view", str(pr), "--repo", repo, "--json", "headRefOid,body"],
+        ["gh", "pr", "view", str(pr), "--repo", repo, "--json", "headRefOid,body,mergeStateStatus,reviewDecision"],
         capture_output=True,
         text=True,
         encoding="utf-8",
@@ -1049,6 +1091,17 @@ def fetch(
     if not ledger_required:
         ledger_head = None
 
+    # Merge-button facts are read from a final live snapshot, never from the
+    # first read: a reviewer can request changes, or GitHub can block the
+    # merge, while the other reads are in flight without the head moving.
+    live = gh_json(
+        [
+            "gh", "pr", "view", str(pr), "--repo", repo,
+            "--json", "headRefOid,mergeStateStatus,reviewDecision",
+        ]
+    )
+    merge_state, review_decision = _eligibility(live if isinstance(live, dict) else {}, sha)
+
     # The one standing CodeRabbit trigger is counted from whole-comment
     # requests; bot-quoted copies and a rate-limited retry do not count twice.
     author_obj = pull.get("user")
@@ -1067,6 +1120,8 @@ def fetch(
         ledger_required,
         pr_state,
         is_draft,
+        merge_state,
+        review_decision,
         greptile_no_review,
         cr_triggers,
         cr_attempts,
@@ -1144,6 +1199,8 @@ def main(argv: list[str] | None = None) -> int:
             ledger_required = False
             pr_state = None
             is_draft = False
+            merge_state = None
+            review_decision = None
         else:
             (
                 runs,
@@ -1156,6 +1213,8 @@ def main(argv: list[str] | None = None) -> int:
                 ledger_required,
                 pr_state,
                 is_draft,
+                merge_state,
+                review_decision,
                 greptile_no_review,
                 cr_triggers,
                 cr_attempts,
@@ -1190,6 +1249,8 @@ def main(argv: list[str] | None = None) -> int:
         ledger_required=ledger_required,
         pr_state=pr_state,
         is_draft=is_draft,
+        merge_state=merge_state,
+        review_decision=review_decision,
     )
     if offline and not args.allow_incomplete:
         problems.append(
