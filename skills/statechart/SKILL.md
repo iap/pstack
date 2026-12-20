@@ -24,7 +24,7 @@ Work in a scratch folder outside the repo, write a TLA+ spec and its config, and
 <skill dir>/scripts/statechart SPEC.tla [--config FILE] [--view FILE] [--out DIR]
 ```
 
-The first TLA+ run installs TLC and Java with mise and needs network access. `--tactics` applies only to `.lean` files and exits 2 on `.tla` inputs.
+The first TLA+ run installs TLC and Java (`java@temurin-25`) with mise and needs network access, so mise must be on `PATH` (https://mise.jdx.dev). Without mise (native Windows included), set `TLA2TOOLS` to the path of `tla2tools.jar` and `JAVA` to a Java 11 or later binary instead. `--tactics` applies only to `.lean` files and exits 2 on `.tla` inputs.
 
 ### Lean 4 proofs
 

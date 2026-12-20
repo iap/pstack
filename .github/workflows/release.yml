@@ -26,10 +26,12 @@ on:
         required: true
         type: string
 
+# Least privilege: the build job only reads. The publish job below elevates
+# to `contents: write`, because creating the release is the only write action.
 permissions:
-  contents: write
+  contents: read
   # The release gate lists workflow runs for the tagged commit; the Actions
-  # runs API needs this read scope (not implied by contents: write).
+  # runs API needs this read scope.
   actions: read
 
 # Two dispatches for the same tag would race on the same `gh release create`
@@ -46,6 +48,8 @@ jobs:
   build:
     runs-on: ubuntu-latest
     timeout-minutes: 15
+    outputs:
+      tag_obj_sha: ${{ steps.tag_gate.outputs.tag_obj_sha }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
@@ -65,6 +69,7 @@ jobs:
 # before any tag-controlled code executes; the workspace then switches
 # to exactly that commit for building and publishing.
       - name: "Release gate: verify tag from master (OpenPGP)"
+        id: tag_gate
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
@@ -92,10 +97,10 @@ jobs:
             echo "::error::signed tag name '$signed_name' does not match dispatched tag '$TAG'; refusing to verify" >&2
             exit 1
           fi
-          # Pin the exact tag object for the whole run; the "Confirm the tag
-          # object did not move" step before publishing re-checks it.
-          echo "TAG_OBJ_SHA=$tag_obj" >> "$GITHUB_ENV"
+          # Pin the exact tag object for the whole run; the publish job
+          # re-checks it against the remote before creating the release.
           echo "PEELED_SHA=$peeled" >> "$GITHUB_ENV"
+          echo "tag_obj_sha=$tag_obj" >> "$GITHUB_OUTPUT"
           # Only commits reachable from master may be released, checked
           # before any tag-controlled code executes.
           if ! git merge-base --is-ancestor "$peeled" origin/master; then
@@ -274,16 +279,43 @@ jobs:
         env:
           TAG_NAME: ${{ inputs.tag }}
 
+      # The publish job runs from a fresh workspace: hand it the exact bytes
+      # verified here, never a rebuild.
+      - name: Upload release assets
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: release-assets
+          path: |
+            pstack-${{ inputs.tag }}.zip
+            SHA256SUMS
+            RELEASE_NOTES.md
+          retention-days: 1
+
+  # The only job with write access: it publishes the verified artifact.
+  publish:
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    steps:
+      - name: Download release assets
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: release-assets
+
       - name: Confirm the tag object did not move before publishing
         shell: bash
         env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
           TAG_NAME: ${{ inputs.tag }}
+          TAG_OBJ_SHA: ${{ needs.build.outputs.tag_obj_sha }}
         run: |
           set -euo pipefail
-          git fetch origin "refs/tags/$TAG_NAME"
-          # FETCH_HEAD is what the remote currently advertises for the tag
-          # name (the local tag ref is never clobbered without --force).
-          current="$(git rev-parse FETCH_HEAD)"
+          # The ref is what the remote currently advertises for the tag name;
+          # an annotated tag ref points at the tag object verified in build.
+          current="$(gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$TAG_NAME" --jq .object.sha)"
           if [ "$current" != "$TAG_OBJ_SHA" ]; then
             echo "::error::tag $TAG_NAME moved during the run (was $TAG_OBJ_SHA, now $current); refusing to publish" >&2
             exit 1
@@ -293,6 +325,7 @@ jobs:
       - name: Create GitHub Release
         env:
           GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
           TAG_NAME: ${{ inputs.tag }}
         run: |
           gh release create "$TAG_NAME" \
