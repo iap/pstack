@@ -38,12 +38,14 @@ BODY_CLEAN = """# Pull request
 
 ## Bot review (gate)
 - [x] Qodo [bot] findings triaged (fixed or answered with evidence) on this head
+- [x] Greptile findings triaged (fixed or answered with evidence) on this head
 - [x] CodeRabbit feedback triaged when a review ran (owner-optional)
 - [x] All Bot 1 + Bot 2 review threads resolved
 - [x] Round ledger comment updated
 """
 
 CR_CLEAN = run("CodeRabbit", "success")
+GREPTILE_OK = run("Greptile Review", "success", app="greptile-apps")
 BUILD_OK = run("build (ubuntu-latest)", "success", app="github-actions")
 QODO_OK = run("Qodo Merge", "success", app="qodo-ai")
 
@@ -358,7 +360,8 @@ def test_verdict_present_uses_the_newest_run():
 def test_empty_check_runs_block_a_known_head():
     head = "a" * 40
     problems = gate.evaluate(
-        [], BODY_CLEAN, head_sha=head, ledger_head=head, qodo_commit=head
+        [], BODY_CLEAN, head_sha=head, ledger_head=head, qodo_commit=head,
+        greptile_no_review=True,
     )
     assert any("no check runs on this head" in p for p in problems)
 
@@ -409,14 +412,14 @@ def test_unresolved_threads_block_when_reported():
 def test_ledger_head_mismatch_blocks_and_match_passes():
     head = "a" * 40
     assert gate.evaluate(
-        [CR_CLEAN], BODY_CLEAN, ledger_head=head, head_sha=head, qodo_commit=head
+        [CR_CLEAN, GREPTILE_OK], BODY_CLEAN, ledger_head=head, head_sha=head, qodo_commit=head
     ) == []
     problems = gate.evaluate(
-        [CR_CLEAN], BODY_CLEAN, ledger_head="b" * 40, head_sha=head
+        [CR_CLEAN, GREPTILE_OK], BODY_CLEAN, ledger_head="b" * 40, head_sha=head
     )
     assert any("round-ledger head" in p for p in problems)
     problems = gate.evaluate(
-        [CR_CLEAN], BODY_CLEAN, ledger_head=None, head_sha=head
+        [CR_CLEAN, GREPTILE_OK], BODY_CLEAN, ledger_head=None, head_sha=head
     )
     assert any("no round-ledger comment" in p for p in problems)
 
@@ -424,12 +427,12 @@ def test_ledger_head_mismatch_blocks_and_match_passes():
 def test_qodo_review_must_be_on_the_head():
     head = "a" * 40
     problems = gate.evaluate(
-        [CR_CLEAN], BODY_CLEAN, head_sha=head,
+        [CR_CLEAN, GREPTILE_OK], BODY_CLEAN, head_sha=head,
         qodo_commit="b" * 40,
     )
     assert any("Qodo review is on" in p for p in problems)
     assert gate.evaluate(
-        [CR_CLEAN], BODY_CLEAN, head_sha=head, ledger_head=head,
+        [CR_CLEAN, GREPTILE_OK], BODY_CLEAN, head_sha=head, ledger_head=head,
         qodo_commit="b" * 40, qodo_no_review=True,
     ) == []
 
@@ -441,10 +444,10 @@ def test_ledger_no_qodo_is_head_specific_and_manual_only():
         f"- head: `{head}`\n- Qodo: no review on " + head + "\n<!-- round-ledger:auto:end -->\n"
         "<!-- round-ledger:manual -->\n- Qodo: no review on " + head + "\n"
     )
-    assert gate._ledger_no_qodo(head, [_ledger_comment(body)])
-    assert not gate._ledger_no_qodo("b" * 40, [_ledger_comment(body)])
+    assert gate._ledger_no_review("Qodo", head, [_ledger_comment(body)])
+    assert not gate._ledger_no_review("Qodo", "b" * 40, [_ledger_comment(body)])
     auto_only = body.replace("<!-- round-ledger:manual -->\n", "")
-    assert not gate._ledger_no_qodo(head, [_ledger_comment(auto_only)])
+    assert not gate._ledger_no_review("Qodo", head, [_ledger_comment(auto_only)])
 
 
 def _ledger_body(head, manual):
@@ -461,30 +464,31 @@ def test_ledger_waiver_must_be_a_standalone_line():
         f"- triage row: an earlier note said Qodo: no review on {head}\n",
         f"> Qodo: no review on {head}\n",
         f"    - Qodo: no review on {head}\n",
+        f"    Qodo: no review on {head}\n",
         f"```\n- Qodo: no review on {head}\n```\n",
         f"- Qodo: no review on\n  {head}\n",
     ):
-        assert not gate._ledger_no_qodo(head, [_ledger_comment(_ledger_body(head, manual))])
-    assert gate._ledger_no_qodo(head, [_ledger_comment(_ledger_body(head, f"- Qodo: no review on {head}\n"))])
+        assert not gate._ledger_no_review("Qodo", head, [_ledger_comment(_ledger_body(head, manual))])
+    assert gate._ledger_no_review("Qodo", head, [_ledger_comment(_ledger_body(head, f"- Qodo: no review on {head}\n"))])
 
 
 def test_ledger_waiver_comes_from_the_comment_that_names_the_head():
     a, b = "a" * 40, "b" * 40
     selected = _ledger_comment(_ledger_body(a, ""))
     stale_duplicate = _ledger_comment(_ledger_body(b, f"- Qodo: no review on {a}\n"))
-    assert not gate._ledger_no_qodo(a, [selected, stale_duplicate])
+    assert not gate._ledger_no_review("Qodo", a, [selected, stale_duplicate])
 
 
 def test_fork_pr_ignores_ledger_but_checks_qodo_head():
     head = "a" * 40
     # Ledger mismatch is not checked for forks ...
     assert gate.evaluate(
-        [CR_CLEAN], BODY_CLEAN, head_sha=head, ledger_required=False,
+        [CR_CLEAN, GREPTILE_OK], BODY_CLEAN, head_sha=head, ledger_required=False,
         ledger_head="b" * 40, qodo_commit=head,
     ) == []
     # ... but Qodo coverage of the current head still is.
     problems = gate.evaluate(
-        [CR_CLEAN], BODY_CLEAN, head_sha=head, ledger_required=False,
+        [CR_CLEAN, GREPTILE_OK], BODY_CLEAN, head_sha=head, ledger_required=False,
         qodo_commit="b" * 40,
     )
     assert any("Qodo review is on" in p for p in problems)
@@ -715,12 +719,13 @@ def test_reviewed_head_uses_footer_not_first_link():
 def test_absent_qodo_coverage_blocks_without_waiver():
     head = "a" * 40
     problems = gate.evaluate(
-        [CR_CLEAN], BODY_CLEAN, head_sha=head, ledger_head=head,
+        [CR_CLEAN, GREPTILE_OK], BODY_CLEAN, head_sha=head, ledger_head=head,
     )
     assert any("Qodo review is on none" in p for p in problems)
     # A head-specific waiver (ledger timeout or fork override) passes.
     assert gate.evaluate(
-        [CR_CLEAN], BODY_CLEAN, head_sha=head, ledger_head=head, qodo_no_review=True,
+        [CR_CLEAN, GREPTILE_OK], BODY_CLEAN, head_sha=head, ledger_head=head,
+        qodo_no_review=True,
     ) == []
 
 
@@ -905,3 +910,354 @@ def test_ledger_evaluator_rejects_malformed_pages(tmp_path):
             check=False,
         )
         assert proc.returncode != 0, payload
+
+
+def test_greptile_coverage_blocks_without_waiver():
+    head = "a" * 40
+    problems = gate.evaluate(
+        [CR_CLEAN], BODY_CLEAN, head_sha=head, ledger_head=head, qodo_commit=head,
+    )
+    assert any("Greptile Review" in p for p in problems)
+    assert gate.evaluate(
+        [CR_CLEAN, GREPTILE_OK], BODY_CLEAN, head_sha=head, ledger_head=head,
+        qodo_commit=head,
+    ) == []
+
+
+def test_greptile_waiver_is_provider_specific():
+    head = "a" * 40
+    comments = [_ledger_comment(_ledger_body(head, f"- Greptile: no review on {head}\n"))]
+    assert gate._ledger_no_review("Greptile", head, comments)
+    assert not gate._ledger_no_review("Qodo", head, comments)
+    assert gate.evaluate(
+        [CR_CLEAN], BODY_CLEAN, head_sha=head, ledger_head=head,
+        qodo_commit=head, greptile_no_review=True,
+    ) == []
+
+
+def test_greptile_check_must_come_from_its_app():
+    forged = run("Greptile Review", "success", app="github-actions")
+    problems = gate.evaluate([CR_CLEAN, forged], BODY_CLEAN)
+    assert any("not 'greptile-apps'" in p for p in problems)
+
+
+def test_more_than_one_coderabbit_trigger_blocks():
+    head = "a" * 40
+    problems = gate.evaluate(
+        [CR_CLEAN, GREPTILE_OK], BODY_CLEAN, head_sha=head, ledger_head=head,
+        qodo_commit=head, cr_triggers=2,
+    )
+    assert any("CodeRabbit requested 2 times" in p for p in problems)
+    assert gate.evaluate(
+        [CR_CLEAN, GREPTILE_OK], BODY_CLEAN, head_sha=head, ledger_head=head,
+        qodo_commit=head, cr_triggers=1,
+    ) == []
+
+
+def test_bot_authored_pr_exempts_greptile_coverage():
+    # Greptile does not review bot-authored PRs (no run on dependabot PRs);
+    # Qodo still covers them.
+    head = "a" * 40
+    assert gate.evaluate(
+        [CR_CLEAN], BODY_CLEAN, head_sha=head, ledger_head=head,
+        qodo_commit=head, bot_authored=True,
+    ) == []
+
+
+def test_trigger_count_reads_whole_comment_requests_only():
+    def comment(login, body, created, cid):
+        return {"id": cid, "user": {"login": login}, "body": body, "created_at": created}
+
+    quoted = comment("iap", "The command is `@coderabbitai review` - see docs.", "2026-01-01", 1)
+    fenced = comment("iap", "```\n@coderabbitai review\n```", "2026-01-02", 2)
+    bot_copy = comment("coderabbitai[bot]", "@coderabbitai review", "2026-01-03", 3)
+    real = comment("iap", "@coderabbitai review\n", "2026-01-04", 4)
+    assert gate._trigger_state([quoted, fenced, bot_copy, real]) == (1, 1)
+
+
+def test_trigger_count_counts_two_human_requests_and_discounts_rate_limit():
+    def comment(login, body, created, cid):
+        return {"id": cid, "user": {"login": login}, "body": body, "created_at": created}
+
+    first = comment("iap", "@coderabbitai review", "2026-01-01", 1)
+    second = comment("other-maintainer", "@coderabbitai review", "2026-01-02", 2)
+    assert gate._trigger_state([first, second]) == (2, 2)
+
+    limit = comment(
+        "coderabbitai[bot]",
+        "## Review limit reached\nNext included review available in 60 minutes",
+        "2026-01-01T12:00",
+        3,
+    )
+    retry = comment("iap", "@coderabbitai review", "2026-01-02", 4)
+    assert gate._trigger_state([first, limit, retry]) == (2, 1)
+
+    lookalike = comment("coderabbit-helper", "rate limit reached", "2026-01-01T12:00", 5)
+    assert gate._trigger_state([first, lookalike, retry]) == (2, 2)
+
+
+def test_three_coderabbit_attempts_block_even_when_rate_limited():
+    head = "a" * 40
+    problems = gate.evaluate(
+        [CR_CLEAN, GREPTILE_OK], BODY_CLEAN, head_sha=head, ledger_head=head,
+        qodo_commit=head, cr_triggers=1, cr_attempts=3,
+    )
+    assert any("one trigger plus at most one retry" in p for p in problems)
+
+
+def test_trigger_state_counts_every_attempt_beyond_the_retry():
+    def comment(login, body, created, cid):
+        return {"id": cid, "user": {"login": login}, "body": body, "created_at": created}
+
+    first = comment("iap", "@coderabbitai review", "2026-01-01", 1)
+    limit = comment(
+        "coderabbitai[bot]",
+        "## Review limit reached\nNext included review available in 60 minutes",
+        "2026-01-02",
+        2,
+    )
+    retry = comment("iap", "@coderabbitai review", "2026-01-03", 3)
+    limit_again = comment(
+        "coderabbitai[bot]",
+        "## Review limit reached\nNext included review available in 60 minutes",
+        "2026-01-04",
+        4,
+    )
+    third = comment("iap", "@coderabbitai review", "2026-01-05", 5)
+    # Two rate-limited attempts still count as attempts: a third command is
+    # never allowed, even though only one review was spent.
+    assert gate._trigger_state([first, limit, retry, limit_again, third]) == (3, 1)
+
+
+def test_trigger_state_does_not_discount_across_a_human_probe():
+    def comment(login, body, created, cid):
+        return {"id": cid, "user": {"login": login}, "body": body, "created_at": created}
+
+    first = comment("iap", "@coderabbitai review", "2026-01-01", 1)
+    probe = comment("iap", "@coderabbitai rate limit", "2026-01-02", 2)
+    quota = comment(
+        "coderabbitai[bot]", "Review limit reached: 0 remaining", "2026-01-03", 3
+    )
+    second = comment("iap", "@coderabbitai review", "2026-01-04", 4)
+    # The quota reply follows the probe, not the first request: it proves
+    # nothing about that request, so both requests stay spent.
+    assert gate._trigger_state([first, probe, quota, second]) == (2, 2)
+
+    ack = comment("coderabbitai[bot]", "Review in progress", "2026-01-05", 5)
+    retry = comment("iap", "@coderabbitai review", "2026-01-06", 6)
+    # Bot chatter does not break attribution: the notice still precedes the
+    # next human command.
+    assert gate._trigger_state([first, ack, quota, retry]) == (2, 1)
+
+
+def test_trigger_state_ignores_rate_limit_prose_in_a_review_summary():
+    def comment(login, body, created, cid):
+        return {"id": cid, "user": {"login": login}, "body": body, "created_at": created}
+
+    trigger = comment("iap", "@coderabbitai review", "2026-01-01", 1)
+    notice = "Review limit reached; next included review available in 60 minutes."
+    summary = comment(
+        "coderabbitai[bot]",
+        "<!-- This is an auto-generated comment: summarize by coderabbit.ai -->\n" + notice,
+        "2026-01-02",
+        2,
+    )
+    # A review summary that talks about rate limits is not a quota rejection.
+    assert gate._trigger_state([trigger, summary]) == (1, 1)
+    # The same reply without the summary marker does count as a notice, so the
+    # assertion above binds to the marker guard.
+    reply = comment("coderabbitai[bot]", notice, "2026-01-02", 3)
+    assert gate._trigger_state([trigger, reply]) == (1, 0)
+
+    retry = comment("iap", "@coderabbitai review", "2026-01-03", 4)
+    assert gate._trigger_state([trigger, summary, retry]) == (2, 2)
+
+
+def test_unclosed_html_comment_hides_the_rest_of_the_body():
+    labels = (
+        "Qodo [bot] findings triaged",
+        "Greptile findings triaged",
+        "CodeRabbit feedback triaged",
+        "All Bot 1 + Bot 2 review threads resolved",
+        "Round ledger comment updated",
+    )
+    unchecked = "\n".join(f"- [ ] {label}" for label in labels)
+    checked = unchecked.replace("[ ]", "[x]")
+    body = (
+        f"## Bot review (gate)\n{unchecked}\n\n"
+        f"<!-- old revision kept for reference\n## Bot review (gate)\n{checked}"
+    )
+    # GitHub renders everything after the unterminated comment as hidden, so
+    # the checked copy must not satisfy the attestation.
+    assert gate.bot_section(body) == ([], list(labels))
+
+
+def test_unclosed_comment_inside_a_fence_stays_visible():
+    head = "a" * 40
+    fenced = "```\n<!-- example opener\n```\n"
+    labels = (
+        "Qodo [bot] findings triaged",
+        "Greptile findings triaged",
+        "CodeRabbit feedback triaged",
+        "All Bot 1 + Bot 2 review threads resolved",
+        "Round ledger comment updated",
+    )
+    checked = "\n".join(f"- [x] {label}" for label in labels)
+    assert gate.bot_section(f"{fenced}## Bot review (gate)\n{checked}\n") == (
+        list(labels),
+        [],
+    )
+
+    ledger = _ledger_body(head, f"{fenced}- Qodo: no review on {head}\n")
+    assert gate._ledger_no_review("Qodo", head, [_ledger_comment(ledger)])
+
+    trigger = {
+        "id": 1,
+        "user": {"login": "iap"},
+        "body": f"{fenced}@coderabbitai review",
+        "created_at": "2026-01-01",
+    }
+    assert gate._trigger_state([trigger]) == (1, 1)
+
+
+def test_list_nested_fence_and_inline_code_keep_visible_text():
+    labels = (
+        "Qodo [bot] findings triaged",
+        "Greptile findings triaged",
+        "CodeRabbit feedback triaged",
+        "All Bot 1 + Bot 2 review threads resolved",
+        "Round ledger comment updated",
+    )
+    checked = "\n".join(f"- [x] {label}" for label in labels)
+
+    # A fence nested in a list item is real code even at four spaces.
+    body = (
+        "- example\n\n    ```\n    <!-- nested example\n    ```\n\n"
+        "## Bot review (gate)\n" + checked
+    )
+    assert gate.bot_section(body) == (list(labels), [])
+
+    # An opener inside an inline code span is literal, not a comment.
+    inline = (
+        "The parser truncates at an unclosed `<!--` in a body.\n"
+        "## Bot review (gate)\n" + checked
+    )
+    assert gate.bot_section(inline) == (list(labels), [])
+
+
+def test_invalid_fence_info_stray_backtick_and_stale_list_do_not_hide_boxes():
+    labels = (
+        "Qodo [bot] findings triaged",
+        "Greptile findings triaged",
+        "CodeRabbit feedback triaged",
+        "All Bot 1 + Bot 2 review threads resolved",
+        "Round ledger comment updated",
+    )
+    checked = "\n".join(f"- [x] {label}" for label in labels)
+    section = "## Bot review (gate)\n" + checked
+
+    # A backtick fence's info string may not contain a backtick: not a fence.
+    invalid = "``` foo`bar\n<!-- hidden\n````\n" + section
+    assert gate.bot_section(invalid) is None
+
+    # An unmatched backtick is literal, so the opener after it is a comment.
+    stray = "Example: `<!-- hidden\n" + section
+    assert gate.bot_section(stray) is None
+
+    # An unindented heading ends the list, so the indented fence is code.
+    stale = "- example\n# Done\n\n    ```\n<!-- hidden\n    ```\n" + section
+    assert gate.bot_section(stale) is None
+
+
+def test_list_paragraph_continuation_keeps_the_nested_fence():
+    labels = (
+        "Qodo [bot] findings triaged",
+        "Greptile findings triaged",
+        "CodeRabbit feedback triaged",
+        "All Bot 1 + Bot 2 review threads resolved",
+        "Round ledger comment updated",
+    )
+    checked = "\n".join(f"- [x] {label}" for label in labels)
+    # A lazy continuation line does not end the list item, so the four-space
+    # fence below is still list content and the comment opener is literal.
+    body = (
+        "- Example\n<em>continued</em>\n\n"
+        "    ```html\n    <!-- literal example\n    ```\n\n"
+        "## Bot review (gate)\n" + checked
+    )
+    assert gate.bot_section(body) == (list(labels), [])
+
+
+def test_horizontal_rule_and_uppercase_html_end_the_list():
+    head = "a" * 40
+    hidden = "    ```\n<!-- hidden\n    ```\n\n"
+    section = "## Bot review (gate)\n- [x] Qodo [bot] findings triaged\n"
+    for opener in ("***", "<DIV></DIV>", "- - -"):
+        body = f"- Example\n{opener}\n\n{hidden}{section}"
+        assert gate.bot_section(body) is None, opener
+        ledger = _ledger_body(
+            head, f"- Example\n{opener}\n\n{hidden}- Qodo: no review on {head}\n"
+        )
+        assert not gate._ledger_no_review("Qodo", head, [_ledger_comment(ledger)]), opener
+
+
+def test_thematic_break_variants():
+    head = "a" * 40
+    labels = (
+        "Qodo [bot] findings triaged",
+        "Greptile findings triaged",
+        "CodeRabbit feedback triaged",
+        "All Bot 1 + Bot 2 review threads resolved",
+        "Round ledger comment updated",
+    )
+    checked = "\n".join(f"- [x] {label}" for label in labels)
+    # Mixed markers are paragraph text and an indented rule is list content:
+    # both keep the list open, so the nested fence stays code.
+    for rule in ("*-*", "  ***"):
+        body = (
+            f"- Example\n{rule}\n\n    ```html\n    <!-- literal example\n    ```\n\n"
+            "## Bot review (gate)\n" + checked
+        )
+        assert gate.bot_section(body) == (list(labels), []), rule
+        ledger = _ledger_body(
+            head,
+            f"- Example\n{rule}\n\n    ```\n    <!-- literal example\n    ```\n"
+            f"- Qodo: no review on {head}\n",
+        )
+        assert gate._ledger_no_review("Qodo", head, [_ledger_comment(ledger)]), rule
+
+
+def test_four_space_fence_does_not_keep_a_comment_open():
+    head = "a" * 40
+    # GitHub renders a 4-space-indented fence as an indented code block, so the
+    # following comment opener is real and hides the rest of the body.
+    body = (
+        "    ```\n<!-- hidden\n    ```\n\n"
+        "## Bot review (gate)\n- [x] Qodo [bot] findings triaged\n"
+    )
+    assert gate.bot_section(body) is None
+
+    ledger = _ledger_body(
+        head, f"    ```\n<!-- hidden\n    ```\n- Qodo: no review on {head}\n"
+    )
+    assert not gate._ledger_no_review("Qodo", head, [_ledger_comment(ledger)])
+
+
+def test_ledger_waiver_inside_html_comment_is_ignored():
+    head = "a" * 40
+    ledger = _ledger_body(head, f"<!--\n- Qodo: no review on {head}\n-->\n")
+    comments = [_ledger_comment(ledger)]
+    assert not gate._ledger_no_review("Qodo", head, comments)
+
+
+def test_greptile_coverage_requires_the_review_check_name():
+    other = run("Greptile Something Else", "success", app="greptile-apps")
+    assert not gate._greptile_coverage([other])
+    assert gate._greptile_coverage([GREPTILE_OK])
+
+
+def test_fork_overrides_are_rejected_for_same_repo_prs():
+    assert gate._override_problem(True, qodo=True, greptile=False)
+    assert gate._override_problem(True, qodo=False, greptile=True)
+    assert gate._override_problem(True, qodo=False, greptile=False) is None
+    assert gate._override_problem(False, qodo=True, greptile=True) is None

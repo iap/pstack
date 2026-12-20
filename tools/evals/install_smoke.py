@@ -280,33 +280,6 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     return ap.parse_args(argv)
 
 
-def seed_fixture_config(home: Path) -> Path:
-    """Seed the throwaway home config for the lifecycle fixture.
-
-    Current hermes defaults scan-on-install ON and hard-blocks this
-    community-source package in a bare home (#399), which would stop the
-    lifecycle at step 1 before it can cover anything. The fixture therefore
-    disables install scanning in the throwaway home only; main() prints a
-    loud warning, and this must not be read as fresh-default installability.
-    """
-    config = home / "config.yaml"
-    config.write_text("plugins:\n  scan_on_install: false\n", encoding="utf-8")
-    return config
-
-
-CANONICAL_IDENTIFIER = "iap/pstack-hermes"
-
-
-def scan_fixture_applies(identifier: str) -> bool:
-    """Only the canonical pstack source gets the scan-disabled fixture.
-
-    Custom identifiers (forks, other repos, URLs) keep Hermes' default
-    install scanning: a throwaway home isolates configuration, it does not
-    sandbox plugin execution (#399 follow-up).
-    """
-    return identifier == CANONICAL_IDENTIFIER
-
-
 def main(argv: list[str] | None = None) -> int:
     args = parse_args(argv)
 
@@ -329,24 +302,6 @@ def main(argv: list[str] | None = None) -> int:
     except OSError:
         cleanup(tmp)
         raise
-    scan_fixture = scan_fixture_applies(args.identifier)
-    if scan_fixture:
-        try:
-            seed_fixture_config(home)
-        except OSError as exc:
-            print(
-                f"install-smoke: cannot seed fixture config "
-                f"{home / 'config.yaml'}: {exc}",
-                file=sys.stderr,
-            )
-            if not args.keep:
-                cleanup(tmp)
-            return 2
-        print(
-            "WARNING install-smoke fixture: plugins.scan_on_install=false in the "
-            "throwaway home (#399); fresh-default installability is NOT proven",
-            file=sys.stderr,
-        )
     env = {
         **os.environ,
         "HERMES_HOME": str(home),
@@ -355,9 +310,7 @@ def main(argv: list[str] | None = None) -> int:
         "GIT_TERMINAL_PROMPT": "0",
         "GCM_INTERACTIVE": "never",
     }
-    facts: dict[str, str] = (
-        {"scan_fixture": "disabled in fixture home only (#399)"} if scan_fixture else {}
-    )
+    facts: dict[str, str] = {}
     steps = ["install", "doctor"]
     if not args.no_lifecycle:
         steps += ["remove", "reinstall", "update"]

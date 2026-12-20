@@ -64,7 +64,7 @@ registered ID (see `skill_view` above) before translating a request.
   `option`; `profile_routes` selects a profile with `profile`; needs
   Hermes >=0.22.5, per-profile install) -
   not bundled or enabled by default. Guarded live by the `delegate_routing`
-  smoke check (`tools/evals/smoke.py`).
+  smoke check in [iap/pstack-hermes-eval](https://github.com/iap/pstack-hermes-eval).
 - Every child starts with **fresh context** - pass what it needs in
   `context`; do not assume shared memory. Nesting is depth-limited
   (`delegation.max_spawn_depth`).
@@ -85,7 +85,7 @@ registered ID (see `skill_view` above) before translating a request.
   choose their own route.
   It never forces the parent model over a configured delegation model.
   Without a panel or role entry, skills omit `model` the same way.
-- The package ships `config/models.json` as the reference panel (18 roles).
+- The package ships `config/models.json` as the reference panel (17 roles).
   `setup-pstack` presets (`frontier`, `stealth/free`, `custom`) and budgets
   (`large`/`medium`/`small`; retired `unlimited` reads as `large`) are
   defined once in [`docs/MODELS.md`](../MODELS.md) - this doc does not copy

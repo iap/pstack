@@ -34,7 +34,7 @@ pstack picks a model per role. Three layers, highest precedence first:
 |---|---|---|
 | `claude-opus-5-5-xhigh-fast` | `feature, refactoring`, `bug-fix`, `perf-issue`, `hillclimb`, `hardest tasks`, `judgment and prose`, `how explainer`, `why synthesizer`, `reflect judgment, divergent, synthesizer`, `swarm workers`, `arena runners`, `arena cross-judge pool`, `interrogate reviewers` | `anthropic/claude-opus-5.5` |
 | `claude-fable-5-2-high` | `architect runners`, `arena runners`, `interrogate reviewers` | `anthropic/claude-fable-5.2` |
-| `gemini-4-neon-xhigh` | `how critics`, `arena runners`, `arena cross-judge pool`, `interrogate reviewers` | `google/gemini-4-neon` |
+| `gemini-4-neon-xhigh` | `arena runners`, `arena cross-judge pool`, `interrogate reviewers` | `google/gemini-4-neon` |
 | (no upstream role) | `reflect tooling` | `anthropic/claude-haiku-5.5` (cheap fast worker) |
 | `auto` / `inherit-parent` | `how explorer`, `why investigators`, any role set to `inherit-parent` | omit `model`; the effective delegation model (`delegation.model` when set, else the model the delegation route supplies if any, else the parent chat model) |
 
@@ -52,7 +52,7 @@ override every row.
 
 ## The shipped panel
 
-`config/models.json` (shipped defaults at package root; 18 roles):
+`config/models.json` (shipped defaults at package root; 17 roles):
 
 | Role | Default |
 |---|---|
@@ -64,7 +64,6 @@ override every row.
 | hardest tasks | `anthropic/claude-opus-5.5` |
 | how explorer | `inherit-parent` |
 | how explainer | `anthropic/claude-opus-5.5` |
-| how critics | `anthropic/claude-opus-5.5`, `google/gemini-4-neon` |
 | why investigators | `inherit-parent` |
 | why synthesizer | `anthropic/claude-opus-5.5` |
 | reflect tooling | `anthropic/claude-haiku-5.5` |
@@ -128,7 +127,7 @@ selection exists via the official opt-in `advanced-delegation` plugin
 `profile_routes` selects a profile with `profile`; needs Hermes >=0.22.5,
 installed per profile) - not bundled or enabled by default, and never a
 raw slug. Guarded live by the `delegate_routing`
-smoke check (`tools/evals/smoke.py`).
+smoke check in [iap/pstack-hermes-eval](https://github.com/iap/pstack-hermes-eval).
 
 ## Example `pstack-models.json`
 

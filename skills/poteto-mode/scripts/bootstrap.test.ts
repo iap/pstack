@@ -32,7 +32,7 @@ function fakeInstaller(
   } = {}
 ) {
   return {
-    pid: process.pid,
+    pid: 4242,
     signalCode: options.signalCode ?? null,
     exitCode,
     exited: Promise.resolve(exitCode).then((code) => {
@@ -140,7 +140,7 @@ describe("ensureDependenciesInstalled spawn timeout", () => {
     await expect(
       ensureDependenciesInstalled({ installKeyPath })
     ).rejects.toThrow("process.exit called");
-    expect(observed).toBe(String(process.pid));
+    expect(observed).toBe("4242");
     expect(existsSync(lockDirectory)).toBe(false);
     exitSpy.mockRestore();
   });

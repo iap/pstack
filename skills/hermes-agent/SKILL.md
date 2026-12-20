@@ -38,12 +38,25 @@ for the rest of the turn:
 
 Tool names: `search_files` for glob/grep-style searches, `read_file` for reads.
 
+## Delegation backends
+
+`delegate_task` children route through the profile's delegation backend. On the
+stock backend (`delegation.backend` unset or `default`) that is
+`delegation.model` / `delegation.provider` / `delegation.base_url` in
+`config.yaml`. When the route supplies no model, the child inherits the parent
+model, so set `delegation.model` to an ID the endpoint serves when it differs.
+The stock schema accepts no per-task model field, so a panel slug is recorded
+intent, not a guarantee. The official opt-in `advanced-delegation` plugin adds
+named routes (`model_map` selects one with `option`, `profile_routes` with
+`profile`) and needs Hermes 0.22.5 or later. Nesting is bounded by
+`delegation.max_spawn_depth`. Check the active backend's own task schema before
+passing route arguments.
+
 If the user types `subagent` or `agent swarm` for delegating, redirect to `delegate_task` (or the **swarm** skill for fan-out: `/swarm` when the skills dir is in `skills.external_dirs`, else `skill_view` id `pstack:swarm` on current Hermes — `agent-plugin-pstack-<digest>:swarm` on older releases). `<digest>` is the first 8 hex digits of the sha256 of the plugin key; use the registered namespace if the directory is renamed.
 
-Vocabulary bans are reverted: `DELEGATION_VOCAB_BANS` and
-`TRANSCRIPT_VOCAB_BANS` in `tools/bans.py` are empty, so the scanner gate no
-longer blocks Cursor words. The redirect above is guidance for correct
-hermes usage, not a gate verdict.
+Vocabulary bans are reverted: the delegation and transcript vocabulary ban
+lists are empty, so the scanner gate no longer blocks Cursor words. The
+redirect above is guidance for correct hermes usage, not a gate verdict.
 
 ## Troubleshooting routing
 

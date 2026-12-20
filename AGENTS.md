@@ -13,8 +13,8 @@ users at [docs/USING.md](docs/USING.md).
 
 > [!WARNING]
 > **The package is hand-written source and lives at the repository root.**
-> `plugin.json`, `skills/`, `config/`, `README.md` and `LICENSE`
-> are edited directly. The upstream converter (`tools/convert.py`) and the
+> `plugin.json`, `skills/`, `config/`, `README.md`, `LICENSE` and
+> `NOTICE.md` are edited directly. The upstream converter and the
 > pinned-upstream rebuild were retired in the standalone refactor (#156);
 > there is no rebuild step. Validate every package change with
 > `tools/validate.py` and CI.
@@ -36,9 +36,10 @@ Everything below follows from that rule.
   Details: [docs/agent/dev-ops.md](docs/agent/dev-ops.md).
 - **Claim before you start; one owner per PR.** Post a claim on the issue,
   keep at most one standing CodeRabbit review in flight repo-wide across devices
-  (triggered once per PR by its owner after Bot 1 is clean; Qodo reviews
-  every PR automatically), and never push to, retarget, or merge another
-  agent's PR.
+  (triggered once per PR by its owner after every automatic reviewer's findings
+  are triaged; Qodo reviews every PR automatically, Greptile every PR except
+  bot-authored ones), and never push
+  to, retarget, or merge another agent's PR.
   Details: [docs/agent/dev-ops.md](docs/agent/dev-ops.md).
 
 ## Do not
@@ -48,8 +49,8 @@ Everything below follows from that rule.
   a clean verdict: before the single standing trigger it is simply not yet
   triggered; after triggering, a skipped result follows the recovery path in
   [docs/agent/bot-reviews.md](docs/agent/bot-reviews.md).
-  Run `python tools/pr_merge_gate.py <n>` first — green CI alone is not the
-  merge gate.
+  Run `uv run --frozen python tools/pr_merge_gate.py <n>` first — green CI
+  alone is not the merge gate.
 
 - Do not run a converter or rebuild step to produce the package surfaces.
   Edit `plugin.json`, `skills/`, `config/`, `README.md`,
@@ -60,10 +61,12 @@ Everything below follows from that rule.
   #157). The `DELEGATION_VOCAB_BANS` / `TRANSCRIPT_VOCAB_BANS` lists in
   `tools/bans.py` are intentionally empty (reverted), so
   `scanner_gate.py --vocab-only` is a no-op; `HERMES_ADAPTATION_BANS` in
-  `tools/validate.py` still covers separate Markdown-only adaptation checks
-  under `skills/`. The rule also covers prose and paths the gates do not scan.
-- Point hermes `skill_manage`, `/learn`, or background learning at **stock**
-  plugin skills. Personal procedure → local skills, skill tap, or a fork.
+  `tools/validate.py` still covers the Hermes-adaptation contract across every
+  decodable package file (skills of any suffix, README/NOTICE, `config/`,
+  `plugin.json`). The rule also covers prose and paths the gates do not scan.
+- Never point hermes `skill_manage`, `/learn`, or background learning at
+  **stock** plugin skills. Personal procedure → local skills, skill tap, or a
+  fork.
 - Implement GitLab (`glab`).
 - Require `gt`: `github` and `local` use `gh`/git only (`graphite` was
   removed in 1.0.0), and a missing Graphite must never fail a task that
@@ -112,7 +115,7 @@ Install-relevant changes (manifest, skill discovery, package layout) also run
 Poteto-mode checkers (CI runs these), from `skills/poteto-mode/scripts/`:
 
 ```sh
-bun run test        # deps + bun test orch watch-pr bootstrap.test.ts
+bun run test        # deps + bun test orch watch-pr bootstrap.test.ts check-plan.test.ts host-env.test.ts
 bun run typecheck   # deps + tsc for both watch-pr and orch/bootstrap projects
 ```
 
@@ -145,7 +148,8 @@ bun run typecheck   # deps + tsc for both watch-pr and orch/bootstrap projects
 Follow [docs/agent/bot-reviews.md](docs/agent/bot-reviews.md). Verify every
 finding against the contract and current code before changing behavior, reply
 in the same thread with evidence, and never resolve threads yourself.
-Gate order: Qodo first (auto), triage its findings; then exactly one
-CodeRabbit review per PR from its owner (incremental, or full review only
-on a release PR), never re-triggered.
+Gate order: automatic reviewers first (Qodo + Greptile), triage ALL their
+findings; then exactly one CodeRabbit review per PR from its owner
+(incremental, or full review only on a release PR), never re-triggered; drain
+CodeRabbit's findings afterwards.
 <!-- /coderabbit-ai-generated:v1 -->
