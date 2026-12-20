@@ -248,7 +248,7 @@ def batch_body(
 {supersedes_marker(prs)}
 # Pull request
 
-## What changed
+## What and why
 Weekly Dependabot batch: lands {len(prs)} grouped update(s) in one human-authored PR so the full
 CI + bot-review gate runs. Dependabot PRs startup-fail under the Actions policy (#271) and
 CodeRabbit has no bot seat, so they are superseded here.
