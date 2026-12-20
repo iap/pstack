@@ -64,7 +64,7 @@ registered ID (see `skill_view` above) before translating a request.
   `option`; `profile_routes` selects a profile with `profile`; needs
   Hermes >=0.22.5, per-profile install) -
   not bundled or enabled by default. Guarded live by the `delegate_routing`
-  smoke check (`tools/evals/smoke.py`).
+  smoke check in [iap/pstack-hermes-eval](https://github.com/iap/pstack-hermes-eval).
 - Every child starts with **fresh context** - pass what it needs in
   `context`; do not assume shared memory. Nesting is depth-limited
   (`delegation.max_spawn_depth`).
