@@ -2,15 +2,19 @@
 
 All notable changes to the pstack-hermes port tooling will be documented in this file.
 
-## [1.0.4] - 2026-12-19
+## [1.0.4] - 2026-12-20
 
 ### Fixed
 - merge gate: read attestations and ledger waivers as GitHub renders them
   (fenced and inline code, list context, HTML blocks), count only real
   CodeRabbit quota replies, cap requests at one trigger plus one retry, and
   accept the `ref` argument in the urllib transport (#487).
+- merge gate: report merge eligibility from the live snapshot, not only the
+  review content, so CHANGES_REQUESTED, BLOCKED, DIRTY, BEHIND and UNSTABLE
+  cannot slip through (#476).
 - `watch-pr`: classify Greptile checks as review bots and read their app
-  provenance from the GraphQL rollup (#488).
+  provenance from the GraphQL rollup (#488); bot review: add Greptile to
+  Bot A (#485).
 - `check-plan.mjs`: stop prose-linting list-nested fences, bound a closing
   fence to its opener, measure indentation in columns, and report an unreadable
   path as one line; the bootstrap installer-pid test now binds to a
@@ -19,11 +23,55 @@ All notable changes to the pstack-hermes port tooling will be documented in this
   lose updates, and queue `close` behind accepted calls (#491).
 - release: refuse to package when the packaged surface contains a symlink,
   since Info-ZIP follows directory links (#492).
+- release: split publishing into a least-privilege job so only it holds
+  `contents: write`; the signed-tag pin is re-checked there against the remote
+  ref (#510).
 - panel: remove the orphan `how critics` role; the panel has 17 roles (#493).
+- `validate.py`: catch nested `SKILL.md` at any depth (#482), name directory
+  path-limit violations separately (#484), prune walks to the package surface
+  (#499), and fail Stage-D when the model panel asset is missing instead of
+  noting it (#509).
+- `dist_checkout_check.py`: unreadable staged content is the documented
+  exit 2, not a traceback at exit 1 (#509).
+- skills: stop sending the unsupported `readonly` delegation field (#472).
+- bootstrap: terminate the orphaned installer before a stale takeover (#479).
+- `check_pins.py`: drop the dead regex, the always-true branch with an
+  unreachable return, and a duplicated nested condition (#481).
+- evals: harden pack verification, smoke and install lifecycle (#462);
+  fix evidence grading and rubric correctness (#460); stop the null-fixtures
+  crash and the case-blind `must_not_match` (#480).
+- audit: P1 hardening across install, autopilot, orchestrate, watch-pr and
+  dependabot (#467); P2/P3 hardening across orch, scripts, evals and gates
+  (#470).
 
 ### Changed
 - Shipped skills resolve their own paths from the skill directory, and repo
   docs were reconciled with the standalone tree (#494, #495).
+- Skills refer to other skills by name instead of bare slash commands (#473),
+  and `statechart` documents its mise prerequisite plus the absolute-path
+  `TLA2TOOLS`/`JAVA` fallback (#510).
+- Docs: correct wake claims and stale Cursor-era instructions (#478), drop
+  Cursor-era runtime references from skills (#490), note delegation backends
+  and external skills (#497), list `actionlint-py` and `shellcheck-py` in the
+  CONTRIBUTING dev group (#474), offer a formal verification skill in the
+  setup docs (#508), and name the PR template section "What and why" (#505).
+- `AGENTS.md` tightened and its paths machine-gated by `check_docs.py` (#500).
+- Bot-review SSOT restructured around provider roles (#463) and branch
+  updates documented (#465).
+- Round ledger reuses the merge gate's bot rules (#507).
+- Tests: isolate concurrent pytest sessions sharing `.pytest-tmp` (#461),
+  give `check-plan` spawned cases a 30s budget (#504), drop the
+  scan-disabled `install-smoke` fixture (#503), and escape a zero-width
+  joiner in the `statechart` fixture (#502).
+- Statechart tooling dependencies bumped (#464).
+- Shared `yaml_dupes` helper replaces the duplicated duplicate-key walkers in
+  `check_dependabot`/`check_pins`; the `validate-gold` workflow retries its
+  network steps; the `reflect` description matches its body; the inert
+  `paths` field left `typescript-best-practices` (#512).
+
+### Removed
+- The eval harness moved to its own repository; `tools/evals/` keeps only the
+  install smoke test and its README (#501).
 
 ## [1.0.3] - 2026-12-16
 
