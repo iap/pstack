@@ -200,7 +200,7 @@ jobs:
 
       - name: Unit tests (poteto-mode scripts)
         working-directory: skills/poteto-mode/scripts
-        # One owner for the file list: package.json's test script.
+        # Discovery, not a hand list: every *.test.ts under this tree runs.
         run: bun run test
 
       - name: Typecheck (poteto-mode scripts)
