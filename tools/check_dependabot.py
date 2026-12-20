@@ -16,37 +16,14 @@ import sys
 from pathlib import Path
 
 import yaml
+from yaml_dupes import duplicate_keys
 
 ROOT = Path(__file__).resolve().parents[1]
 
 
 def _duplicate_keys(text: str) -> list[str]:
     """Return duplicate mapping keys found in a YAML document."""
-    dupes: list[str] = []
-    try:
-        node = yaml.compose(text)
-    except yaml.YAMLError:
-        return dupes
-
-    def walk(n):
-        """Recursively collect duplicate mapping keys."""
-        if isinstance(n, yaml.MappingNode):
-            seen: set[str] = set()
-            for key_node, _ in n.value:
-                key = key_node.value if hasattr(key_node, "value") else str(key_node)
-                if key in seen:
-                    dupes.append(key)
-                seen.add(key)
-            for key_node, val_node in n.value:
-                walk(val_node)
-                walk(key_node)
-        elif isinstance(n, yaml.SequenceNode):
-            for item in n.value:
-                walk(item)
-
-    if node is not None:
-        walk(node)
-    return dupes
+    return duplicate_keys(text)
 
 
 # Ecosystems whose Dependabot cooldown options allow semver-* days.
