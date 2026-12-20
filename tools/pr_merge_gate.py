@@ -513,6 +513,69 @@ def _coderabbit_verdict_present(check_runs: list[dict]) -> bool:
     return _coderabbit_success(max(runs, key=_run_key))
 
 
+def load_check_runs(payload: object, pr: int) -> list[dict]:
+    """Flatten a check-runs page (or paginated list of pages) for one PR.
+
+    Mirrors ``fetch``: a run tied to other pull requests is dropped, and one
+    with no association metadata is kept but marked ambiguous.
+    """
+    pages = payload if isinstance(payload, list) else [payload]
+    runs: list[dict] = []
+    for page in pages:
+        if not isinstance(page, dict):
+            raise ValueError("check-runs response is not an object")
+        items = page.get("check_runs")
+        if not isinstance(items, list):
+            raise ValueError("check-runs response has no check_runs list")
+        for entry in items:
+            if not isinstance(entry, dict):
+                raise ValueError("check run is not an object")
+            runs.append(entry)
+    associated: list[dict] = []
+    for entry in runs:
+        if _app(entry) in {CODERABBIT_APP, GREPTILE_APP}:
+            association = _pr_association(entry, pr)
+            if association is False:
+                continue
+            if association is None:
+                entry = {**entry, "_pr_ambiguous": True}
+        associated.append(entry)
+    return associated
+
+
+def coderabbit_check_line(check_runs: list[dict]) -> str:
+    """One-line CodeRabbit state for the round ledger, from the gate's own rules."""
+    relevant = [
+        entry
+        for entry in check_runs
+        if _app(entry) == CODERABBIT_APP or "coderabbit" in _name(entry).lower()
+    ]
+    if not relevant:
+        return "not present"
+    problems: list[str] = []
+    latest: dict[tuple[str, str], dict] = {}
+    synthetic: list[dict] = []
+    for entry in relevant:
+        if entry.get("_synthetic"):
+            synthetic.append(entry)
+            continue
+        key = (_name(entry), _app(entry))
+        if key not in latest or _run_key(entry) >= _run_key(latest[key]):
+            latest[key] = entry
+    for entry in [*latest.values(), *synthetic]:
+        problem, _done = _check_state_problem(entry)
+        if problem is not None:
+            problems.append(problem)
+    problems.extend(_coderabbit_problems(check_runs))
+    if problems:
+        if all(problem.startswith("check not finished:") for problem in problems):
+            return "pending (" + "; ".join(problems) + ")"
+        return "fail (" + "; ".join(problems) + ")"
+    if not _coderabbit_verdict_present(check_runs):
+        return "no clean verdict (skipped/neutral/no-op/ambiguous)"
+    return "pass"
+
+
 def _greptile_coverage(check_runs: list[dict]) -> bool:
     """True when the newest Greptile run on this head completed successfully.
 
@@ -532,6 +595,38 @@ def _greptile_coverage(check_runs: list[dict]) -> bool:
         return False
     newest = max(runs, key=_run_key)
     return _conclusion(newest) == "SUCCESS" and not newest.get("_pr_ambiguous")
+
+
+def _check_state_problem(entry: dict) -> tuple[str | None, bool]:
+    """One problem for a check's state or provenance, and whether it is final.
+
+    ``done`` means no later rule applies to this entry: a pending run, a failed
+    run, and a CodeRabbit-owned failure are final.
+    """
+    name = _name(entry)
+    status = _status(entry)
+    conclusion = _conclusion(entry)
+    app = _app(entry)
+    if status in UNFINISHED or conclusion in UNFINISHED:
+        return f"check not finished: {name} (status={status or conclusion})", True
+    if conclusion in FAILING or conclusion in STALE:
+        if app != CODERABBIT_APP:
+            return f"check failed: {name} ({conclusion})", True
+        return None, True
+    if (
+        "coderabbit" in name.lower() or app == CODERABBIT_APP
+    ) and app != CODERABBIT_APP:
+        if app:
+            return (
+                f"{name} check comes from app '{app}', not '{CODERABBIT_APP}'; "
+                "a matching name is not a bot verdict",
+                False,
+            )
+        return (
+            f"{name} check has no app provenance; a matching name is not a bot verdict",
+            False,
+        )
+    return None, False
 
 
 def evaluate(
@@ -609,40 +704,12 @@ def evaluate(
 
     for entry in [*latest.values(), *synthetic]:
         name = _name(entry)
-        status = _status(entry)
-        conclusion = _conclusion(entry)
         app = _app(entry)
-
-        # A name match alone does not make a check a bot verdict: provenance
-        # decides, so a forged job name is reported rather than trusted.
-        name_says_coderabbit = "coderabbit" in name.lower()
-        looks_like_coderabbit = name_says_coderabbit or app == CODERABBIT_APP
-
-        # Legacy commit statuses carry their state in `conclusion` here, and
-        # `state: pending` is the only unfinished marker they have.
-        if status in UNFINISHED or conclusion in UNFINISHED:
-            problems.append(f"check not finished: {name} (status={status or conclusion})")
+        problem, done = _check_state_problem(entry)
+        if problem is not None:
+            problems.append(problem)
+        if done:
             continue
-        if conclusion in FAILING or conclusion in STALE:
-            # The CodeRabbit leg owns its own failures below, across names.
-            if app != CODERABBIT_APP:
-                problems.append(f"check failed: {name} ({conclusion})")
-            continue
-        if looks_like_coderabbit and app != CODERABBIT_APP:
-            # The machine gate does not prove the owner's standing review, so
-            # a missing or skipped CodeRabbit run never blocks here; a run
-            # claiming the name without
-            # the bot's app provenance is forged and does.
-            if app:
-                problems.append(
-                    f"{name} check comes from app '{app}', not '{CODERABBIT_APP}'; "
-                    "a matching name is not a bot verdict"
-                )
-            else:
-                problems.append(
-                    f"{name} check has no app provenance; "
-                    "a matching name is not a bot verdict"
-                )
         if "greptile" in name.lower() and app != GREPTILE_APP:
             # Greptile is now a Bot-A verdict source: a name match alone is not
             # its check.
@@ -987,21 +1054,7 @@ def fetch(
     pull_obj = gh_json(["gh", "api", f"repos/{repo}/pulls/{pr}"])
 
     # Check runs paginate at 30 by default; `--slurp` keeps one array of pages.
-    if isinstance(pages, dict):
-        pages = [pages]
-    runs: list[dict] = []
-    for page in pages:
-        runs.extend(page.get("check_runs") or [])
-    associated: list[dict] = []
-    for entry in runs:
-        if _app(entry) in {CODERABBIT_APP, GREPTILE_APP}:
-            association = _pr_association(entry, pr)
-            if association is False:
-                continue
-            if association is None:
-                entry = {**entry, "_pr_ambiguous": True}
-        associated.append(entry)
-    runs = associated
+    runs = load_check_runs(pages, pr)
 
     status_pages: list[dict] = status_obj if isinstance(status_obj, list) else [status_obj]
 
@@ -1078,6 +1131,12 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("pr", type=int, help="pull request number")
     ap.add_argument("--repo", default="iap/pstack-hermes", help="owner/name (default: this project)")
     ap.add_argument("--json", dest="runs_file", default="", help="read check runs from a file")
+    ap.add_argument(
+        "--check-runs-line",
+        dest="check_runs_line",
+        default="",
+        help="print the round-ledger CodeRabbit line from this check-runs JSON file",
+    )
     ap.add_argument("--body-file", default="", help="read the PR body from a file")
     ap.add_argument(
         "--allow-incomplete",
@@ -1095,6 +1154,18 @@ def main(argv: list[str] | None = None) -> int:
         help="maintainer override after the bounded Greptile wait (fork PRs have no ledger)",
     )
     args = ap.parse_args(argv)
+
+    if args.check_runs_line:
+        try:
+            payload = json.loads(
+                Path(args.check_runs_line).read_text(encoding="utf-8")
+            )
+            runs = load_check_runs(payload, args.pr)
+        except (OSError, ValueError, json.JSONDecodeError) as exc:
+            print(f"merge-gate: cannot read check runs: {exc}", file=sys.stderr)
+            return 2
+        print(coderabbit_check_line(runs))
+        return 0
 
     if bool(args.runs_file) != bool(args.body_file):
         print("merge-gate: --json and --body-file must be used together", file=sys.stderr)
