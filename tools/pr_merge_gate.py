@@ -676,6 +676,11 @@ def evaluate(
             "the branch is behind its base and this repo requires up-to-date "
             "branches - update it (merge the base in, never rebase)"
         )
+    elif state == "UNSTABLE":
+        problems.append(
+            "GitHub reports a non-passing check (UNSTABLE) - diagnose the failed "
+            "check and rerun the gate"
+        )
     if pr_state is not None and pr_state.upper() != "OPEN":
         # A merged or closed PR is not a merge candidate; a mistyped number
         # must not look green.

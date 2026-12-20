@@ -62,6 +62,12 @@ def test_behind_branch_blocks():
     assert any("behind" in p for p in found)
 
 
+def test_unstable_merge_state_blocks():
+    # UNSTABLE means a non-required check is failing: mergeable, but not green.
+    found = problems(merge_state="UNSTABLE")
+    assert any("UNSTABLE" in p for p in found)
+
+
 def test_unknown_state_is_not_a_verdict():
     # GitHub recomputes eligibility asynchronously; UNKNOWN right after a push
     # must not block.
