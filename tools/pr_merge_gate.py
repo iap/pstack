@@ -563,28 +563,9 @@ def coderabbit_check_line(check_runs: list[dict]) -> str:
         if key not in latest or _run_key(entry) >= _run_key(latest[key]):
             latest[key] = entry
     for entry in [*latest.values(), *synthetic]:
-        name = _name(entry)
-        status = _status(entry)
-        conclusion = _conclusion(entry)
-        app = _app(entry)
-        if status in UNFINISHED or conclusion in UNFINISHED:
-            problems.append(f"check not finished: {name} (status={status or conclusion})")
-            continue
-        if conclusion in FAILING or conclusion in STALE:
-            if app != CODERABBIT_APP:
-                problems.append(f"check failed: {name} ({conclusion})")
-            continue
-        if app != CODERABBIT_APP:
-            if app:
-                problems.append(
-                    f"{name} check comes from app '{app}', not '{CODERABBIT_APP}'; "
-                    "a matching name is not a bot verdict"
-                )
-            else:
-                problems.append(
-                    f"{name} check has no app provenance; "
-                    "a matching name is not a bot verdict"
-                )
+        problem, _done = _check_state_problem(entry)
+        if problem is not None:
+            problems.append(problem)
     problems.extend(_coderabbit_problems(check_runs))
     if problems:
         if all(problem.startswith("check not finished:") for problem in problems):
@@ -614,6 +595,38 @@ def _greptile_coverage(check_runs: list[dict]) -> bool:
         return False
     newest = max(runs, key=_run_key)
     return _conclusion(newest) == "SUCCESS" and not newest.get("_pr_ambiguous")
+
+
+def _check_state_problem(entry: dict) -> tuple[str | None, bool]:
+    """One problem for a check's state or provenance, and whether it is final.
+
+    ``done`` means no later rule applies to this entry: a pending run, a failed
+    run, and a CodeRabbit-owned failure are final.
+    """
+    name = _name(entry)
+    status = _status(entry)
+    conclusion = _conclusion(entry)
+    app = _app(entry)
+    if status in UNFINISHED or conclusion in UNFINISHED:
+        return f"check not finished: {name} (status={status or conclusion})", True
+    if conclusion in FAILING or conclusion in STALE:
+        if app != CODERABBIT_APP:
+            return f"check failed: {name} ({conclusion})", True
+        return None, True
+    if (
+        "coderabbit" in name.lower() or app == CODERABBIT_APP
+    ) and app != CODERABBIT_APP:
+        if app:
+            return (
+                f"{name} check comes from app '{app}', not '{CODERABBIT_APP}'; "
+                "a matching name is not a bot verdict",
+                False,
+            )
+        return (
+            f"{name} check has no app provenance; a matching name is not a bot verdict",
+            False,
+        )
+    return None, False
 
 
 def evaluate(
@@ -670,40 +683,12 @@ def evaluate(
 
     for entry in [*latest.values(), *synthetic]:
         name = _name(entry)
-        status = _status(entry)
-        conclusion = _conclusion(entry)
         app = _app(entry)
-
-        # A name match alone does not make a check a bot verdict: provenance
-        # decides, so a forged job name is reported rather than trusted.
-        name_says_coderabbit = "coderabbit" in name.lower()
-        looks_like_coderabbit = name_says_coderabbit or app == CODERABBIT_APP
-
-        # Legacy commit statuses carry their state in `conclusion` here, and
-        # `state: pending` is the only unfinished marker they have.
-        if status in UNFINISHED or conclusion in UNFINISHED:
-            problems.append(f"check not finished: {name} (status={status or conclusion})")
+        problem, done = _check_state_problem(entry)
+        if problem is not None:
+            problems.append(problem)
+        if done:
             continue
-        if conclusion in FAILING or conclusion in STALE:
-            # The CodeRabbit leg owns its own failures below, across names.
-            if app != CODERABBIT_APP:
-                problems.append(f"check failed: {name} ({conclusion})")
-            continue
-        if looks_like_coderabbit and app != CODERABBIT_APP:
-            # The machine gate does not prove the owner's standing review, so
-            # a missing or skipped CodeRabbit run never blocks here; a run
-            # claiming the name without
-            # the bot's app provenance is forged and does.
-            if app:
-                problems.append(
-                    f"{name} check comes from app '{app}', not '{CODERABBIT_APP}'; "
-                    "a matching name is not a bot verdict"
-                )
-            else:
-                problems.append(
-                    f"{name} check has no app provenance; "
-                    "a matching name is not a bot verdict"
-                )
         if "greptile" in name.lower() and app != GREPTILE_APP:
             # Greptile is now a Bot-A verdict source: a name match alone is not
             # its check.
@@ -1032,21 +1017,7 @@ def fetch(
     pull_obj = gh_json(["gh", "api", f"repos/{repo}/pulls/{pr}"])
 
     # Check runs paginate at 30 by default; `--slurp` keeps one array of pages.
-    if isinstance(pages, dict):
-        pages = [pages]
-    runs: list[dict] = []
-    for page in pages:
-        runs.extend(page.get("check_runs") or [])
-    associated: list[dict] = []
-    for entry in runs:
-        if _app(entry) in {CODERABBIT_APP, GREPTILE_APP}:
-            association = _pr_association(entry, pr)
-            if association is False:
-                continue
-            if association is None:
-                entry = {**entry, "_pr_ambiguous": True}
-        associated.append(entry)
-    runs = associated
+    runs = load_check_runs(pages, pr)
 
     status_pages: list[dict] = status_obj if isinstance(status_obj, list) else [status_obj]
 
