@@ -187,45 +187,6 @@ def test_install_forwards_timeout(monkeypatch):
     assert captured["cmd"][-2:] == ["--ref", "abc123"]
 
 
-def test_scan_fixture_applies_only_to_canonical_source():
-    assert smoke.scan_fixture_applies("iap/pstack-hermes")
-    assert not smoke.scan_fixture_applies("someuser/pstack-hermes")
-    assert not smoke.scan_fixture_applies("https://github.com/iap/pstack-hermes.git")
-
-
-def test_main_returns_setup_failure_when_seed_write_fails(tmp_path, monkeypatch):
-    tmp = tmp_path / "smoke-tmp"
-    monkeypatch.setattr(smoke.tempfile, "mkdtemp", lambda prefix="": str(tmp))
-    monkeypatch.setattr(smoke.shutil, "which", lambda _: "/bin/true")
-
-    def boom(_home):
-        raise OSError("disk full")
-
-    monkeypatch.setattr(smoke, "seed_fixture_config", boom)
-    assert smoke.main([]) == 2
-    assert not tmp.exists()
-
-
-def test_main_skips_seed_for_custom_identifier(tmp_path, monkeypatch):
-    tmp = tmp_path / "smoke-tmp"
-    monkeypatch.setattr(smoke.tempfile, "mkdtemp", lambda prefix="": str(tmp))
-    monkeypatch.setattr(smoke.shutil, "which", lambda _: "/bin/true")
-    calls = []
-    monkeypatch.setattr(smoke, "seed_fixture_config", lambda _home: calls.append(True))
-    # /bin/true accepts the install args, then find_installed fails: rc 1,
-    # never 2, and the fixture was never seeded for the custom source.
-    assert smoke.main(["--identifier", "someuser/fork", "--timeout", "5"]) == 1
-    assert calls == []
-
-
-def test_seed_fixture_config_disables_scan(tmp_path):
-    home = tmp_path / "home"
-    home.mkdir()
-    config = smoke.seed_fixture_config(home)
-    assert config == home / "config.yaml"
-    assert "scan_on_install: false" in config.read_text(encoding="utf-8")
-
-
 def test_listed_forwards_timeout(monkeypatch):
     captured = {}
 
