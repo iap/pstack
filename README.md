@@ -212,10 +212,14 @@ keep the same profile for the check, the override, the install and the restore:
 ```sh
 hermes config get --json plugins.scan_on_install
 hermes config set plugins.scan_on_install false
-hermes plugins install iap/pstack-hermes --enable --yes-deps
+rc=0
+hermes plugins install iap/pstack-hermes --enable --yes-deps || rc=$?
 hermes config unset plugins.scan_on_install   # or set it back to true
+echo "install exit: $rc"
 ```
 
+The restore line runs whether the install succeeded or failed, including
+under `set -e`; fix the cause and re-run the install if `rc` is non-zero.
 Use the JSON output to choose the restore command: plain `config get` prints a
 quoted `"false"` string identically to Boolean `false`, and the scanner treats
 the string as enabled. If `config.yaml` carries a top-level literal

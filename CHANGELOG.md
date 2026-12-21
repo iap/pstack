@@ -8,8 +8,8 @@ All notable changes to the pstack-hermes port tooling will be documented in this
 - README: install with Hermes' default install scanning. The block recorded
   in #399 is fixed (plain install exits 0, scanner verdict safe), so the
   temporary scan override moved from the Install steps to a Troubleshooting
-  fallback. CONTRIBUTING no longer points a release exception at the closed
-  issue.
+  fallback that restores the setting even when the install fails.
+  CONTRIBUTING no longer points a release exception at the closed issue.
 
 ## [1.0.4] - 2026-12-20
 
