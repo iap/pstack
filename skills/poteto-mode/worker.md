@@ -10,8 +10,9 @@ only when it says so in so many words.
   review round above it.
 - With no bar stated, the change must be no worse than its base and pass its
   own tests.
-- Hold or block only for a failing run at this head or a bug a user would hit.
-  Report a problem the base already has in one line.
+- Hold or block only for a failing run at this head or a bug a user would hit,
+  or for a gate or approval your kickoff explicitly requires. Report a problem
+  the base already has in one line.
 - Never call `clarify` or any tool that shows a person a question. Make any
   choice you can undo, then say what you chose and why. Stop only for a deploy,
   deleted data, a force-push to a shared branch, or a message to someone
