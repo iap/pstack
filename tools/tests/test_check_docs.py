@@ -1707,6 +1707,15 @@ def test_shipped_bot_space_form_and_unicode_dash_fail(tmp_path):
     assert len(problems) == 3, problems
 
 
+def test_shipped_bot_letter_seat_forms_fail(tmp_path):
+    _write(
+        tmp_path / "skills" / "demo" / "SKILL.md",
+        "Bot A reviewed it.\nBot-B is attested.\n",
+    )
+    problems = check_docs.check_shipped_bot_vocabulary(tmp_path)
+    assert len(problems) == 2, problems
+
+
 def test_shipped_bot_qodo_handle_fails(tmp_path):
     _write(tmp_path / "skills" / "demo" / "SKILL.md", "@qodo false positive: intentional.\n")
     problems = check_docs.check_shipped_bot_vocabulary(tmp_path)
