@@ -380,7 +380,9 @@ test(
     const { java, pidFile } = sleepyJava(fakes);
     const child = startCommand(path.join(corpus, "DieHard"), parent, { java, tmpdir });
     const exited = once(child, "exit");
-    while (!fs.existsSync(pidFile)) await sleep(20);
+    // Non-empty: the fake writes the pid after the file exists, and
+    // assertGone(0) would probe the caller's own process group forever.
+    while (!fs.existsSync(pidFile) || !read(pidFile)) await sleep(20);
     child.kill("SIGKILL");
     await exited;
     await assertGone(Number(read(pidFile)));
