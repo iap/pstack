@@ -50,6 +50,19 @@ def test_both_routers_must_reach_verification(tmp_path):
         assert f"{rel}: missing link to docs/agent/verification.md" in problems
 
 
+def test_router_uses_only_referenced_definitions(tmp_path):
+    root = _router_tree(tmp_path, "")
+    definitions = "\n\n[Run checks]: <docs/agent/verification.md#checks>\n[unused]: gone.md\n"
+    for link in ("[verify][RUN  checks]", "[Run checks][]", "[Run checks]"):
+        _write(root / "AGENTS.md", link + definitions)
+        assert check_docs.check_router_links(root) == []
+    for text in ("", "![image][Run checks]", "[Run checks](CLAUDE.md)"):
+        _write(root / "AGENTS.md", text + definitions)
+        assert check_docs.check_router_links(root) == [
+            "AGENTS.md: missing link to docs/agent/verification.md"
+        ]
+
+
 def test_missing_verification_guide_blocks_checks(tmp_path):
     _write(tmp_path / "AGENTS.md", "[checks](docs/agent/verification.md)\n")
     _write(tmp_path / "docs/agent/README.md", "[checks](verification.md)\n")

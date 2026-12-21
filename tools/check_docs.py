@@ -224,6 +224,27 @@ def _doc_paths(root: Path) -> list[Path]:
     return list(seen)
 
 
+def _router_targets(text: str) -> list[str]:
+    """Resolve inline links and used full, collapsed and shortcut references."""
+    def normalize(label: str) -> str:
+        return " ".join(label.split()).casefold()
+
+    definitions: dict[str, str] = {}
+    definition = re.compile(r"^ {0,3}\[([^\[\]\n]+)\]:[ \t]*(\S+).*$", re.MULTILINE)
+    for match in definition.finditer(text):
+        definitions.setdefault(normalize(match[1]), match[2])
+    prose = definition.sub("", text)
+    targets = LINK_RE.findall(prose)
+    if definitions:
+        prose = LINK_RE.sub("", prose)
+        reference = re.compile(r"(!?)\[([^\[\]]+)\](?:\[([^\[\]]*)\])?")
+        for image, label, key in reference.findall(prose):
+            target = definitions.get(normalize(key or label))
+            if target and not image:
+                targets.append(target)
+    return targets
+
+
 def check_router_links(root: Path = ROOT) -> list[str]:
     problems: list[str] = []
     claude = root / "CLAUDE.md"
@@ -235,7 +256,7 @@ def check_router_links(root: Path = ROOT) -> list[str]:
             problems.append(f"{rel}: missing agent guide")
             continue
         destinations = set()
-        for target in LINK_RE.findall(_read(doc)):
+        for target in _router_targets(_read(doc)):
             if target.startswith("<") and target.endswith(">"):
                 target = target[1:-1]  # CommonMark angle-bracket destination
             if target.startswith(("http://", "https://", "mailto:", "#")):
