@@ -29,7 +29,7 @@ broke:
 10. The README skill counts and catalog match the `skills/` tree on disk
     (they drifted when `correct` and `create-formal-verification-skill`
     landed without a table update).
-11. Shipped skills keep bot-review vocabulary generic: no Bot 1/2 seat
+11. Shipped skills keep bot-review vocabulary generic: no Bot A/B seat
     names, trigger handles, vendor bot names or links to the repo-only
     bot-review SSOT, which the release zip does not ship.
 12. Repository paths in agent instructions and verification commands exist.
