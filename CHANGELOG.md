@@ -8,6 +8,9 @@ All notable changes to the pstack-hermes port tooling will be documented in this
 - `poteto-mode`: port upstream `worker.md`, the operator rules every spawned
   subagent runs under (the whole bar, no questions, PR shape), and include it
   in the delegate prompt alongside the wrapper.
+- `hermes-agent`: document how to check whether `advanced-delegation` is
+  installed and active (`plugins list --json --enabled`,
+  `config get --json delegation`), and that installed is not active.
 
 ## [1.0.5] - 2026-12-21
 
