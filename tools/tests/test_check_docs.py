@@ -7,6 +7,7 @@ that no longer exists (after-install.md). The final test runs the gate against
 this repository so the checked-in docs cannot drift again.
 """
 
+import subprocess
 import sys
 from pathlib import Path
 
@@ -63,9 +64,15 @@ def test_router_uses_only_referenced_definitions(tmp_path):
         ]
 
 
+def test_docs_gate_starts_without_site_packages():
+    # The companion eval harness invokes the script with its own interpreter.
+    subprocess.run([sys.executable, "-S", check_docs.__file__], check=True)
+
+
 def test_router_ignores_link_examples_in_code(tmp_path):
     root = _router_tree(tmp_path, "")
     for example in (
+        "![guide](docs/agent/verification.md)",
         "`[checks][guide]`\n\n[guide]: docs/agent/verification.md",
         "```md\n[checks][guide]\n\n[guide]: docs/agent/verification.md\n```",
         "~~~\n[guide](docs/agent/verification.md) [broken](gone.md)\n~~~",

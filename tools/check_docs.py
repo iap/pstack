@@ -46,9 +46,7 @@ import re
 import shlex
 import sys
 from pathlib import Path
-from urllib.parse import unquote, urlparse, urlsplit
-
-from markdown_it import MarkdownIt
+from urllib.parse import urlparse
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -227,14 +225,26 @@ def _doc_paths(root: Path) -> list[Path]:
 
 
 def _router_targets(text: str) -> list[str]:
-    """Collect rendered links, including references and links in router tables."""
-    blocks = MarkdownIt("commonmark").enable("table").parse(text)
-    return [
-        child.attrs["href"]
-        for block in blocks
-        for child in block.children or []
-        if child.type == "link_open"
-    ]
+    """Resolve inline links and used full, collapsed and shortcut references."""
+    def normalize(label: str) -> str:
+        return " ".join(label.split()).casefold()
+
+    _, text = _agent_markdown(text)
+    text = re.sub(r"<!--.*?-->", "", text, flags=re.DOTALL)
+    definitions: dict[str, str] = {}
+    definition = re.compile(r"^ {0,3}\[([^\[\]\n]+)\]:[ \t]*(\S+).*$", re.MULTILINE)
+    for match in definition.finditer(text):
+        definitions.setdefault(normalize(match[1]), match[2])
+    prose = definition.sub("", text)
+    targets = [m[1] for m in LINK_RE.finditer(prose) if not m.start() or prose[m.start() - 1] != "!"]
+    if definitions:
+        prose = LINK_RE.sub("", prose)
+        reference = re.compile(r"(!?)\[([^\[\]]+)\](?:\[([^\[\]]*)\])?")
+        for image, label, key in reference.findall(prose):
+            target = definitions.get(normalize(key or label))
+            if target and not image:
+                targets.append(target)
+    return targets
 
 
 def check_router_links(root: Path = ROOT) -> list[str]:
@@ -249,10 +259,11 @@ def check_router_links(root: Path = ROOT) -> list[str]:
             continue
         destinations = set()
         for target in _router_targets(_read(doc)):
-            url = urlsplit(target)
-            if url.scheme or url.netloc or not url.path:
+            if target.startswith("<") and target.endswith(">"):
+                target = target[1:-1]  # CommonMark angle-bracket destination
+            if target.startswith(("http://", "https://", "mailto:", "#")):
                 continue
-            resolved = (doc.parent / unquote(url.path)).resolve()
+            resolved = (doc.parent / target.split("#", 1)[0]).resolve()
             destinations.add(resolved)
             if not resolved.exists():
                 problems.append(f"{rel}: broken link target {target}")
@@ -1372,8 +1383,8 @@ def check_release_version(root: Path = ROOT) -> list[str]:
 SPAN_SPLIT_RE = re.compile(r"[\s|()\[\],;]+")
 
 
-def _agents_spans(text: str) -> list[str]:
-    """Backticked spans in prose, plus every line inside a fenced block.
+def _agent_markdown(text: str) -> tuple[list[str], str]:
+    """Separate code spans and fenced lines from the prose used for link checks.
 
     A code span cannot cross a blank line, so prose spans match with that bound
     instead of splitting the document (a split would break fence pairing). A
@@ -1381,15 +1392,18 @@ def _agents_spans(text: str) -> list[str]:
     checked too, blank lines included.
     """
     spans: list[str] = []
+    sections: list[str] = []
     fence: str | None = None
     prose: list[str] = []
 
     def flush() -> None:
         body = "\n".join(prose)
-        spans.extend(
-            match.group(2)
-            for match in re.finditer(r"(`+)((?:(?!\n[ \t]*\n).)+?)\1", body, re.DOTALL)
-        )
+
+        def collect(match: re.Match[str]) -> str:
+            spans.append(match.group(2))
+            return "\0"
+
+        sections.append(re.sub(r"(`+)((?:(?!\n[ \t]*\n).)+?)\1", collect, body, flags=re.DOTALL))
         prose.clear()
 
     for line in text.splitlines():
@@ -1409,7 +1423,7 @@ def _agents_spans(text: str) -> list[str]:
         else:
             prose.append(line)
     flush()
-    return spans
+    return spans, "\n\n".join(sections)
 
 
 def _command_path_problems(root: Path, rel: str) -> list[str]:
@@ -1423,7 +1437,8 @@ def _command_path_problems(root: Path, rel: str) -> list[str]:
     if not doc.is_file():
         return []
     problems: list[str] = []
-    for span in _agents_spans(_read(doc)):
+    spans, _ = _agent_markdown(_read(doc))
+    for span in spans:
         for raw in SPAN_SPLIT_RE.split(span):
             token = raw.strip("\"'").rstrip(".,:")
             while token.startswith("./"):
