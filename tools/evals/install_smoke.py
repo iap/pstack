@@ -136,12 +136,15 @@ def _is_generation_member(home: Path, manifest: Path) -> bool:
         parts = manifest.relative_to(home).parts
     except ValueError:
         return False
+    # Exactly the member's own manifest: a nested plugin.json under the member
+    # is not the generation cache entry and must still be checked.
     return (
-        len(parts) >= 6
+        len(parts) == 8
         and parts[0] == "installs"
         and parts[2] == "environments"
         and parts[4] == "workspace"
         and parts[5] == "plugin-sources"
+        and parts[7] == "plugin.json"
     )
 
 

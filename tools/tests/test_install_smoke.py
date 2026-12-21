@@ -138,6 +138,18 @@ def test_assert_absent_ignores_the_generation_member_cache(tmp_path):
     smoke.assert_absent(tmp_path)  # must not raise
 
 
+def test_assert_absent_fails_on_a_nested_copy_inside_the_generation_member(tmp_path):
+    """Only the member's own manifest is the generation cache; a nested copy is not."""
+    nested = (
+        tmp_path / "installs" / "abc" / "environments" / "def" / "workspace"
+        / "plugin-sources" / "pstack-123" / "vendor"
+    )
+    nested.mkdir(parents=True)
+    (nested / "plugin.json").write_text('{"name": "pstack"}', encoding="utf-8")
+    with pytest.raises(smoke.StepFailed, match="parked copy"):
+        smoke.assert_absent(tmp_path)
+
+
 def test_assert_absent_fails_on_a_copy_outside_the_generation_cache(tmp_path):
     copy = tmp_path / "backups" / "pstack-1"
     copy.mkdir(parents=True)
