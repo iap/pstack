@@ -205,7 +205,9 @@ Hermes-native only; for Cursor-side work install upstream pstack.
 
 Read the reported verdict and findings first, and fix or report the finding
 when you can. For a trusted-source install only, you can temporarily disable
-install scanning, retry, and restore the setting immediately:
+install scanning, retry, and restore the setting immediately. For a named
+profile, prefix every command below with `-p <profile>` as in Install, and
+keep the same profile for the check, the override, the install and the restore:
 
 ```sh
 hermes config get --json plugins.scan_on_install
