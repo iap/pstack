@@ -1009,6 +1009,56 @@ def test_rate_limit_reply_with_summary_marker_still_discounts_the_request():
     assert gate._trigger_state([first, notice, retry]) == (2, 1)
 
 
+def test_summary_quoting_the_rate_limit_marker_does_not_discount():
+    # A summary that quotes the marker while discussing it (here in a fence)
+    # is not a quota reply: the request stays spent.
+    def comment(login, body, created, cid):
+        return {"id": cid, "user": {"login": login}, "body": body, "created_at": created}
+
+    first = comment("iap", "@coderabbitai review", "2026-01-01", 1)
+    summary = comment(
+        "coderabbitai[bot]",
+        "<!-- This is an auto-generated comment: summarize by coderabbit.ai -->\n"
+        "```\n<!-- This is an auto-generated comment: rate limited by coderabbit.ai -->\n```\n"
+        "The gate treats that marker as a quota reply.",
+        "2026-01-01T12:00",
+        2,
+    )
+    retry = comment("iap", "@coderabbitai review", "2026-01-02", 3)
+    assert gate._trigger_state([first, summary, retry]) == (2, 2)
+
+
+def test_coderabbit_approval_waives_the_spent_trigger_limit():
+    head = "a" * 40
+    assert any(
+        "requested 2 times" in p
+        for p in gate.evaluate(
+            [CR_CLEAN, GREPTILE_OK], BODY_CLEAN, head_sha=head, ledger_head=head,
+            qodo_commit=head, cr_triggers=2, cr_attempts=2,
+        )
+    )
+    assert gate.evaluate(
+        [CR_CLEAN, GREPTILE_OK], BODY_CLEAN, head_sha=head, ledger_head=head,
+        qodo_commit=head, cr_triggers=2, cr_attempts=2, cr_approved=True,
+    ) == []
+
+
+def test_latest_coderabbit_review_decides_approval():
+    changed = {
+        "id": 1, "user": {"login": "coderabbitai[bot]"},
+        "state": "CHANGES_REQUESTED", "submitted_at": "2026-01-01",
+    }
+    approved = {
+        "id": 2, "user": {"login": "coderabbitai[bot]"},
+        "state": "APPROVED", "submitted_at": "2026-01-02",
+    }
+    assert gate._latest_coderabbit_review_approved([changed, approved])
+    assert not gate._latest_coderabbit_review_approved([changed])
+    assert not gate._latest_coderabbit_review_approved([])
+    # List order must not matter: the later submitted review decides.
+    assert gate._latest_coderabbit_review_approved([approved, changed])
+
+
 def test_three_coderabbit_attempts_block_even_when_rate_limited():
     head = "a" * 40
     problems = gate.evaluate(
