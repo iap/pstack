@@ -2,6 +2,16 @@
 
 All notable changes to the pstack-hermes port tooling will be documented in this file.
 
+## [1.2.0] - 2026-12-22
+
+### Added
+- `ketchup`: port the upstream catch-up skill. Load it as `pstack:ketchup`
+  (`/ketchup` with the external-dir route): it says in plain words what
+  changed since the user's last message, then lists every call waiting on
+  them with your pick, what it changes, the evidence and the risk, so they
+  can decide from the reply alone. The Cursor-only `/visualize` command is
+  replaced with plain chart guidance.
+
 ## [1.1.0] - 2026-12-21
 
 ### Added
