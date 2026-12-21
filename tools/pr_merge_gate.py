@@ -78,6 +78,9 @@ CODERABBIT_RATE_LIMIT_RE = re.compile(
 # A review summary quotes the gate's own rate-limit language, so it is never
 # the quota reply that rejected a request.
 CODERABBIT_SUMMARY_MARKER = "summarize by coderabbit.ai"
+# The quota reply is posted in summary shape and carries BOTH markers, so this
+# exact phrase wins over the summary check: it did reject the request.
+CODERABBIT_RATE_LIMITED_MARKER = "rate limited by coderabbit.ai"
 # Exact bot identity for the rate-limit notice: a human login that merely
 # starts with "coderabbit" must not discount a spent request.
 CODERABBIT_LOGINS = frozenset({"coderabbitai[bot]"})
@@ -273,6 +276,8 @@ def _rate_limit_notice(comment: dict) -> bool:
     if _login(comment) not in CODERABBIT_LOGINS:
         return False
     body = str(comment.get("body") or "")
+    if CODERABBIT_RATE_LIMITED_MARKER in body:
+        return True
     if CODERABBIT_SUMMARY_MARKER in body:
         return False
     return bool(CODERABBIT_RATE_LIMIT_RE.search(body))

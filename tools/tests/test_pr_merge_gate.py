@@ -988,6 +988,27 @@ def test_trigger_count_counts_two_human_requests_and_discounts_rate_limit():
     assert gate._trigger_state([first, lookalike, retry]) == (2, 2)
 
 
+def test_rate_limit_reply_with_summary_marker_still_discounts_the_request():
+    # CodeRabbit posts its quota reply in summary shape, carrying both the
+    # summary and the rate-limited markers. It did reject the request, so the
+    # documented retry must not count as a second spent trigger.
+    def comment(login, body, created, cid):
+        return {"id": cid, "user": {"login": login}, "body": body, "created_at": created}
+
+    first = comment("iap", "@coderabbitai review", "2026-01-01", 1)
+    notice = comment(
+        "coderabbitai[bot]",
+        "<!-- This is an auto-generated comment: summarize by coderabbit.ai -->\n"
+        "<!-- This is an auto-generated comment: rate limited by coderabbit.ai -->\n"
+        "> [!WARNING]\n> ## Review limit reached\n"
+        "> Next included review available in 18 minutes.",
+        "2026-01-01T12:00",
+        2,
+    )
+    retry = comment("iap", "@coderabbitai review", "2026-01-02", 3)
+    assert gate._trigger_state([first, notice, retry]) == (2, 1)
+
+
 def test_three_coderabbit_attempts_block_even_when_rate_limited():
     head = "a" * 40
     problems = gate.evaluate(
