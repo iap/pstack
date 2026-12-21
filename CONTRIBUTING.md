@@ -320,7 +320,9 @@ instead. A PR that changes a package surface (`skills/`, `config/`,
 its body like any other source change. A weekly
 [model-drift-watch](.github/workflows/model-drift-watch.yml) re-verifies
 every configured model slug against the provider catalog
-(`tools/slug_drift.py`). PRs are
+(`tools/slug_drift.py`), and a weekly
+[statechart-full-suite](.github/workflows/statechart-full-suite.yml) runs the
+full statechart suite, including the slow CLI suites the PR lane skips. PRs are
 auto-labeled by path (the palette is create-or-updated via the
 `labels-bootstrap` workflow after creating the repo or changing colors).
 

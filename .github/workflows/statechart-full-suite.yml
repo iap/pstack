@@ -1,0 +1,46 @@
+# Full statechart suite, off the PR path. The PR lane (ci.yml) runs only the
+# hermetic subset and excludes the two slow spawn-per-case suites, so a
+# regression in cli.test.ts or lean-cli.test.ts would otherwise surface only
+# when a human runs the suite. Weekly schedule plus manual dispatch; this
+# workflow is never a required check.
+
+name: statechart-full-suite
+
+on:
+  schedule:
+    - cron: "17 5 * * 1" # weekly, Monday 05:17 UTC
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: statechart-full-suite
+  cancel-in-progress: false
+
+jobs:
+  full-suite:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+
+      - name: Set up Bun
+        uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
+
+      - name: Set up Node
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "22"
+
+      - name: Install script dependencies
+        working-directory: skills/statechart/scripts
+        run: bun install --frozen-lockfile
+
+      # The slow suites the PR lane skips; TLA2TOOLS/Lean-gated cases skip
+      # themselves on a runner without those toolchains.
+      - name: Full suite
+        working-directory: skills/statechart/scripts
+        run: node --disable-warning=ExperimentalWarning --test test/*.test.ts
