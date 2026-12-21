@@ -173,6 +173,11 @@ one has already caught (or would have caught) a real defect here.
   `.github/actions/`, and no workflow re-inlines it.
 - **Minimal `permissions:` at workflow level**, widened only per job where a
   step needs it. Checkouts that never push set `persist-credentials: false`.
+- **Runner images stay on `-latest`** (`ubuntu-latest`, `windows-latest`):
+  they track GitHub's patched images, while the actions and tools the jobs
+  consume are SHA-pinned or locked. Pinning an image would also rename every
+  required check (`build (ubuntu-latest)`), so the Master ruleset must change
+  in the same commit - a deliberate decision, not a drive-by edit.
 - **Every job sets `timeout-minutes`.** A hung step otherwise burns the
   6-hour default before anyone notices.
 - **The labeler and `.github/workflows/round-ledger.yml` run on `workflow_run` (when `ci` completes), not `pull_request_target`**, because every `pull_request_target` run in this repo failed at startup with zero jobs (issue #271). Both execute the base branch's copy of the workflow with a write token, read PR state via the API, and never check out or execute PR content; the labeler resolves its `pr-number` from the run (or the head branch for fork runs) and sweeps all open PRs on a schedule for conflicted PRs that never get a `ci` run. Never add a PR-head checkout to either job; put such work in a `pull_request` workflow instead.
