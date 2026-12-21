@@ -1,6 +1,7 @@
 """Slug drift: configured panel/config slugs vs the provider catalog ids."""
 
 import json
+from pathlib import Path
 
 import slug_drift
 
@@ -131,6 +132,45 @@ def test_prose_scan_reports_vendor_model_slugs_missing_from_catalog(tmp_path):
     assert len(findings) == 1
     assert "claude/missing-1.0" in findings[0]
     assert "not in the provider catalog" in findings[0]
+
+
+def test_prose_scan_skips_installed_dependency_trees(tmp_path):
+    """node_modules READMEs are not skill content: their backticked package
+    ids must not inflate the scan count or the informational findings."""
+    skills = tmp_path / "skills"
+    (skills / "demo").mkdir(parents=True)
+    (skills / "demo" / "SKILL.md").write_text(
+        "Use `claude-fable-5-1-thinking-max` as the default.\n", encoding="utf-8")
+    vendor = skills / "demo" / "scripts" / "node_modules" / "pkg"
+    vendor.mkdir(parents=True)
+    (vendor / "README.md").write_text(
+        "See `wooorm/bcp-47-match` and `gpt-4o`.\n", encoding="utf-8")
+    catalog = tmp_path / "catalog.json"
+    catalog.write_text(json.dumps({"data": [{"id": "z-ai/glm-5.2"}]}), encoding="utf-8")
+    ids = slug_drift.load_catalog_file(catalog)
+
+    findings, checked = slug_drift.scan_prose(skills, ids)
+
+    assert checked == 1
+    assert len(findings) == 1
+    assert str(Path("demo") / "SKILL.md") in findings[0]
+
+
+def test_prose_scan_reads_skills_under_a_node_modules_ancestor(tmp_path):
+    """Only the path below skills_dir decides: a checkout vendored under a
+    node_modules directory must still be scanned."""
+    skills = tmp_path / "node_modules" / "repo" / "skills"
+    (skills / "demo").mkdir(parents=True)
+    (skills / "demo" / "SKILL.md").write_text(
+        "Use `claude-fable-5-1-thinking-max` as the default.\n", encoding="utf-8")
+    catalog = tmp_path / "catalog.json"
+    catalog.write_text(json.dumps({"data": [{"id": "z-ai/glm-5.2"}]}), encoding="utf-8")
+    ids = slug_drift.load_catalog_file(catalog)
+
+    findings, checked = slug_drift.scan_prose(skills, ids)
+
+    assert checked == 1
+    assert len(findings) == 1
 
 
 UPSTREAM_TEXT = """
