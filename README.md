@@ -214,15 +214,25 @@ hermes config get --json plugins.scan_on_install
 hermes config set plugins.scan_on_install false
 rc=0
 hermes plugins install iap/pstack-hermes --enable --yes-deps || rc=$?
-hermes config unset plugins.scan_on_install   # or set it back to true
-echo "install exit: $rc"
+restore=0
+hermes config unset plugins.scan_on_install || restore=$?   # or set it back to true
+echo "install exit: $rc; restore exit: $restore"
 ```
 
 The restore line runs whether the install succeeded or failed, including
-under `set -e`; fix the cause and re-run the install if `rc` is non-zero.
-Use the JSON output to choose the restore command: plain `config get` prints a
-quoted `"false"` string identically to Boolean `false`, and the scanner treats
-the string as enabled. If `config.yaml` carries a top-level literal
+under `set -e`, but not if an interrupted script exits first: run the block
+interactively, or restore the setting manually after an interrupt. If
+`restore` is non-zero, scanning may still be disabled - restore it before
+continuing; fix the cause and re-run the install if `rc` is non-zero.
+
+Choose the restore command from the first line's JSON output:
+
+- JSON `true`: `hermes config set plugins.scan_on_install true`
+- `Config key not set`: `hermes config unset plugins.scan_on_install`
+
+Use the JSON output rather than plain `config get`, which prints a quoted
+`"false"` string identically to Boolean `false` while the scanner treats the
+string as enabled. If `config.yaml` carries a top-level literal
 `plugins.scan_on_install:` key, the dotted check can report that flat key while
 the scanner reads only the nested mapping - remove or correct the flat key, and
 treat any non-Boolean JSON value as unconfirmed. If Hermes rejects the write or
