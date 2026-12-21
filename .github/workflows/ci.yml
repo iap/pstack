@@ -214,10 +214,10 @@ jobs:
           node-version: "22"
 
       # Hermetic subset of the upstream statechart suites (node --test).
-      # cli.test.ts and lean-cli.test.ts are slow spawn-per-case suites and
-      # stay manual via skills/statechart/scripts `npm test` equivalent
-      # (`node --test test/*.test.ts`); toolchain-gated cases skip here via
-      # their TLA2TOOLS/LEAN_SYSROOT guards.
+      # Discovery, not a hand list: every suite except the two slow
+      # spawn-per-case ones (cli.test.ts, lean-cli.test.ts), which the
+      # scheduled statechart-full-suite workflow runs in full.
+      # toolchain-gated cases skip here via their TLA2TOOLS/LEAN_SYSROOT guards.
       # Upstream harness assumes POSIX spawn/shebang semantics; native
       # Windows runners are excluded until that is addressed upstream.
       - name: Statechart hermetic tests
@@ -225,7 +225,9 @@ jobs:
         working-directory: skills/statechart/scripts
         run: |
           bun install --frozen-lockfile
-          node --disable-warning=ExperimentalWarning --test test/chart.test.ts test/messages.test.ts test/render.test.ts test/pipeline.test.ts test/plain-tlc.test.ts test/lean-attribute.test.ts test/lean-deps.test.ts test/lean-render.test.ts test/lean-steps.test.ts test/lean-view.test.ts test/tlc-out.test.ts test/corpus.test.ts test/config-fuzz.test.ts test/differential.test.ts test/lean-live.test.ts test/timeout.test.ts
+          mapfile -t suites < <(find test -maxdepth 1 -name '*.test.ts' \
+            ! -name 'cli.test.ts' ! -name 'lean-cli.test.ts' | sort)
+          node --disable-warning=ExperimentalWarning --test "${suites[@]}"
 
   pr-checklist:
     # Advisory: reports whether the PR's machine-checkable claims hold. It never
