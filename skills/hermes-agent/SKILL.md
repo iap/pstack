@@ -54,13 +54,14 @@ passing route arguments.
 
 To check `advanced-delegation` in a profile, do not infer it from a panel slug.
 Run `hermes -p <profile> config get --json delegation`: `backend` names the
-active backend (`default` is stock), and for `model_map`,
+configured backend (`default` is stock), and for `model_map`,
 `backends.model_map.options[].name` lists the accepted `option` values (a
-`profile_routes` backend lists its profiles instead). Pass `option` or
-`profile` only when that backend is active. For the plugin itself,
-`hermes -p <profile> plugins list --json --enabled` includes an entry named
-`advanced-delegation` when it is installed and enabled - but installed is not
-active: the delegation backend must also be selected.
+`profile_routes` backend lists its profiles instead). A backend change applies
+to the next session unless it was applied with `--now`, so check the current
+session's task schema before passing `option` or `profile`. For the plugin
+itself, `hermes -p <profile> plugins list --json --enabled` includes an entry
+named `advanced-delegation` when it is installed and enabled - but installed is
+not active: the delegation backend must also be selected.
 
 If the user types `subagent` or `agent swarm` for delegating, redirect to `delegate_task` (or the **swarm** skill for fan-out: `/swarm` when the skills dir is in `skills.external_dirs`, else `skill_view` id `pstack:swarm` on current Hermes — `agent-plugin-pstack-<digest>:swarm` on older releases). `<digest>` is the first 8 hex digits of the sha256 of the plugin key; use the registered namespace if the directory is renamed.
 
