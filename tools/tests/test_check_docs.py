@@ -1716,6 +1716,17 @@ def test_shipped_bot_letter_seat_forms_fail(tmp_path):
     assert len(problems) == 2, problems
 
 
+def test_shipped_bot_wrapped_letter_seat_forms_fail(tmp_path):
+    # The numeric-list marker exclusion stays for digits; a wrapped letter seat
+    # followed by punctuation is still a seat name.
+    _write(
+        tmp_path / "skills" / "demo" / "SKILL.md",
+        "Bot\nA. reviewed it.\nBot\nB) is attested.\n",
+    )
+    problems = check_docs.check_shipped_bot_vocabulary(tmp_path)
+    assert len(problems) == 2, problems
+
+
 def test_shipped_bot_qodo_handle_fails(tmp_path):
     _write(tmp_path / "skills" / "demo" / "SKILL.md", "@qodo false positive: intentional.\n")
     problems = check_docs.check_shipped_bot_vocabulary(tmp_path)
