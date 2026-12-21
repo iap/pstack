@@ -51,6 +51,16 @@ def test_both_routers_must_reach_verification(tmp_path):
         assert f"{rel}: missing link to docs/agent/verification.md" in problems
 
 
+def test_router_checks_titled_links(tmp_path):
+    root = _router_tree(tmp_path, "")
+    for title in ('"Local checks"', "'Local checks'", "(Local checks)"):
+        _write(
+            root / "AGENTS.md",
+            f"[checks](docs/agent/verification.md {title}) [bad](gone.md {title})",
+        )
+        assert check_docs.check_router_links(root) == ["AGENTS.md: broken link target gone.md"]
+
+
 def test_router_uses_only_referenced_definitions(tmp_path):
     root = _router_tree(tmp_path, "")
     definitions = "\n\n[Run checks]: <docs/agent/verification.md#checks>\n[unused]: gone.md\n"

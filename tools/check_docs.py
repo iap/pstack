@@ -67,7 +67,10 @@ HAND_WRITTEN_DOC_GLOBS = ("docs/*.md", "docs/agent/*.md")
 SCAN_EXTRA_DOCS = ("README.md",)
 INSTALL_ROUTE_DOCS = ("README.md", "docs/USING.md")
 
-LINK_RE = re.compile(r"\[[^\]]*\]\(([^)\s]+)\)")
+LINK_RE = re.compile(
+    r"\[[^\]]*\]\(\s*(<[^>\n]*>|[^()\s]+(?:\([^()\s]*\)[^()\s]*)*)"
+    r"""(?:\s+(?:"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|\([^()]*\)))?\s*\)"""
+)
 PATH_CELL_RE = re.compile(r"^\|\s*(?P<paths>(?:`[^`]+`[,\s]*)+)\|\s*(?P<kind>[^|]+?)\s*\|")
 BACKTICK_PATH_RE = re.compile(r"`([^`]+)`")
 WORKFLOW_TOKEN_RE = re.compile(r"`([A-Za-z0-9_.-]+\.ya?ml)`")
