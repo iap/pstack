@@ -454,7 +454,9 @@ for (const signal of ["SIGINT", "SIGTERM"] satisfies NodeJS.Signals[]) {
         return {
           dir: path.join(corpus, "DieHard"),
           ...fake,
-          reached: () => fs.existsSync(fake.pidFile),
+          // Non-empty: the fake writes the pid after the file exists, and
+          // assertGone(0) would probe the caller's own process group forever.
+          reached: () => fs.existsSync(fake.pidFile) && read(fake.pidFile) !== "",
         };
       });
       await assertGone(Number(read(pidFile)));
@@ -879,7 +881,7 @@ test("a view that ends the check while TLC runs stops TLC, and the command exits
     java,
     view: writeView(
       'import fs from "node:fs";\n' +
-        `setInterval(() => fs.existsSync(${JSON.stringify(pidFile)}) && process.exit(1), 20);\n` +
+        `setInterval(() => fs.existsSync(${JSON.stringify(pidFile)}) && fs.statSync(${JSON.stringify(pidFile)}).size > 0 && process.exit(1), 20);\n` +
         "export const state = (v) => JSON.stringify(v);\n",
     ),
   });
