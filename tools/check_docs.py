@@ -67,10 +67,22 @@ HAND_WRITTEN_DOC_GLOBS = ("docs/*.md", "docs/agent/*.md")
 SCAN_EXTRA_DOCS = ("README.md",)
 INSTALL_ROUTE_DOCS = ("README.md", "docs/USING.md")
 
-LINK_RE = re.compile(
-    r"\[[^\]]*\]\(\s*(<[^>\n]*>|[^()\s]+(?:\([^()\s]*\)[^()\s]*)*)"
-    r"""(?:\s+(?:"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|\([^()]*\)))?\s*\)"""
-)
+
+def _inline_link_pattern() -> re.Pattern[str]:
+    # CommonMark parsers may bound balanced destination nesting at 32 levels.
+    atom = r"(?:\\[^\n]|[^()\s\\])"
+    path = atom
+    for _ in range(32):
+        path = rf"(?:{atom}|\({path}*\))"
+    title = r""""(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|\((?:\\.|[^()\\])*\)"""
+    space = r"[ \t]*(?:\n[ \t]*)?"
+    return re.compile(
+        rf"\[[^\]]*\]\({space}(<[^>\n]*>|{path}+)"
+        rf"(?:(?=\s){space}(?:{title}))?{space}\)"
+    )
+
+
+LINK_RE = _inline_link_pattern()
 PATH_CELL_RE = re.compile(r"^\|\s*(?P<paths>(?:`[^`]+`[,\s]*)+)\|\s*(?P<kind>[^|]+?)\s*\|")
 BACKTICK_PATH_RE = re.compile(r"`([^`]+)`")
 WORKFLOW_TOKEN_RE = re.compile(r"`([A-Za-z0-9_.-]+\.ya?ml)`")
@@ -239,7 +251,10 @@ def _router_targets(text: str) -> list[str]:
     for match in definition.finditer(text):
         definitions.setdefault(normalize(match[1]), match[2])
     prose = definition.sub("", text)
-    targets = [m[1] for m in LINK_RE.finditer(prose) if not m.start() or prose[m.start() - 1] != "!"]
+    targets = [
+        m[1] for m in LINK_RE.finditer(prose)
+        if not m.start() or prose[m.start() - 1] != "!"
+    ]
     if definitions:
         prose = LINK_RE.sub("", prose)
         reference = re.compile(r"(!?)\[([^\[\]]+)\](?:\[([^\[\]]*)\])?")

@@ -61,6 +61,20 @@ def test_router_checks_titled_links(tmp_path):
         assert check_docs.check_router_links(root) == ["AGENTS.md: broken link target gone.md"]
 
 
+def test_link_destinations_and_titles_respect_paragraphs(tmp_path):
+    root = _router_tree(tmp_path, "")
+    _write(root / "AGENTS.md", r"[checks](docs/agent/verification.md (release \(candidate\)))")
+    assert check_docs.check_router_links(root) == []
+    _write(root / "AGENTS.md", "[checks](docs/agent/verification.md\n\n)")
+    assert check_docs.check_router_links(root) == [
+        "AGENTS.md: missing link to docs/agent/verification.md"
+    ]
+    _write(root / "README.md", "[missing](gone(one(two)))")
+    assert check_docs.check_readme_links(root) == [
+        "README.md: broken link target gone(one(two))"
+    ]
+
+
 def test_router_uses_only_referenced_definitions(tmp_path):
     root = _router_tree(tmp_path, "")
     definitions = "\n\n[Run checks]: <docs/agent/verification.md#checks>\n[unused]: gone.md\n"
