@@ -7,7 +7,8 @@ migration left `AGENTS.md` and `CONTRIBUTING.md` describing a `pstack/`
 subdirectory that no longer exists. This tool checks the facts that actually
 broke:
 
-1. Router links in `AGENTS.md` / `docs/agent/README.md` resolve.
+1. Claude imports `AGENTS.md`, both routers reach the verification guide,
+   and the routers' and guide's local links resolve.
 2. `docs/agent/layout.md` and `.gitattributes` agree in both directions:
    generated/copied rows must be marked generated, hand-written rows must
    not be, and every generated marker must appear in layout.md.
@@ -31,6 +32,7 @@ broke:
 11. Shipped skills keep bot-review vocabulary generic: no Bot 1/2 seat
     names, trigger handles, vendor bot names or links to the repo-only
     bot-review SSOT, which the release zip does not ship.
+12. Repository paths in agent instructions and verification commands exist.
 
 Exit codes: 0 clean; 1 drift found; 2 unreadable input.
 """
@@ -49,9 +51,11 @@ from urllib.parse import urlparse
 ROOT = Path(__file__).resolve().parents[1]
 
 ROUTER_DOCS = ("AGENTS.md", "docs/agent/README.md")
+VERIFICATION_DOC = "docs/agent/verification.md"
 README_DOC = Path("README.md")
 HAND_WRITTEN_DOCS = (
     "AGENTS.md",
+    "CLAUDE.md",
     "CONTRIBUTING.md",
     "SECURITY.md",
     ".github/PULL_REQUEST_TEMPLATE.md",
@@ -63,7 +67,22 @@ HAND_WRITTEN_DOC_GLOBS = ("docs/*.md", "docs/agent/*.md")
 SCAN_EXTRA_DOCS = ("README.md",)
 INSTALL_ROUTE_DOCS = ("README.md", "docs/USING.md")
 
-LINK_RE = re.compile(r"\[[^\]]*\]\(([^)\s]+)\)")
+
+def _inline_link_pattern() -> re.Pattern[str]:
+    # CommonMark parsers may bound balanced destination nesting at 32 levels.
+    atom = r"(?:\\[^\n]|[^()\s\\])"
+    path = atom
+    for _ in range(32):
+        path = rf"(?:{atom}|\({path}*\))"
+    title = r""""(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|\((?:\\.|[^()\\])*\)"""
+    space = r"[ \t]*(?:\n[ \t]*)?"
+    return re.compile(
+        rf"\[[^\]]*\]\({space}(<[^>\n]*>|{path}+)"
+        rf"(?:(?=\s){space}(?:{title}))?{space}\)"
+    )
+
+
+LINK_RE = _inline_link_pattern()
 PATH_CELL_RE = re.compile(r"^\|\s*(?P<paths>(?:`[^`]+`[,\s]*)+)\|\s*(?P<kind>[^|]+?)\s*\|")
 BACKTICK_PATH_RE = re.compile(r"`([^`]+)`")
 WORKFLOW_TOKEN_RE = re.compile(r"`([A-Za-z0-9_.-]+\.ya?ml)`")
@@ -220,21 +239,54 @@ def _doc_paths(root: Path) -> list[Path]:
     return list(seen)
 
 
+def _router_targets(text: str) -> list[str]:
+    """Resolve inline links and used full, collapsed and shortcut references."""
+    def normalize(label: str) -> str:
+        return " ".join(label.split()).casefold()
+
+    _, text = _agent_markdown(text)
+    text = re.sub(r"<!--.*?-->", "", text, flags=re.DOTALL)
+    definitions: dict[str, str] = {}
+    definition = re.compile(r"^ {0,3}\[([^\[\]\n]+)\]:[ \t]*(\S+).*$", re.MULTILINE)
+    for match in definition.finditer(text):
+        definitions.setdefault(normalize(match[1]), match[2])
+    prose = definition.sub("", text)
+    targets = [
+        m[1] for m in LINK_RE.finditer(prose)
+        if not m.start() or prose[m.start() - 1] != "!"
+    ]
+    if definitions:
+        prose = LINK_RE.sub("", prose)
+        reference = re.compile(r"(!?)\[([^\[\]]+)\](?:\[([^\[\]]*)\])?")
+        for image, label, key in reference.findall(prose):
+            target = definitions.get(normalize(key or label))
+            if target and not image:
+                targets.append(target)
+    return targets
+
+
 def check_router_links(root: Path = ROOT) -> list[str]:
     problems: list[str] = []
-    for rel in ROUTER_DOCS:
+    claude = root / "CLAUDE.md"
+    if not claude.is_file() or not re.match(r"\s*@AGENTS\.md\s*$", _read(claude), re.MULTILINE):
+        problems.append("CLAUDE.md: start with @AGENTS.md to import the maintenance rules")
+    for rel in (*ROUTER_DOCS, VERIFICATION_DOC):
         doc = root / rel
         if not doc.is_file():
-            problems.append(f"{rel}: missing router doc")
+            problems.append(f"{rel}: missing agent guide")
             continue
-        for target in LINK_RE.findall(_read(doc)):
+        destinations = set()
+        for target in _router_targets(_read(doc)):
             if target.startswith("<") and target.endswith(">"):
                 target = target[1:-1]  # CommonMark angle-bracket destination
             if target.startswith(("http://", "https://", "mailto:", "#")):
                 continue
             resolved = (doc.parent / target.split("#", 1)[0]).resolve()
+            destinations.add(resolved)
             if not resolved.exists():
                 problems.append(f"{rel}: broken link target {target}")
+        if rel in ROUTER_DOCS and (root / VERIFICATION_DOC).resolve() not in destinations:
+            problems.append(f"{rel}: missing link to {VERIFICATION_DOC}")
     return problems
 
 
@@ -1349,8 +1401,8 @@ def check_release_version(root: Path = ROOT) -> list[str]:
 SPAN_SPLIT_RE = re.compile(r"[\s|()\[\],;]+")
 
 
-def _agents_spans(text: str) -> list[str]:
-    """Backticked spans in prose, plus every line inside a fenced block.
+def _agent_markdown(text: str) -> tuple[list[str], str]:
+    """Separate code spans and fenced lines from the prose used for link checks.
 
     A code span cannot cross a blank line, so prose spans match with that bound
     instead of splitting the document (a split would break fence pairing). A
@@ -1358,15 +1410,18 @@ def _agents_spans(text: str) -> list[str]:
     checked too, blank lines included.
     """
     spans: list[str] = []
+    sections: list[str] = []
     fence: str | None = None
     prose: list[str] = []
 
     def flush() -> None:
         body = "\n".join(prose)
-        spans.extend(
-            match.group(2)
-            for match in re.finditer(r"(`+)((?:(?!\n[ \t]*\n).)+?)\1", body, re.DOTALL)
-        )
+
+        def collect(match: re.Match[str]) -> str:
+            spans.append(match.group(2))
+            return "\0"
+
+        sections.append(re.sub(r"(`+)((?:(?!\n[ \t]*\n).)+?)\1", collect, body, flags=re.DOTALL))
         prose.clear()
 
     for line in text.splitlines():
@@ -1386,21 +1441,22 @@ def _agents_spans(text: str) -> list[str]:
         else:
             prose.append(line)
     flush()
-    return spans
+    return spans, "\n\n".join(sections)
 
 
-def check_agents_command_paths(root: Path = ROOT) -> list[str]:
-    """Every repo-relative path named in an AGENTS.md span exists.
+def _command_path_problems(root: Path, rel: str) -> list[str]:
+    """Every repo-relative path named in a code span or fenced block exists.
 
     Tokens that name a tool, an env var, a flag, a placeholder, a URL or another
     repository (``owner/repo``) are skipped: only a token whose first segment
     exists at the root is judged.
     """
-    agents = root / "AGENTS.md"
-    if not agents.is_file():
+    doc = root / rel
+    if not doc.is_file():
         return []
     problems: list[str] = []
-    for span in _agents_spans(_read(agents)):
+    spans, _ = _agent_markdown(_read(doc))
+    for span in spans:
         for raw in SPAN_SPLIT_RE.split(span):
             token = raw.strip("\"'").rstrip(".,:")
             while token.startswith("./"):
@@ -1416,12 +1472,16 @@ def check_agents_command_paths(root: Path = ROOT) -> list[str]:
             if not (root / token.split("/")[0]).exists():
                 continue
             if not (root / token.rstrip("/")).exists():
-                problems.append(f"AGENTS.md names a missing path: {token}")
+                problems.append(f"{rel} names a missing path: {token}")
     return problems
 
 
+def check_agents_command_paths(root: Path = ROOT) -> list[str]:
+    return _command_path_problems(root, "AGENTS.md") + _command_path_problems(root, VERIFICATION_DOC)
+
+
 CHECKS = (
-    ("router links resolve", check_router_links),
+    ("agent entry points and verification links resolve", check_router_links),
     ("layout matches .gitattributes", check_layout_manifest),
     ("no stale package subdirectory paths", check_stale_paths),
     ("no stale subdirectory-install route", check_stale_install_route),
@@ -1436,7 +1496,7 @@ CHECKS = (
     ("shipped skills keep bot-review vocabulary generic", check_shipped_bot_vocabulary),
     ("README skill catalog matches skills on disk", check_readme_skill_catalog),
     ("README links resolve", check_readme_links),
-    ("AGENTS.md paths exist", check_agents_command_paths),
+    ("agent and verification command paths exist", check_agents_command_paths),
 )
 
 

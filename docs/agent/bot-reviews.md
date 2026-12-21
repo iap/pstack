@@ -854,9 +854,8 @@ only if the CODEOWNER wants a Bot-B review on bot PRs.
 
 ## Verification before merge (local)
 
-`uv run --frozen ruff check tools` · `uv run --frozen pytest -q` ·
-`uv run --frozen tools/validate.py` (includes the banned-construct scan) ·
-`uv run --frozen python tools/check_docs.py`. See `AGENTS.md` § Verify for the full block.
+Run the [local checks](verification.md) against the current head and record
+the results. The machine gate cannot attest local verification.
 
 ## Related
 

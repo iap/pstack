@@ -25,7 +25,7 @@ the contract is strict — read this once and the CI will never surprise you.
 
 | Read | For |
 |---|---|
-| [AGENTS.md](AGENTS.md) | triage (this repo vs hermes vs upstream), work loop, hermes verify, vocabulary |
+| [AGENTS.md](AGENTS.md) | maintenance scope, ownership, task guides and product policy |
 | [README.md](README.md) | project identity, install, verification summary, naming table |
 | [docs/standalone-decisions.md](docs/standalone-decisions.md) | standalone decisions (identity, versioning, provenance) |
 
@@ -35,34 +35,20 @@ converter was retired in #156 — there is no rebuild step.
 
 ## Setup
 
-```sh
-set -euo pipefail
-uv sync --locked                          # pinned CPython 3.11 + dev group (pyyaml, pytest, ruff, actionlint-py, shellcheck-py)
-uv run --frozen tools/validate.py         # must exit 0 before you start
-uv run --frozen pytest -q                 # unit tests for the tooling
-uv run --frozen ruff check tools          # lint
-uv run --frozen python tools/check_docs.py  # docs drift gate
-```
+Install [uv](https://docs.astral.sh/uv/) and Node. Use
+[Bun](https://bun.sh) for the bundled TypeScript tools. Python is pinned
+via `.python-version` and dependencies via `uv.lock`. The development group
+includes PyYAML, pytest, Ruff, actionlint-py and shellcheck-py.
 
-Python is pinned via `.python-version` and `uv.lock`; never commit interpreter
-or dependency drift.
-
-The poteto-mode checker scripts additionally need
-[Bun](https://bun.sh) (CI runs the same suite):
-
-```sh
-bun run test                              # deps + `bun test orch watch-pr bootstrap.test.ts check-plan.test.ts host-env.test.ts` (run from skills/poteto-mode/scripts)
-bun run typecheck                         # deps + tsc --noEmit --strict
-```
-
-The `check-plan` regressions in `pytest` call `node skills/poteto-mode/scripts/check-plan.mjs`, so
-`node` must be on `PATH` for the full Python suite.
+Follow [verification](docs/agent/verification.md) for the initial sync,
+validation, platform-specific tests and additional checks by change type.
+Never commit interpreter or dependency drift.
 
 ## The pipeline
 
-1. **Edit** — change the package surfaces (`plugin.json`, `skills/`,
-   `config/`, `README.md`, `LICENSE`, `NOTICE.md`) directly at the repository
-   root. The final upstream SHA `c47b1284` survives as historical context in
+1. **Edit** — use the [layout guide](docs/agent/layout.md) to find the source.
+   Follow the [model panel procedure](#change-the-model-panel) for the derived
+   configuration. The final upstream SHA `c47b1284` survives as historical context in
    `CHANGELOG.md`; git history preserves the retired converter.
 2. **Validate** — `tools/validate.py` runs the five-stage ladder (static →
    gold manifest → gold load → doctor → repo YAML). The static stage includes the
@@ -75,12 +61,9 @@ The `check-plan` regressions in `pytest` call `node skills/poteto-mode/scripts/c
    count is **derived from the package**, not hardcoded — structural changes
    flow through automatically. Dependency installs (`node_modules/`) created
    by script verification are exempt from the scans.
-3. **Doctor** — `hermes plugins doctor` for install-relevant changes
-   (maintainer machine; needs the hermes venv). Select the target explicitly:
-   from the repo root pass the branch tree (`hermes plugins doctor "$PWD"
-   --ci`); for the installed package run `hermes plugins doctor pstack
-   --ci` from outside the repo. The bare name is ambiguous when run inside the
-   checkout.
+3. **Doctor** — for install-relevant changes, follow the
+   [Hermes doctor instructions](docs/agent/verification.md#hermes-doctor)
+   on a machine with Hermes installed.
 4. **Release** — pushes to `master` validate the tree; nothing is published
    from a branch. A signed `v*` tag plus the dispatched `release` workflow is
    the only publishing path, and the GitHub Release is the artifact of record.
@@ -93,9 +76,8 @@ The `check-plan` regressions in `pytest` call `node skills/poteto-mode/scripts/c
   resolve the user's trunk and environment at runtime
   ([portable defaults](docs/agent/portable-defaults.md)).
 
-- `plugin.json`, `skills/`, `config/`, `README.md`, `LICENSE` and
-  `NOTICE.md` are **hand-written source** at the repository root — edit them
-  directly, then validate.
+- Edit `plugin.json`, `skills/`, `README.md`, `LICENSE` and `NOTICE.md` directly.
+  The shipped `config/models.json` is a [derived copy](#change-the-model-panel).
 - **Banned constructs** are defined once in `tools/bans.py` (6 security needles in 3 families: the `tailscale.com/install.sh` installer, the `FOR_AGENTS.md` persistence pattern, and the hardcoded loopback endpoint `127.0.0.1:4173` in `http`, `https`, `ws` and `wss` forms) and the narrower adaptation-pattern list `HERMES_ADAPTATION_BANS` in `tools/validate.py`. The security needles are enforced by `tools/validate.py` and the CI scanner gate (`tools/scanner_gate.py`); `HERMES_ADAPTATION_BANS` and the Phase-1 T9 checks run in `tools/validate.py`. The delegation/transcript vocabulary lists in `tools/bans.py` are intentionally empty (reverted): `scanner_gate.py --vocab-only` is a no-op, so aliases such as `Task` and `AskQuestion` are documented redirects, not gate-blocked tokens. Inline legacy model slugs in skill prose (e.g. a superseded default kept as fallback documentation) are intentional fallback documentation, not banned.
 - Encoding: LF-only, no BOM (`.gitattributes` enforces; validate.py fails on
   drift).
@@ -186,15 +168,14 @@ one has already caught (or would have caught) a real defect here.
 
 ### Add or change a package surface
 
-1. Edit the surface directly (`plugin.json`, `skills/`, `config/`,
-   `README.md`, `LICENSE`, `NOTICE.md`).
-2. Create a tracking issue recording the scope and **reviewer check**.
+1. Create or identify a tracking issue recording the scope and **reviewer check**.
+2. Edit the source identified in the [layout guide](docs/agent/layout.md).
 3. If the change has a checkable scope, add a unit test
    (`tools/tests/` holds the patterns).
 4. Bump `plugin.json` version and add a `CHANGELOG.md` entry in the same
    PR (standalone versioning policy in
    [docs/standalone-decisions.md](docs/standalone-decisions.md)).
-5. `uv run --frozen tools/validate.py` and the full local suite, then PR with
+5. Run the [local checks](docs/agent/verification.md) and open a PR with
    the edited tree.
 
 ### Standalone maintenance
@@ -318,8 +299,8 @@ only the intended diff, `hermes plugins doctor <pkg> --ci` exit 0 for
 install-relevant changes, and a clean banned-construct scan (output or CI
 build link), plus the poteto-mode Bun suite (`bun run test` / `bun run typecheck`).
 Install-relevant changes run doctor locally from the repo root or the
-installed package (see [AGENTS.md](AGENTS.md)); no hosted runner has hermes,
-so CI runs validate, the scanner, the Bun suite, unit tests, and lint
+installed package (see [verification](docs/agent/verification.md#hermes-doctor)).
+Hosted runners lack Hermes, so CI runs validate, the scanner, the Bun suite, unit tests, and lint
 instead. A PR that changes a package surface (`skills/`, `config/`,
 `README.md`, `LICENSE`, `plugin.json`) describes the change in
 its body like any other source change. A weekly
@@ -369,9 +350,8 @@ template, issue bodies). They carry more weight than a plain `> Note.` block.
   commit messages — they stay plain text. Say it in the subject line or the
   body as normal prose. The `type(scope): summary` convention already carries
   the what/why; add a second line for the why if it doesn't fit.
-- **The package surfaces.** `skills/`, `config/`, `README.md`,
-  `LICENSE` and `plugin.json` are hand-written source. Follow the same
-  callout convention in package prose as in hand-written docs.
+- **Package prose.** Follow the same callout convention in shipped
+  Markdown as in hand-written docs.
 
 
 <!-- /coderabbit-ai-generated:v1 -->

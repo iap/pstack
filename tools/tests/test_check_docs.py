@@ -7,6 +7,7 @@ that no longer exists (after-install.md). The final test runs the gate against
 this repository so the checked-in docs cannot drift again.
 """
 
+import subprocess
 import sys
 from pathlib import Path
 
@@ -20,8 +21,10 @@ def _write(path: Path, text: str) -> None:
 
 
 def _router_tree(tmp_path: Path, agents: str) -> Path:
-    _write(tmp_path / "AGENTS.md", agents)
-    _write(tmp_path / "docs" / "agent" / "README.md", "# router\n")
+    _write(tmp_path / "CLAUDE.md", "@AGENTS.md\n")
+    _write(tmp_path / "AGENTS.md", agents + "[checks](docs/agent/verification.md#checks)\n")
+    _write(tmp_path / "docs/agent/README.md", "[checks](./verification.md)\n")
+    _write(tmp_path / "docs/agent/verification.md", "# Checks\n")
     return tmp_path
 
 
@@ -29,6 +32,103 @@ def test_router_links_resolve(tmp_path):
     root = _router_tree(tmp_path, "[layout](docs/agent/layout.md)\n[ext](https://example.com)\n")
     _write(tmp_path / "docs" / "agent" / "layout.md", "# layout\n")
     assert check_docs.check_router_links(root) == []
+
+
+def test_claude_needs_an_active_import(tmp_path):
+    root = _router_tree(tmp_path, "")
+    _write(root / "CLAUDE.md", "Read `@AGENTS.md` for details.\n")
+    assert any("CLAUDE.md" in item for item in check_docs.check_router_links(root))
+    _write(root / "CLAUDE.md", "@AGENTS.md")
+    assert check_docs.check_router_links(root) == []
+
+
+def test_both_routers_must_reach_verification(tmp_path):
+    root = _router_tree(tmp_path, "")
+    _write(root / "AGENTS.md", "[index](docs/agent/README.md)\n")
+    _write(root / "docs/agent/README.md", "verification.md\n")
+    problems = check_docs.check_router_links(root)
+    for rel in ("AGENTS.md", "docs/agent/README.md"):
+        assert f"{rel}: missing link to docs/agent/verification.md" in problems
+
+
+def test_router_checks_titled_links(tmp_path):
+    root = _router_tree(tmp_path, "")
+    for title in ('"Local checks"', "'Local checks'", "(Local checks)"):
+        _write(
+            root / "AGENTS.md",
+            f"[checks](docs/agent/verification.md {title}) [bad](gone.md {title})",
+        )
+        assert check_docs.check_router_links(root) == ["AGENTS.md: broken link target gone.md"]
+
+
+def test_link_destinations_and_titles_respect_paragraphs(tmp_path):
+    root = _router_tree(tmp_path, "")
+    _write(root / "AGENTS.md", r"[checks](docs/agent/verification.md (release \(candidate\)))")
+    assert check_docs.check_router_links(root) == []
+    _write(root / "AGENTS.md", "[checks](docs/agent/verification.md\n\n)")
+    assert check_docs.check_router_links(root) == [
+        "AGENTS.md: missing link to docs/agent/verification.md"
+    ]
+    _write(root / "README.md", "[missing](gone(one(two)))")
+    assert check_docs.check_readme_links(root) == [
+        "README.md: broken link target gone(one(two))"
+    ]
+
+
+def test_router_uses_only_referenced_definitions(tmp_path):
+    root = _router_tree(tmp_path, "")
+    definitions = "\n\n[Run checks]: <docs/agent/verification.md#checks>\n[unused]: gone.md\n"
+    for link in ("[verify][RUN  checks]", "[Run checks][]", "[Run checks]"):
+        _write(root / "AGENTS.md", link + definitions)
+        assert check_docs.check_router_links(root) == []
+    for text in ("", "![image][Run checks]", "[Run checks](CLAUDE.md)"):
+        _write(root / "AGENTS.md", text + definitions)
+        assert check_docs.check_router_links(root) == [
+            "AGENTS.md: missing link to docs/agent/verification.md"
+        ]
+
+
+def test_docs_gate_starts_without_site_packages():
+    # The companion eval harness invokes the script with its own interpreter.
+    subprocess.run([sys.executable, "-S", check_docs.__file__], check=True)
+
+
+def test_router_ignores_link_examples_in_code(tmp_path):
+    root = _router_tree(tmp_path, "")
+    for example in (
+        "![guide](docs/agent/verification.md)",
+        "`[checks][guide]`\n\n[guide]: docs/agent/verification.md",
+        "```md\n[checks][guide]\n\n[guide]: docs/agent/verification.md\n```",
+        "~~~\n[guide](docs/agent/verification.md) [broken](gone.md)\n~~~",
+    ):
+        _write(root / "AGENTS.md", example)
+        assert check_docs.check_router_links(root) == [
+            "AGENTS.md: missing link to docs/agent/verification.md"
+        ]
+
+
+def test_missing_verification_guide_blocks_checks(tmp_path):
+    _write(tmp_path / "AGENTS.md", "[checks](docs/agent/verification.md)\n")
+    _write(tmp_path / "docs/agent/README.md", "[checks](verification.md)\n")
+    _write(tmp_path / "CLAUDE.md", "@AGENTS.md\n")
+    problems = check_docs.check_router_links(tmp_path)
+    assert "docs/agent/verification.md: missing agent guide" in problems
+
+
+def test_verification_links_and_command_paths_use_different_bases(tmp_path):
+    root = _router_tree(tmp_path, "")
+    _write(root / "tools/live.py", "pass\n")
+    _write(
+        root / "docs/agent/verification.md",
+        "[live](../../tools/live.py) [gone](no-guide.md)\n"
+        "```sh\nuv run --frozen tools/live.py\nuv run --frozen tools/gone.py\n```\n",
+    )
+    assert check_docs.check_router_links(root) == [
+        "docs/agent/verification.md: broken link target no-guide.md"
+    ]
+    assert check_docs.check_agents_command_paths(root) == [
+        "docs/agent/verification.md names a missing path: tools/gone.py"
+    ]
 
 
 def test_agents_command_paths_must_exist(tmp_path):

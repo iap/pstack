@@ -10,11 +10,10 @@ Layout paths: [layout.md](layout.md). Review loop: [bot-reviews.md](bot-reviews.
 - **No drive-by changes.** No renames, reformatting, comment cleanup,
   dependency bumps, or unrelated refactors in a focused PR — they make review
   and revert harder.
-- **Package surfaces are hand-written source.** `plugin.json`, `skills/`,
-  `config/`, `README.md`, `LICENSE` are edited directly (see
-  [layout.md](layout.md)); there is no converter or rebuild step.
-- **Out-of-scope finding → issue or separate PR.** Link it; do not silently
-  widen the diff.
+- Follow [layout.md](layout.md) for source ownership, including the derived
+  model panel. Edit the source in place. There is no rebuild step.
+- Report unrelated findings separately. Link an existing issue or PR when
+  available. Publish follow-ups only when authorized.
 - **Never touch** attribution, or re-add the excluded `benny` /
   `make-bot-ui` slots.
 - **Two fixes in one file for different reasons:** land them separately so each
@@ -22,14 +21,13 @@ Layout paths: [layout.md](layout.md). Review loop: [bot-reviews.md](bot-reviews.
 
 ## Parallel work
 
-Prefer parallel `delegate_task` workers for independent, read-mostly work:
-
-- triaging multiple review findings, exploring call sites, running tests/lint,
-  reading logs, cross-checking docs.
+Use the host's native delegation tools (such as Hermes `delegate_task`) for
+independent triage, call-site searches, checks and log or doc reviews when
+available and permitted. Otherwise work sequentially.
 
 Keep **one writer per file**:
 
-- The coordinator owns the branch: edits, rebase, push, thread replies.
+- The coordinator owns branch updates, integration, pushes and thread replies.
 - Partition edits by file or area; integrate serially; run the full gate once
   after integration.
 - Delegated workers return commands and outputs, never "it works". They do not
@@ -37,7 +35,7 @@ Keep **one writer per file**:
 
 Do **not** parallelize:
 
-- rebase / force-push / branch switching;
+- branch updates, pushes or branch switching;
 - `CHANGELOG.md` and shared config (`.github/`, `tools/check_*.py` lists);
 - anything that touches the same file.
 
@@ -113,14 +111,15 @@ Stop spawning when the remaining work is one file or one command.
 - **Parallel machines.** Each machine or worktree owns its checkout and
   `HERMES_HOME`; fetch the trunk before reads and never treat a stale local
   checkout as current ([portable-defaults.md](portable-defaults.md)).
-  Out-of-scope or foreign findings become an issue or a separate PR, not an
-  edit in this diff.
 
 ### Multiple agents on one repository
 
 Two agents can work this repository at once from different devices, OSes, or
 worktrees, and both run as the same GitHub account. Coordinate through the
-issue, not through refs.
+issue. Read-only investigation needs no claim. For a local proposal without
+permission to post, keep the work isolated and the claim unpublished.
+Before taking ownership of shared implementation, follow the claim process
+below and [post attribution](post-attribution.md).
 
 - **Claim first.** Check the issue's assignees, open PRs and recent comments;
   if it is already claimed, take another issue or ask the user. Otherwise post
@@ -140,45 +139,25 @@ issue, not through refs.
   PR conversation). One in-flight requested review holds the repo-wide
   capacity; a rate-limited request reserves nothing. Bot-authored PRs keep
   no seat unless the CODEOWNER assigns one.
-- **Shared trunk.** Fetch before you branch or rebase. Never merge trunk into
-  another agent's PR or rebase it yourself; leave `master` fast-forwardable for
-  the next `git pull --ff-only`.
+- **Shared trunk.** Fetch before branching or updating your own PR.
+  [Merge the base into the PR branch](bot-reviews.md#branch-updates).
+  Never rebase a PR or update another owner's branch. Keep `master`
+  fast-forwardable for the next `git pull --ff-only`.
 - **One owner per stack.** A stack's branches are shared state: only the
   stack owner pushes to or restacks them, and independent issues do not stack
   at all - a single branch is the default.
-- **Different environments.** Agents may run different OSes: never assume
-  paths, `bash`, or line endings ([portable-defaults.md](portable-defaults.md)).
-  Concrete hazards: (1) the repo is LF-only (`.gitattributes` pins `* text=auto
-  eol=lf`; `validate.py` fails on CRLF/BOM). That attribute keeps tracked text
-  at LF on checkout regardless of `core.autocrlf`, so the real risk is an
-  editor or tool writing CRLF or a BOM into a file - save files as UTF-8
-  without BOM and never commit a line-ending-only diff; (2) POSIX-shell tests
-  carry the `needs_bash` marker and are deselected on Windows - run
-  `uv run --frozen pytest -q -m "not needs_bash"` there, because a Git-Bash
-  launcher on those tests can hang; (3) the Verify block below uses bash `\`
-  continuations - in cmd/PowerShell run each command separately; (4) each
-  worktree on a different OS needs its own `uv sync --locked` and its own
-  `bun install --frozen-lockfile` in `skills/poteto-mode/scripts/` - never copy
-  `.venv`/`node_modules` across OSes.
+- **Different environments.** Respect [portable defaults](portable-defaults.md).
+  Save UTF-8 without BOM and use LF even on Windows. Avoid line-ending-only
+  diffs. Install dependencies in each worktree and never copy `.venv` or
+  `node_modules` across systems.
 
 ## Verify
 
-```sh
-uv sync --locked && \
-uv run --frozen tools/validate.py && \
-uv run --frozen pytest -q && \
-uv run --frozen ruff check tools && \
-uv run --frozen python tools/check_docs.py
-```
-
-On Windows, use `uv run --frozen pytest -q -m "not needs_bash"` in place of the
-third command - the unfiltered run includes the `needs_bash` tests, which are
-deselected there (see hazard (2) above).
-
-Run the gate after integration, not per subagent (see
-[AGENTS.md](../../AGENTS.md)).
+Run the [verification guide](verification.md) once after integration.
+Follow its Windows instructions to avoid hanging POSIX shell tests.
 
 ## Review handoff
 
-Push, then drive [bot-reviews.md](bot-reviews.md) to clean. Do not merge while a
-bot finding or a CI failure is open on the head SHA.
+If authorized to push and manage the PR, follow [bot-reviews.md](bot-reviews.md)
+through review. Otherwise report the local result and outstanding steps.
+Never merge with open findings or failed checks on the current head.
