@@ -175,7 +175,10 @@ def scan_prose(skills_dir: Path, ids: set[str]) -> tuple[list[str], int]:
     for md in sorted(skills_dir.rglob("*.md")):
         # Installed dependency trees are not skill content: their READMEs carry
         # backticked package ids that only flood the informational PROSE lines.
-        if "node_modules" in md.parts:
+        # Judge only the path BELOW skills_dir: an absolute ancestor that happens
+        # to be named node_modules (a checkout vendored by another project) must
+        # not skip every skill file.
+        if "node_modules" in md.relative_to(skills_dir).parts:
             continue
         try:
             text = md.read_text(encoding="utf-8")
