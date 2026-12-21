@@ -122,17 +122,47 @@ def count_skills(root: Path) -> int:
     return sum(1 for _ in root.glob("skills/*/SKILL.md"))
 
 
+def _is_generation_member(home: Path, manifest: Path) -> bool:
+    """True for hermes' dependency-generation cache of an enabled plugin's source.
+
+    ``hermes`` keeps every enabled plugin as a uv workspace member under
+    ``installs/<install>/environments/<generation>/workspace/plugin-sources/<key>``.
+    ``plugins remove`` uninstalls the plugin but not that generation: it is
+    lease-managed, and ``hermes pm gc`` reclaims it only after a day with no lease.
+    For a content-only package the member is metadata-only (nothing importable),
+    and the listing check is the authoritative post-remove assertion.
+    """
+    try:
+        parts = manifest.relative_to(home).parts
+    except ValueError:
+        return False
+    # Exactly the member's own manifest: a nested plugin.json under the member
+    # is not the generation cache entry and must still be checked.
+    return (
+        len(parts) == 8
+        and parts[0] == "installs"
+        and parts[2] == "environments"
+        and parts[4] == "workspace"
+        and parts[5] == "plugin-sources"
+        and parts[7] == "plugin.json"
+    )
+
+
 def assert_absent(home: Path) -> None:
     """No copy of the plugin may survive a remove.
 
     hermes parks trees a running process held (cache/plugin-pending-delete)
     and stages ``.<name>.remove-*`` directories, so a leftover is recognized
     by its manifest content, not only by a directory literally named pstack.
+    The dependency-generation cache (``plugin-sources``) is skipped: it is
+    hermes' own lease-managed workspace member, not a loadable copy.
     """
     stale = home / "plugins" / PLUGIN_NAME
     if stale.exists():
         raise StepFailed(f"remove left the install directory behind: {stale}")
     for manifest in home.rglob("plugin.json"):
+        if _is_generation_member(home, manifest):
+            continue
         if manifest.parent.name == PLUGIN_NAME:
             raise StepFailed(f"remove left a manifest behind: {manifest}")
         try:
