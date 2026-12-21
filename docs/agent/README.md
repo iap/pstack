@@ -1,17 +1,19 @@
-# Agent deep ops
+# Agent maintenance guides
 
-Always-on contract: [AGENTS.md](../../AGENTS.md). Open **one** row below.
+Start with [AGENTS.md](../../AGENTS.md). Use the guides that apply to the task.
 
-| If you are… | Read |
+| Task | Read |
 |---|---|
-| Unsure which paths are hand-written | [layout.md](layout.md) |
-| Changing package surfaces, assets, bans, skill prose | [convert-adapt.md](convert-adapt.md) |
-| Scope and parallel-work discipline | [dev-ops.md](dev-ops.md) |
-| Deciding when a default is contractual or portable | [portable-defaults.md](portable-defaults.md) |
-| Bot review gate, flow, and policy (SSOT) | [bot-reviews.md](bot-reviews.md) |
-| Ownership and post attribution (CODEOWNERS) | [post-attribution.md](post-attribution.md) |
-| Invoking / configuring the installed package | [../USING.md](../USING.md) |
-| Setup, Actions policy, PR, release | [../../CONTRIBUTING.md](../../CONTRIBUTING.md) |
+| Find the source of a file | [Layout](layout.md) |
+| Edit package content or bans | [Adaptation](convert-adapt.md) |
+| Coordinate agents and worktrees | [Development ops](dev-ops.md) |
+| Resolve environment-specific defaults | [Portable defaults](portable-defaults.md) |
+| Check identity, versioning and provenance | [Standalone decisions](../standalone-decisions.md) |
+| Run checks and record evidence | [Verification](verification.md) |
+| Manage reviews and merge a PR | [Bot reviews](bot-reviews.md) |
+| Check ownership or post on GitHub | [Post attribution](post-attribution.md) |
+| Use or configure the installed plugin | [User guide](../USING.md) |
+| Set up, edit Actions, submit a PR or release | [Contributing](../../CONTRIBUTING.md) |
 
-**Scale rule:** new deep-ops prose = a router row + a focused file. Do not grow
-AGENTS.md. Do not add adaptation ledgers under `docs/` ([#94](https://github.com/iap/pstack-hermes/issues/94)).
+Give each new procedure a focused guide and link it from both indexes.
+Track adaptation work in [GitHub issues](https://github.com/iap/pstack-hermes/issues/94).

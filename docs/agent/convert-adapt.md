@@ -1,56 +1,34 @@
 # Adapt and verify (standalone)
 
-Single home for changing the package. Layout paths:
-[layout.md](layout.md). Standalone decisions:
-[standalone-decisions.md](../standalone-decisions.md). The upstream
-converter (`tools/convert.py`) was retired in #156; there is no rebuild
-or re-pin step. Full instruction audit: #159.
+Edit the package in place. The [standalone refactor](../standalone-decisions.md)
+retired the upstream converter and the rebuild and re-pin steps.
 
 ## Work loop
 
-```sh
-# 1. Edit the package surfaces directly (plugin.json, skills/, config/,
-#    README.md, LICENSE), plus tools/, docs/, …
-# 2. Must exit 0 (chained: a failed sync stops the gate):
-uv sync --locked && \
-uv run --frozen tools/validate.py && \
-uv run --frozen pytest -q && \
-uv run --frozen ruff check tools && \
-uv run --frozen python tools/check_docs.py
-```
-
-Then:
-
-1. Package-shaped → [Verify](#verify).
-2. Scope changes → link the tracking issue (#156 sub-issues; docs audit
-   #159, poteto extraction #158).
-
-Poteto checkers: see [CONTRIBUTING Setup](../../CONTRIBUTING.md#setup)
-(`bun run test` / `typecheck` from `skills/poteto-mode/scripts/`).
+1. Check [layout.md](layout.md) for the source to edit. For
+   `config/models.json`, follow the [model panel procedure](../../CONTRIBUTING.md#change-the-model-panel).
+2. Follow the [package change procedure](../../CONTRIBUTING.md#add-or-change-a-package-surface)
+   for tracking, tests, versioning and release notes.
+3. Run [verification](verification.md) on the edited tree. Use the relevant
+   script and install checks in addition to the root commands.
 
 ## Hermes vocabulary
 
-Speak **hermes** in package output, docs, and tooling. The table below is
-guidance, not a complete gate list: the live adaptation check is
-`HERMES_ADAPTATION_BANS` in `validate.py`, the Phase-1 T9 checks cover
-Cursor discovery tokens, and the delegation/transcript token lists in
-`tools/bans.py` are empty (reverted), so `scanner_gate.py --vocab-only` is
-a no-op. `scanner_gate.py` enforces the security bans, not adaptation.
-Single mapping home: [hermes-vocabulary.md](../hermes-vocabulary.md) -
-the canonical mapping table lives there and is not duplicated here.
+Use the [Hermes vocabulary map](../hermes-vocabulary.md) in package output,
+docs and tooling, including prose and paths outside the automated checks.
+`tools/validate.py` enforces `HERMES_ADAPTATION_BANS` and checks for Cursor
+discovery tokens. `tools/scanner_gate.py` checks security bans. Its
+`--vocab-only` mode does nothing while the delegation and transcript
+lists in `tools/bans.py` are empty.
 
 ## Verify
 
-Prove the **built package** on hermes — not Cursor IDE dual-load.
-
-1. `validate.py` on the edited tree — always.
-2. Doctor: branch `hermes plugins doctor "$PWD" --ci`; installed
-   `hermes plugins doctor pstack --ci` **outside** this repo.
-3. Optional: load `poteto-mode` per [USING.md](../USING.md). Clean doctor +
-   stock package failure → hermes harness issue, not a silent skill rewrite.
-4. Publish (CI): a signed `v*` tag plus the dispatched `release` workflow is
-   the only publishing path; nothing is published from a branch.
+Check the edited package with [Hermes doctor](verification.md#hermes-doctor)
+for install-relevant changes. Optionally load `poteto-mode` per
+[USING.md](../USING.md). If doctor passes but the unmodified package
+fails, investigate the Hermes harness before rewriting a skill.
+Follow [the release procedure](../../CONTRIBUTING.md#release) for publication.
 
 Validate runs static → gold manifest → gold load → doctor → repo YAML.
-The doctor stage is a read-only capture, not a package failure; the sequence
-also covers the hermes adaptation contract and model-panel consistency.
+The static stage covers Hermes adaptation and model-panel consistency.
+The doctor stage records the CLI result without failing package validation.

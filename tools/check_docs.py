@@ -7,7 +7,8 @@ migration left `AGENTS.md` and `CONTRIBUTING.md` describing a `pstack/`
 subdirectory that no longer exists. This tool checks the facts that actually
 broke:
 
-1. Router links in `AGENTS.md` / `docs/agent/README.md` resolve.
+1. Claude imports `AGENTS.md`, both routers reach the verification guide,
+   and the routers' and guide's local links resolve.
 2. `docs/agent/layout.md` and `.gitattributes` agree in both directions:
    generated/copied rows must be marked generated, hand-written rows must
    not be, and every generated marker must appear in layout.md.
@@ -31,6 +32,7 @@ broke:
 11. Shipped skills keep bot-review vocabulary generic: no Bot 1/2 seat
     names, trigger handles, vendor bot names or links to the repo-only
     bot-review SSOT, which the release zip does not ship.
+12. Repository paths in agent instructions and verification commands exist.
 
 Exit codes: 0 clean; 1 drift found; 2 unreadable input.
 """
@@ -49,9 +51,11 @@ from urllib.parse import urlparse
 ROOT = Path(__file__).resolve().parents[1]
 
 ROUTER_DOCS = ("AGENTS.md", "docs/agent/README.md")
+VERIFICATION_DOC = "docs/agent/verification.md"
 README_DOC = Path("README.md")
 HAND_WRITTEN_DOCS = (
     "AGENTS.md",
+    "CLAUDE.md",
     "CONTRIBUTING.md",
     "SECURITY.md",
     ".github/PULL_REQUEST_TEMPLATE.md",
@@ -222,19 +226,26 @@ def _doc_paths(root: Path) -> list[Path]:
 
 def check_router_links(root: Path = ROOT) -> list[str]:
     problems: list[str] = []
-    for rel in ROUTER_DOCS:
+    claude = root / "CLAUDE.md"
+    if not claude.is_file() or not re.match(r"\s*@AGENTS\.md\s*$", _read(claude), re.MULTILINE):
+        problems.append("CLAUDE.md: start with @AGENTS.md to import the maintenance rules")
+    for rel in (*ROUTER_DOCS, VERIFICATION_DOC):
         doc = root / rel
         if not doc.is_file():
-            problems.append(f"{rel}: missing router doc")
+            problems.append(f"{rel}: missing agent guide")
             continue
+        destinations = set()
         for target in LINK_RE.findall(_read(doc)):
             if target.startswith("<") and target.endswith(">"):
                 target = target[1:-1]  # CommonMark angle-bracket destination
             if target.startswith(("http://", "https://", "mailto:", "#")):
                 continue
             resolved = (doc.parent / target.split("#", 1)[0]).resolve()
+            destinations.add(resolved)
             if not resolved.exists():
                 problems.append(f"{rel}: broken link target {target}")
+        if rel in ROUTER_DOCS and (root / VERIFICATION_DOC).resolve() not in destinations:
+            problems.append(f"{rel}: missing link to {VERIFICATION_DOC}")
     return problems
 
 
@@ -1389,18 +1400,18 @@ def _agents_spans(text: str) -> list[str]:
     return spans
 
 
-def check_agents_command_paths(root: Path = ROOT) -> list[str]:
-    """Every repo-relative path named in an AGENTS.md span exists.
+def _command_path_problems(root: Path, rel: str) -> list[str]:
+    """Every repo-relative path named in a code span or fenced block exists.
 
     Tokens that name a tool, an env var, a flag, a placeholder, a URL or another
     repository (``owner/repo``) are skipped: only a token whose first segment
     exists at the root is judged.
     """
-    agents = root / "AGENTS.md"
-    if not agents.is_file():
+    doc = root / rel
+    if not doc.is_file():
         return []
     problems: list[str] = []
-    for span in _agents_spans(_read(agents)):
+    for span in _agents_spans(_read(doc)):
         for raw in SPAN_SPLIT_RE.split(span):
             token = raw.strip("\"'").rstrip(".,:")
             while token.startswith("./"):
@@ -1416,12 +1427,16 @@ def check_agents_command_paths(root: Path = ROOT) -> list[str]:
             if not (root / token.split("/")[0]).exists():
                 continue
             if not (root / token.rstrip("/")).exists():
-                problems.append(f"AGENTS.md names a missing path: {token}")
+                problems.append(f"{rel} names a missing path: {token}")
     return problems
 
 
+def check_agents_command_paths(root: Path = ROOT) -> list[str]:
+    return _command_path_problems(root, "AGENTS.md") + _command_path_problems(root, VERIFICATION_DOC)
+
+
 CHECKS = (
-    ("router links resolve", check_router_links),
+    ("agent entry points and verification links resolve", check_router_links),
     ("layout matches .gitattributes", check_layout_manifest),
     ("no stale package subdirectory paths", check_stale_paths),
     ("no stale subdirectory-install route", check_stale_install_route),
@@ -1436,7 +1451,7 @@ CHECKS = (
     ("shipped skills keep bot-review vocabulary generic", check_shipped_bot_vocabulary),
     ("README skill catalog matches skills on disk", check_readme_skill_catalog),
     ("README links resolve", check_readme_links),
-    ("AGENTS.md paths exist", check_agents_command_paths),
+    ("agent and verification command paths exist", check_agents_command_paths),
 )
 
 

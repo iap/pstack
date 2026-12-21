@@ -20,8 +20,10 @@ def _write(path: Path, text: str) -> None:
 
 
 def _router_tree(tmp_path: Path, agents: str) -> Path:
-    _write(tmp_path / "AGENTS.md", agents)
-    _write(tmp_path / "docs" / "agent" / "README.md", "# router\n")
+    _write(tmp_path / "CLAUDE.md", "@AGENTS.md\n")
+    _write(tmp_path / "AGENTS.md", agents + "[checks](docs/agent/verification.md#checks)\n")
+    _write(tmp_path / "docs/agent/README.md", "[checks](./verification.md)\n")
+    _write(tmp_path / "docs/agent/verification.md", "# Checks\n")
     return tmp_path
 
 
@@ -29,6 +31,47 @@ def test_router_links_resolve(tmp_path):
     root = _router_tree(tmp_path, "[layout](docs/agent/layout.md)\n[ext](https://example.com)\n")
     _write(tmp_path / "docs" / "agent" / "layout.md", "# layout\n")
     assert check_docs.check_router_links(root) == []
+
+
+def test_claude_needs_an_active_import(tmp_path):
+    root = _router_tree(tmp_path, "")
+    _write(root / "CLAUDE.md", "Read `@AGENTS.md` for details.\n")
+    assert any("CLAUDE.md" in item for item in check_docs.check_router_links(root))
+    _write(root / "CLAUDE.md", "@AGENTS.md")
+    assert check_docs.check_router_links(root) == []
+
+
+def test_both_routers_must_reach_verification(tmp_path):
+    root = _router_tree(tmp_path, "")
+    _write(root / "AGENTS.md", "[index](docs/agent/README.md)\n")
+    _write(root / "docs/agent/README.md", "verification.md\n")
+    problems = check_docs.check_router_links(root)
+    for rel in ("AGENTS.md", "docs/agent/README.md"):
+        assert f"{rel}: missing link to docs/agent/verification.md" in problems
+
+
+def test_missing_verification_guide_blocks_checks(tmp_path):
+    _write(tmp_path / "AGENTS.md", "[checks](docs/agent/verification.md)\n")
+    _write(tmp_path / "docs/agent/README.md", "[checks](verification.md)\n")
+    _write(tmp_path / "CLAUDE.md", "@AGENTS.md\n")
+    problems = check_docs.check_router_links(tmp_path)
+    assert "docs/agent/verification.md: missing agent guide" in problems
+
+
+def test_verification_links_and_command_paths_use_different_bases(tmp_path):
+    root = _router_tree(tmp_path, "")
+    _write(root / "tools/live.py", "pass\n")
+    _write(
+        root / "docs/agent/verification.md",
+        "[live](../../tools/live.py) [gone](no-guide.md)\n"
+        "```sh\nuv run --frozen tools/live.py\nuv run --frozen tools/gone.py\n```\n",
+    )
+    assert check_docs.check_router_links(root) == [
+        "docs/agent/verification.md: broken link target no-guide.md"
+    ]
+    assert check_docs.check_agents_command_paths(root) == [
+        "docs/agent/verification.md names a missing path: tools/gone.py"
+    ]
 
 
 def test_agents_command_paths_must_exist(tmp_path):

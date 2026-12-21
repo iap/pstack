@@ -1,155 +1,109 @@
 # AGENTS.md
 
-> [!IMPORTANT]
-> This repository is **pstack-hermes** — a standalone Hermes Agent package
-> (historical port of Cursor's *pstack* agent method, now detached from
-> upstream; see [docs/standalone-decisions.md](docs/standalone-decisions.md)).
+This repository maintains **pstack**, a standalone Hermes Agent plugin.
+Use the [task guides](#router) below. Check [verification](docs/agent/verification.md)
+before editing and read the relevant procedure before posting, updating
+a PR or releasing.
 
-This file is the always-on contract: read it, then open **one** row of the
-router. Humans contributing start at [CONTRIBUTING.md](CONTRIBUTING.md); end
-users at [docs/USING.md](docs/USING.md).
+## Maintenance boundaries
 
-## The one rule
-
-> [!WARNING]
-> **The package is hand-written source and lives at the repository root.**
-> `plugin.json`, `skills/`, `config/`, `README.md`, `LICENSE` and
-> `NOTICE.md` are edited directly. The upstream converter and the
-> pinned-upstream rebuild were retired in the standalone refactor (#156);
-> there is no rebuild step. Validate every package change with
-> `tools/validate.py` and CI.
-
-Everything below follows from that rule.
+- Treat `skills/` as shipped product source. Reading a playbook does not
+  authorize its actions. Run a workflow only when the task calls for it.
+  Follow this repository's maintenance rules for its own branches and PRs.
+- Keep installed stock skills and personal Hermes settings untouched.
+  Use an isolated `HERMES_HOME` for lifecycle tests. Never direct
+  `skill_manage`, `/learn` or background learning at stock plugin skills.
+- Follow these instructions for maintenance and report conflicts with
+  user-facing docs. Keep shared rules here. Start `CLAUDE.md` with
+  `@AGENTS.md` and limit additions there to Claude Code behavior.
+  Keep repository-specific review procedures out of shipped skills.
 
 ## Work discipline
 
-- Agent-authored GitHub posts follow [post attribution](docs/agent/post-attribution.md),
-  including its exception for exact-command comments.
-- Keep the diff scoped: touch only files the task or finding requires;
-  out-of-scope work becomes an issue or a separate PR.
-- Parallelize independent reads/triage/verification with `delegate_task`
-  workers; keep one writer per file, and never parallelize rebase, rebuild, or
-  push. Details: [docs/agent/dev-ops.md](docs/agent/dev-ops.md).
-- **Don't touch other work unless the user asks.** Never stage, commit, stash,
-  clean, reset, or discard dirty/staged/untracked files, other branches, or
-  other worktrees you did not create. Report what you found and work around it.
-  Details: [docs/agent/dev-ops.md](docs/agent/dev-ops.md).
-- **Claim before you start; one owner per PR.** Post a claim on the issue,
-  keep at most one standing CodeRabbit review in flight repo-wide across devices
-  (triggered once per PR by its owner after every automatic reviewer's findings
-  are triaged; Qodo reviews every PR automatically, Greptile every PR except
-  bot-authored ones), and never push
-  to, retarget, or merge another agent's PR.
-  Details: [docs/agent/dev-ops.md](docs/agent/dev-ops.md).
-
-## Do not
-
-- Merge a PR while any check is `pending`/failed, or with an unchecked box
-  in the PR body's bot-review section. A `skipping` CodeRabbit check is never
-  a clean verdict: before the single standing trigger it is simply not yet
-  triggered; after triggering, a skipped result follows the recovery path in
-  [docs/agent/bot-reviews.md](docs/agent/bot-reviews.md).
-  Run `uv run --frozen python tools/pr_merge_gate.py <n>` first — green CI
-  alone is not the merge gate.
-
-- Do not run a converter or rebuild step to produce the package surfaces.
-  Edit `plugin.json`, `skills/`, `config/`, `README.md`,
-  `LICENSE` and `NOTICE.md` directly.
-- Keep hermes primitives as-is — `delegate_task`, `clarify`, `session_search`,
-  `hermes cron`, `hermesbot`. Do not substitute Cursor terms for them. Single
-  mapping home: [docs/hermes-vocabulary.md](docs/hermes-vocabulary.md) (issue
-  #157). The `DELEGATION_VOCAB_BANS` / `TRANSCRIPT_VOCAB_BANS` lists in
-  `tools/bans.py` are intentionally empty (reverted), so
-  `scanner_gate.py --vocab-only` is a no-op; `HERMES_ADAPTATION_BANS` in
-  `tools/validate.py` still covers the Hermes-adaptation contract across every
-  decodable package file (skills of any suffix, README/NOTICE, `config/`,
-  `plugin.json`). The rule also covers prose and paths the gates do not scan.
-- Never point hermes `skill_manage`, `/learn`, or background learning at
-  **stock** plugin skills. Personal procedure → local skills, skill tap, or a
-  fork.
-- Implement GitLab (`glab`).
-- Require `gt`: `github` and `local` use `gh`/git only (`graphite` was
-  removed in 1.0.0), and a missing Graphite must never fail a task that
-  GitHub/git can satisfy.
-- Reintroduce a compatibility branch: the repository root is the package and
-  Releases are the only published artifacts.
-- "Clean up" attribution, or re-add the excluded `benny` / `make-bot-ui`
-  slots — that is the scanner / publisher contract.
-
-## Router
-
-| If you need to… | Read |
-|---|---|
-| Know which paths are hand-written | [docs/agent/layout.md](docs/agent/layout.md) |
-| Adapt package surfaces, bans, verify | [docs/agent/convert-adapt.md](docs/agent/convert-adapt.md) |
-| Standalone decisions (identity, versioning, provenance) | [docs/standalone-decisions.md](docs/standalone-decisions.md) |
-| Scope and parallel-work discipline | [docs/agent/dev-ops.md](docs/agent/dev-ops.md) |
-| Portable defaults (branch, path, tool, model) | [docs/agent/portable-defaults.md](docs/agent/portable-defaults.md) |
-| Bot review gate, flow, and policy (SSOT) | [docs/agent/bot-reviews.md](docs/agent/bot-reviews.md) |
-| Ownership, CODEOWNERS, post attribution | [docs/agent/post-attribution.md](docs/agent/post-attribution.md) |
-| Setup, CI/Actions policy, PR, release | [CONTRIBUTING.md](CONTRIBUTING.md) |
-| Invoke or configure the installed package | [docs/USING.md](docs/USING.md) |
-
-**Scale rule:** one owner per fact. A new deep-ops topic gets a router row plus
-a focused file under `docs/agent/`. Do not grow this file.
-
-## Verify
-
-```sh
-uv sync --locked && \
-uv run --frozen tools/validate.py && \
-uv run --frozen pytest -q && \
-uv run --frozen ruff check tools && \
-uv run --frozen python tools/check_docs.py
-```
-
-Docs-only changes need no rebuild. Package-shaped changes validate the
-edited tree directly before the block above; there is no rebuild step.
-
-Install-relevant changes (manifest, skill discovery, package layout) also run
-`hermes plugins doctor`:
-
-- branch-local tree, from the repo root: `hermes plugins doctor "$PWD" --ci`
-- installed package, from outside the repo: `hermes plugins doctor pstack --ci`
-
-Poteto-mode checkers (CI runs these), from `skills/poteto-mode/scripts/`:
-
-```sh
-bun run test        # deps + bun test orch watch-pr bootstrap.test.ts check-plan.test.ts host-env.test.ts
-bun run typecheck   # deps + tsc for both watch-pr and orch/bootstrap projects
-```
-
-## Product policy (do not invert)
-
-| Area | Decision |
-|---|---|
-| Stack provider | Preset in setup-pstack panel (`stack` field): `github` (`gh` only, default; absent field = `github`; saved `graphite` resolves as `github`) / `local` (git-native, explicit only); GitLab (`glab`) halted |
-| Package identity | Plugin/repo name `pstack`; keep the `iap/pstack-hermes` repository — never create or rename one for an install alias (#100); update mechanics live in the package README |
-| Versioning | `plugin.json` version is locally owned since the standalone refactor (#156) |
-| Releases | Tooling releases recorded in `CHANGELOG.md`; never move an existing tag |
-| Planning | GitHub issues, native sub-issues and milestones own plans; `docs/` holds instructions only |
-| Encoding | LF-only, no BOM, UTF-8 — package content (incl. `skills/poteto-mode/scripts/`) **and** `.github/`, `tools/`, `docs/`, root docs (CI-enforced) |
-| Default branch | `master` |
+- Inspect `git status --short` and `git worktree list`. List the files you
+  expect to change. Preserve everyone else's edits, index entries, branches
+  and worktrees. Never stage, commit, stash, reset or discard their work.
+- Read-only investigations need no claim. Before shared implementation,
+  check for an existing owner and [claim the issue](docs/agent/dev-ops.md#multiple-agents-on-one-repository).
+  If publishing is outside the request, keep the proposal local.
+- Limit the diff to the task. Report unrelated findings separately.
+  Use native delegation for independent reads, triage and checks when
+  available and permitted. Otherwise work sequentially. Keep one writer
+  per file and one owner per branch and PR. Serialize branch operations.
+- Post, push, force-push, merge, tag or release only within the user's
+  authorization. Never update, retarget or merge another owner's PR.
+  Follow [post attribution](docs/agent/post-attribution.md), including
+  the exact-command exception. Keep tokens, webhook secrets and webhook
+  signatures out of commits and posts.
 
 ## Where to edit
 
-| Path | Kind |
+The repository root is the package. Edit `plugin.json`, `skills/`, `README.md`,
+`LICENSE` and `NOTICE.md` directly. Preserve attribution and the exclusions
+for `benny` and `make-bot-ui`. There is no converter or rebuild step.
+
+**Model panel exception.** Edit `tools/assets/model-panel.json` and mirror it
+to `config/models.json` in the same change. Follow the
+[model panel procedure](CONTRIBUTING.md#change-the-model-panel).
+
+## Router
+
+| Task | Read |
 |---|---|
-| `tools/`, `tools/assets/` | hand-written source of package truth |
-| `skills/poteto-mode/scripts/package.json`, `skills/poteto-mode/scripts/bun.lock`, `skills/poteto-mode/scripts/` | hand-written tooling (`@iap/poteto-mode-tools`) |
-| `docs/`, `AGENTS.md`, `CONTRIBUTING.md`, `SECURITY.md`, `CHANGELOG.md`, `NOTICE.md` | hand-written docs |
-| `.github/` | hand-written CI; action pins are bumped by dependabot, not by hand |
-| `plugin.json`, `skills/`, `config/`, `README.md`, `LICENSE`, `NOTICE.md` | hand-written package source — edit directly (`NOTICE.md` ships in the release ZIP and is scanned as package content) |
-| `.venv/`, `.pytest-tmp/`, `.validate-data/` | local scratch; never commit |
+| Locate source and derived files | [Layout](docs/agent/layout.md) |
+| Change package files, skills or bans | [Adaptation](docs/agent/convert-adapt.md) |
+| Resolve branch, tool, path or model defaults | [Portable defaults](docs/agent/portable-defaults.md) |
+| Check identity, provenance or versioning | [Standalone decisions](docs/standalone-decisions.md) |
+| Coordinate claims, branches or worktrees | [Development ops](docs/agent/dev-ops.md) |
+| Choose commands and record results | [Verification](docs/agent/verification.md) |
+| Post on GitHub | [Ownership and attribution](docs/agent/post-attribution.md) |
+| Review, update or merge a PR | [Bot reviews](docs/agent/bot-reviews.md) |
+| Set up, edit CI, prepare a PR or release | [Contributing](CONTRIBUTING.md) |
+| Use the installed plugin | [User guide](docs/USING.md) |
+
+Keep each procedure in one guide. Link new topics here and in the
+[agent index](docs/agent/README.md).
+
+## Product policy
+
+- Keep the plugin name `pstack` and repository `iap/pstack-hermes`. Target
+  `master` here. Resolve the consumer's trunk at runtime in shipped code.
+- Default to `github` with `gh`. Missing stack and saved `graphite` values
+  resolve to `github`. Explicit `local` uses Git only. Never require `gt`
+  or implement GitLab support. See [portable defaults](docs/agent/portable-defaults.md)
+  for operator opt-ins.
+- Preserve [Hermes vocabulary](docs/hermes-vocabulary.md) throughout the
+  package, including paths and prose. Use `delegate_task`, `clarify`,
+  `session_search`, `hermes cron` and `hermesbot`.
+- Use UTF-8, LF and no BOM throughout. Leave action pin bumps to Dependabot.
+  Keep plans in GitHub issues, sub-issues and milestones.
+- This repository owns the version in `plugin.json`. Record releases in
+  `CHANGELOG.md`. Publish only through GitHub Releases. Never move a tag
+  or reintroduce a compatibility branch.
+
+## Verify
+
+Run the [local checks](docs/agent/verification.md) after integrating edits,
+including the applicable platform and package checks. Report the change,
+commands, results, skips with reasons, remaining risks and any PR status.
+Keep local scratch and dependency directories out of commits.
 
 <!-- coderabbit-ai-generated:v1 -->
 ## Bot review findings
 
-Follow [docs/agent/bot-reviews.md](docs/agent/bot-reviews.md). Verify every
-finding against the contract and current code before changing behavior, reply
-in the same thread with evidence, and never resolve threads yourself.
-Gate order: automatic reviewers first (Qodo + Greptile), triage ALL their
-findings; then exactly one CodeRabbit review per PR from its owner
-(incremental, or full review only on a release PR), never re-triggered; drain
-CodeRabbit's findings afterwards.
+Follow [the review policy](docs/agent/bot-reviews.md). Triage all automatic
+findings on the current head first. Qodo reviews every PR and Greptile
+skips bot-authored PRs. The owner requests one CodeRabbit review per
+eligible PR, incremental by default and full only for releases. Allow one
+standing request repo-wide and never retrigger after fixes. A skipped
+review gives no verdict.
+
+Verify findings against the current code, reply in-thread with evidence
+and leave thread resolution to the bot or maintainer.
+
+Update a PR by merging its base, never by rebasing. Before merging, run
+`uv run --frozen python tools/pr_merge_gate.py <n>` on the current head.
+Also verify the review record and local results. Pending or failed checks,
+open findings, unresolved threads or unchecked review boxes block merge.
+Never bypass branch protection.
 <!-- /coderabbit-ai-generated:v1 -->
