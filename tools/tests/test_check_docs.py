@@ -63,6 +63,19 @@ def test_router_uses_only_referenced_definitions(tmp_path):
         ]
 
 
+def test_router_ignores_link_examples_in_code(tmp_path):
+    root = _router_tree(tmp_path, "")
+    for example in (
+        "`[checks][guide]`\n\n[guide]: docs/agent/verification.md",
+        "```md\n[checks][guide]\n\n[guide]: docs/agent/verification.md\n```",
+        "~~~\n[guide](docs/agent/verification.md) [broken](gone.md)\n~~~",
+    ):
+        _write(root / "AGENTS.md", example)
+        assert check_docs.check_router_links(root) == [
+            "AGENTS.md: missing link to docs/agent/verification.md"
+        ]
+
+
 def test_missing_verification_guide_blocks_checks(tmp_path):
     _write(tmp_path / "AGENTS.md", "[checks](docs/agent/verification.md)\n")
     _write(tmp_path / "docs/agent/README.md", "[checks](verification.md)\n")

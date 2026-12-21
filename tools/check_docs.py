@@ -46,7 +46,9 @@ import re
 import shlex
 import sys
 from pathlib import Path
-from urllib.parse import urlparse
+from urllib.parse import unquote, urlparse, urlsplit
+
+from markdown_it import MarkdownIt
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -225,24 +227,14 @@ def _doc_paths(root: Path) -> list[Path]:
 
 
 def _router_targets(text: str) -> list[str]:
-    """Resolve inline links and used full, collapsed and shortcut references."""
-    def normalize(label: str) -> str:
-        return " ".join(label.split()).casefold()
-
-    definitions: dict[str, str] = {}
-    definition = re.compile(r"^ {0,3}\[([^\[\]\n]+)\]:[ \t]*(\S+).*$", re.MULTILINE)
-    for match in definition.finditer(text):
-        definitions.setdefault(normalize(match[1]), match[2])
-    prose = definition.sub("", text)
-    targets = LINK_RE.findall(prose)
-    if definitions:
-        prose = LINK_RE.sub("", prose)
-        reference = re.compile(r"(!?)\[([^\[\]]+)\](?:\[([^\[\]]*)\])?")
-        for image, label, key in reference.findall(prose):
-            target = definitions.get(normalize(key or label))
-            if target and not image:
-                targets.append(target)
-    return targets
+    """Collect rendered links, including references and links in router tables."""
+    blocks = MarkdownIt("commonmark").enable("table").parse(text)
+    return [
+        child.attrs["href"]
+        for block in blocks
+        for child in block.children or []
+        if child.type == "link_open"
+    ]
 
 
 def check_router_links(root: Path = ROOT) -> list[str]:
@@ -257,11 +249,10 @@ def check_router_links(root: Path = ROOT) -> list[str]:
             continue
         destinations = set()
         for target in _router_targets(_read(doc)):
-            if target.startswith("<") and target.endswith(">"):
-                target = target[1:-1]  # CommonMark angle-bracket destination
-            if target.startswith(("http://", "https://", "mailto:", "#")):
+            url = urlsplit(target)
+            if url.scheme or url.netloc or not url.path:
                 continue
-            resolved = (doc.parent / target.split("#", 1)[0]).resolve()
+            resolved = (doc.parent / unquote(url.path)).resolve()
             destinations.add(resolved)
             if not resolved.exists():
                 problems.append(f"{rel}: broken link target {target}")

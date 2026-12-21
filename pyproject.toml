@@ -20,6 +20,7 @@ dev = [
     # other tool, so CI does not depend on what the runner happens to have.
     "actionlint-py>=1.7.12",
     "shellcheck-py>=0.11.0",
+    "markdown-it-py>=3",
 ]
 
 [tool.uv]

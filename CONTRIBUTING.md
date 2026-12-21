@@ -38,7 +38,7 @@ converter was retired in #156 — there is no rebuild step.
 Install [uv](https://docs.astral.sh/uv/) and Node. Use
 [Bun](https://bun.sh) for the bundled TypeScript tools. Python is pinned
 via `.python-version` and dependencies via `uv.lock`. The development group
-includes PyYAML, pytest, Ruff, actionlint-py and shellcheck-py.
+includes PyYAML, pytest, Ruff, actionlint-py, shellcheck-py and markdown-it-py.
 
 Follow [verification](docs/agent/verification.md) for the initial sync,
 validation, platform-specific tests and additional checks by change type.
