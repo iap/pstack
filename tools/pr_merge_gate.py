@@ -334,27 +334,6 @@ def _trigger_state(comments: list[dict]) -> tuple[int, int]:
     return len(triggers), spent
 
 
-def _latest_coderabbit_review_approved(reviews: list[dict]) -> bool:
-    """True when CodeRabbit's latest review on this PR is APPROVED.
-
-    CodeRabbit posts reviews as GitHub review events (APPROVED /
-    CHANGES_REQUESTED / COMMENTED), not only as comments. When its latest
-    review is APPROVED, the review is complete regardless of how many triggers
-    it took to get there; a re-review after fixing findings is a normal
-    workflow, not abuse.
-    """
-    coderabbit = [
-        r for r in reviews if _login(r) == "coderabbitai[bot]"
-    ]
-    if not coderabbit:
-        return False
-    latest = max(
-        coderabbit,
-        key=lambda r: (str(r.get("submitted_at") or ""), int(r.get("id") or 0)),
-    )
-    return str(latest.get("state") or "").upper() == "APPROVED"
-
-
 def _override_problem(ledger_required: bool, *, qodo: bool, greptile: bool) -> str | None:
     """Fork-only overrides must not bypass a same-repo PR's ledger waiver."""
     if not ledger_required or not (qodo or greptile):
@@ -672,7 +651,6 @@ def evaluate(
     greptile_no_review: bool = False,
     cr_triggers: int | None = None,
     cr_attempts: int | None = None,
-    cr_approved: bool = False,
     bot_authored: bool = False,
     ledger_required: bool = True,
     pr_state: str | None = None,
@@ -771,7 +749,7 @@ def evaluate(
                 "automatic review, record `Greptile: no review on <head>` "
                 "(same-repo), or pass --allow-no-greptile-review (fork)"
             )
-        if cr_triggers is not None and cr_triggers > 1 and not cr_approved:
+        if cr_triggers is not None and cr_triggers > 1:
             problems.append(
                 f"CodeRabbit requested {cr_triggers} times; exactly one standing "
                 "trigger is allowed per PR"
@@ -1007,7 +985,7 @@ def fetch(
     pr: int, repo: str
 ) -> tuple[
     list[dict], str, int, str | None, str | None, str | None, bool, bool, str, bool,
-    str | None, str | None, bool, int, int, bool, bool,
+    str | None, str | None, bool, int, int, bool,
 ]:
     """Read the head's check runs and the PR body through `gh`."""
     view = subprocess.run(
@@ -1080,15 +1058,10 @@ def fetch(
             gh_json,
             ["gh", "api", "--paginate", "--slurp", f"repos/{repo}/issues/{pr}/comments?per_page=100"],
         )
-        reviews_future = pool.submit(
-            gh_json,
-            ["gh", "api", "--paginate", "--slurp", f"repos/{repo}/pulls/{pr}/reviews?per_page=100"],
-        )
         pages = runs_future.result()
         status_obj = status_future.result()
         unresolved = threads_future.result()
         comments_obj = comments_future.result()
-        reviews_obj = reviews_future.result()
 
     # Eligibility is read AFTER the batch: a PR can close, turn into a draft or
     # move its head while the other reads are in flight, and .result() would
@@ -1106,9 +1079,6 @@ def fetch(
     qodo_commit = _latest_qodo_commit(comments, repo)
     qodo_no_review = _ledger_no_review("Qodo", sha, comments)
     greptile_no_review = _ledger_no_review("Greptile", sha, comments)
-    review_pages: list[list[dict]] = reviews_obj if isinstance(reviews_obj, list) else [reviews_obj]
-    reviews = [r for page in review_pages for r in (page or [])]
-    cr_approved = _latest_coderabbit_review_approved(reviews)
 
     pull: dict = pull_obj if isinstance(pull_obj, dict) else {}
     try:
@@ -1165,7 +1135,6 @@ def fetch(
         greptile_no_review,
         cr_triggers,
         cr_attempts,
-        cr_approved,
         bot_authored,
     )
 
@@ -1236,7 +1205,6 @@ def main(argv: list[str] | None = None) -> int:
             greptile_no_review = False
             cr_triggers = None
             cr_attempts = None
-            cr_approved = False
             bot_authored = False
             ledger_required = False
             pr_state = None
@@ -1260,7 +1228,6 @@ def main(argv: list[str] | None = None) -> int:
                 greptile_no_review,
                 cr_triggers,
                 cr_attempts,
-                cr_approved,
                 bot_authored,
             ) = fetch(args.pr, args.repo)
     except (OSError, RuntimeError, subprocess.SubprocessError, json.JSONDecodeError) as exc:
@@ -1288,7 +1255,6 @@ def main(argv: list[str] | None = None) -> int:
         greptile_no_review=greptile_no_review,
         cr_triggers=cr_triggers,
         cr_attempts=cr_attempts,
-        cr_approved=cr_approved,
         bot_authored=bot_authored,
         ledger_required=ledger_required,
         pr_state=pr_state,
