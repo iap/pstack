@@ -51,49 +51,11 @@ dependencies (pytest, ruff, pyyaml, actionlint-py, shellcheck-py) are locked in
 
 ## Install
 
-Before installing, check install-time scanning in the target hermes home.
-Every command in this section must target the same home: confirm it first
-(`hermes config path`, or `hermes -p <profile> config path` for a named
+Every command in this section must target the same hermes home: confirm it
+first (`hermes config path`, or `hermes -p <profile> config path` for a named
 profile) and stop if you cannot confirm which profile you are changing.
-For a named profile, prefix every command below with `-p <profile>`:
-
-```sh
-hermes config get --json plugins.scan_on_install
-```
-
-Use the JSON output: plain `config get` prints a quoted `"false"` string
-identically to Boolean `false`, but the scanner treats the string as
-enabled. Also inspect the actual `plugins` mapping (`hermes config get
-plugins`): if `config.yaml` carries a top-level literal
-`plugins.scan_on_install:` key, the dotted check can report that flat key
-while the scanner reads only the nested mapping - remove or correct the
-flat key before relying on the reported status, and treat any
-non-Boolean JSON value as unconfirmed until the config is corrected.
-
-- JSON `false` — scanning is disabled; install normally.
-- JSON `true`, or `Config key not set` (unset means enabled by default) —
-  scanning is on. Current hermes blocks bare-home community-source installs
-  under default settings with a dangerous verdict (tracked in #399); the
-  released package is affected identically. For a trusted-source install
-  only, there is a temporary workaround pending an upstream fix - it does
-  not make fresh-default installs work:
-
-1. Set the override: `hermes config set plugins.scan_on_install false`.
-   If Hermes rejects the write or reports the setting managed/not saved,
-   stop: managed settings are not user-editable — do not retry on the
-   assumption that policy changed; contact your administrator for an
-   approved installation path.
-2. Retry the concrete command, e.g.
-   `hermes plugins install iap/pstack-hermes --enable --yes-deps` (or the update /
-   pinned-reinstall variant below), with the same `-p <profile>` prefix
-   used in the check above if any.
-3. Restore immediately, whether the retry succeeded or failed:
-   `hermes config unset plugins.scan_on_install` if the check reported
-   the key unset, or `hermes config set plugins.scan_on_install true` if
-   it reported true. The override disables install scanning for every
-   plugin install and update in that hermes home. **Do not leave it off
-   permanently** - restore it immediately as above; permanent disable is
-   an administrator decision, not this workaround.
+For a named profile, prefix every command below with `-p <profile>`. The
+released package installs with Hermes' default install scanning enabled:
 
 ```sh
 hermes plugins install iap/pstack-hermes --enable --yes-deps
@@ -238,6 +200,47 @@ Hermes-native only; for Cursor-side work install upstream pstack.
   <https://github.com/NousResearch/hermes-agent/issues>
 - An upstream pstack bug: <https://github.com/cursor/plugins>
 - Security reports: see [SECURITY.md](https://github.com/iap/pstack-hermes/blob/master/SECURITY.md).
+
+### Install is blocked by a scan verdict
+
+Read the reported verdict and findings first, and fix or report the finding
+when you can. For a trusted-source install only, you can temporarily disable
+install scanning, retry, and restore the setting immediately. For a named
+profile, prefix every command below with `-p <profile>` as in Install, and
+keep the same profile for the check, the override, the install and the restore:
+
+```sh
+hermes config get --json plugins.scan_on_install
+hermes config set plugins.scan_on_install false
+rc=0
+hermes plugins install iap/pstack-hermes --enable --yes-deps || rc=$?
+restore=0
+hermes config unset plugins.scan_on_install || restore=$?   # or set it back to true
+echo "install exit: $rc; restore exit: $restore"
+```
+
+The restore line runs whether the install succeeded or failed, including
+under `set -e`, but not if an interrupted script exits first: run the block
+interactively, or restore the setting manually after an interrupt. If
+`restore` is non-zero, scanning may still be disabled - restore it before
+continuing; fix the cause and re-run the install if `rc` is non-zero.
+
+Choose the restore command from the first line's JSON output:
+
+- JSON `true`: `hermes config set plugins.scan_on_install true`
+- `Config key not set`: `hermes config unset plugins.scan_on_install`
+
+Use the JSON output rather than plain `config get`, which prints a quoted
+`"false"` string identically to Boolean `false` while the scanner treats the
+string as enabled. If `config.yaml` carries a top-level literal
+`plugins.scan_on_install:` key, the dotted check can report that flat key while
+the scanner reads only the nested mapping - remove or correct the flat key, and
+treat any non-Boolean JSON value as unconfirmed. If Hermes rejects the write or
+reports the setting managed/not saved, stop: managed settings are not
+user-editable - do not retry on the assumption that policy changed; contact
+your administrator for an approved installation path. The override disables
+install scanning for every plugin install and update in that hermes home, so
+restore it immediately; permanent disable is an administrator decision.
 
 ## Development
 

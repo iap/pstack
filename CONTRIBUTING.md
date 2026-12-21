@@ -219,9 +219,9 @@ Edit `skills/hermesbot/SKILL.md` directly. Validate.
    <merged-sha>`. It installs with Hermes' default install scanning, enables,
    doctors, removes, re-pins and updates the tree users actually receive. A
    release that cannot be enabled is not releasable (#205 shipped because this
-   step did not exist). If the install scan blocks the package, record an
-   explicit release exception referencing #399 rather than overriding it
-   silently.
+   step did not exist). If the install scan blocks the package, do not
+   override it silently: file an issue with the scan verdict, record it in
+   #522, and record an explicit release exception linked to it.
 3. Create a **signed, annotated** `v*` tag on that source commit and push it. The release is then **dispatched
    from `master` (`release` workflow → `Run workflow` → tag `vX.Y.Z`)**, not
    fired from the tag-push itself: workflows triggered by a tag push run the
