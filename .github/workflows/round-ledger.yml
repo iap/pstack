@@ -28,6 +28,7 @@ on:
         type: number
 
 permissions:
+  contents: read        # checkout of the default branch (tools/pr_merge_gate.py)
   pull-requests: write # create/edit the ledger comment on the PR conversation
   checks: read         # read the check rollup (Checks API)
 
