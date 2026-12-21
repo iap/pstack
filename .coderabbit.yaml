@@ -1,10 +1,10 @@
 # CodeRabbit configuration - approval-only model.
 # review_status: false suppresses the "Review skipped" status message;
 # auto_review.enabled: false means a push never starts a review; the single
-# standing Bot-2 trigger runs only after Bot 1 is clean (see
+# standing Bot-B trigger runs only after Bot A is clean (see
 # docs/agent/bot-reviews.md; full review only on release PRs).
 # Automatic approvals approve clean reviews. Policy lives in
-# docs/agent/bot-reviews.md; never post a second Bot-2 review trigger.
+# docs/agent/bot-reviews.md; never post a second Bot-B review trigger.
 reviews:
   review_status: false
   auto_review:

@@ -126,14 +126,16 @@ comment that was not read, or any state above other than `CLEAN`/`WAIVED`.
   section containing the five template boxes, all checked:
   `Qodo [bot] findings triaged`, `Greptile findings triaged`,
   `CodeRabbit feedback triaged`,
-  `All Bot 1 + Bot 2 review threads resolved`, `Round ledger comment updated`.
-  The gate matches those literal fragments (case-folded); rewording a box into
-  role language makes it "missing". Deleting a box fails even when the rest
-  are ticked; an extra unchecked box also blocks; a checked box containing
-  `not`/`never` reads as a denial and does not satisfy its attestation; boxes
-  inside HTML comments or fenced code are invisible; `-`/`*` bullets only;
-  the section runs to the next `##` heading; when several matching headings
-  exist, the last one carrying boxes wins.
+  `All Bot A + Bot B review threads resolved`, `Round ledger comment updated`.
+  The gate matches the fragment each `REQUIRED_BOXES` entry names in
+  `tools/pr_merge_gate.py` (case-folded), and the seat names are not part of
+  the matched fragment (`review threads resolved`); keep the template wording
+  anyway so the human gate reads the same box. Deleting a box fails even when
+  the rest are ticked; an extra unchecked box also blocks; a checked box
+  containing `not`/`never` reads as a denial and does not satisfy its
+  attestation; boxes inside HTML comments or fenced code are invisible;
+  `-`/`*` bullets only; the section runs to the next `##` heading; when
+  several matching headings exist, the last one carrying boxes wins.
 - **The round ledger names the current head** (same-repo PRs).
 - **CI green and local gates pass.** No check pending or failed; for each
   check identity the newest run (by creation: run id, then start time)

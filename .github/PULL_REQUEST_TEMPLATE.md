@@ -63,12 +63,12 @@ exact-command exception; no per-PR attribution checkbox.
      screenshots, follow-ups. Optional. -->
 
 ## Bot review (gate)
-<!-- Qodo and Greptile run automatically on open/reopen/ready. Triage EVERY automatic reviewer's findings first. CodeRabbit (Bot 2) then gets exactly one standing trigger per PR from its owner: incremental normally, full review only on a release PR; drain its findings afterwards.
+<!-- Qodo and Greptile run automatically on open/reopen/ready. Triage EVERY automatic reviewer's findings first. CodeRabbit (Bot B) then gets exactly one standing trigger per PR from its owner: incremental normally, full review only on a release PR; drain its findings afterwards.
      See docs/agent/bot-reviews.md and CONTRIBUTING.md "Bot review gate". -->
 - [ ] Qodo [bot] findings triaged (fixed or answered with evidence) on this head
 - [ ] Greptile findings triaged (fixed or answered with evidence) on this head
 - [ ] CodeRabbit feedback triaged from the single standing review (ledger attests incremental vs full + run id, or documented exemption/disposition; automatic approval needs no attestation)
-- [ ] All Bot 1 + Bot 2 review threads resolved (per-bot triggers fired; cross-repo-conflict dismissals closed by maintainer resolution; `@coderabbitai resolve` as a whole comment after every CodeRabbit finding is fixed/answered)
+- [ ] All Bot A + Bot B review threads resolved (per-bot triggers fired; cross-repo-conflict dismissals closed by maintainer resolution; `@coderabbitai resolve` as a whole comment after every CodeRabbit finding is fixed/answered)
 - [ ] Round ledger comment updated (round, head SHA, bot, open findings, action, status)
 <!-- Before merge, every review thread must be resolved. Agents must not resolve
      threads themselves (maintainer or bot resolves). Outdated threads are still

@@ -131,8 +131,8 @@ below and [post attribution](post-attribution.md).
 - **One owner per branch and PR.** Only the owner pushes (force or not), edits
   the PR body, replies to review threads, or merges. Hand off with an explicit
   comment plus user confirmation.
-- **One standing CodeRabbit review at a time.** Bot 2 gets exactly one
-  trigger per PR from its owner, only after Bot 1 is clean on the head
+- **One standing CodeRabbit review at a time.** Bot B gets exactly one
+  trigger per PR from its owner, only after Bot A is clean on the head
   ([bot-reviews.md](bot-reviews.md) Standing trigger); post it only on a PR
   you own, probe capacity first (`@coderabbitai rate limit`), and record the
   review type, run id, and outcome in the round ledger (on a fork PR, in the

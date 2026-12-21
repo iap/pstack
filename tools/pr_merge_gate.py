@@ -124,7 +124,7 @@ REQUIRED_BOXES: dict[str, str | tuple[str, ...]] = {
     # One CodeRabbit attestation; it attests triage, never approval - live
     # checks carry the truth either way.
     "CodeRabbit feedback triaged": "coderabbit feedback triaged",
-    "all Bot 1 + Bot 2 threads resolved": "review threads resolved",
+    "all Bot A + Bot B threads resolved": "review threads resolved",
     "round ledger updated": "round ledger comment updated",
 }
 

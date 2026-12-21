@@ -29,7 +29,7 @@ broke:
 10. The README skill counts and catalog match the `skills/` tree on disk
     (they drifted when `correct` and `create-formal-verification-skill`
     landed without a table update).
-11. Shipped skills keep bot-review vocabulary generic: no Bot 1/2 seat
+11. Shipped skills keep bot-review vocabulary generic: no Bot A/B seat
     names, trigger handles, vendor bot names or links to the repo-only
     bot-review SSOT, which the release zip does not ship.
 12. Repository paths in agent instructions and verification commands exist.
@@ -155,7 +155,7 @@ DEFAULT_BRANCH_RE = re.compile(
 
 # Bot-review vocabulary that only resolves in this repository. The release zip
 # ships skills/ but not docs/agent/, AGENTS.md or CONTRIBUTING.md, so seat names
-# ("Bot 1"/"Bot-2"), the bots' trigger handles and a link to the bot-review SSOT
+# ("Bot A"/"Bot-B"), the bots' trigger handles and a link to the bot-review SSOT
 # are broken references for every installed user. Shipped playbooks must
 # describe the target repository's policy generically.
 # Applied to the RAW Markdown: a link to the SSOT must be caught even when it is
@@ -164,7 +164,7 @@ BOT_REVIEW_VOCAB_RE = re.compile(
     # Seat names: case-sensitive so lowercase prose ("telegram bot 1") is not a
     # hit; any dash form and repeated whitespace, since rendered docs are
     # copy-pasted (U+2010..U+2015 covers hyphen through horizontal bar).
-    r"(?-i:\bBot[ \t\u002d\u2010-\u2015]*(?:\n[ \t]*(?=[12](?![.)])))?[12]\b)"
+    r"(?-i:\bBot[ \t\u002d\u2010-\u2015]*(?:\n[ \t]*(?=(?:[12](?![.)])|[AB])))?[12AB]\b)"
     # The repo-only SSOT, absolute or relative, with or without .md.
     r"|(?:\.\./)*(?:docs/agent/)?bot-reviews\.md"
     # Trigger handles, but not an email address such as dev@qodo.ai.
@@ -1323,7 +1323,7 @@ def check_shipped_bot_vocabulary(root: Path = ROOT) -> list[str]:
     """Bot-review seat names, trigger handles and the repo-only SSOT stay out of shipped skills.
 
     The release zip ships skills/ but not docs/agent/, AGENTS.md or CONTRIBUTING.md
-    (.github/workflows/release.yml), so an installed user cannot resolve "Bot 1/2",
+    (.github/workflows/release.yml), so an installed user cannot resolve "Bot A/B",
     "@coderabbitai", "@qodo" or a link to the bot-review SSOT. Shipped playbooks
     describe the target repository's policy generically instead.
     """

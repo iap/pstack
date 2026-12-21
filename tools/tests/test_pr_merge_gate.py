@@ -302,14 +302,14 @@ def test_negated_attestation_box_does_not_satisfy():
         "## Bot review (gate)\n"
         "- [x] Qodo [bot] findings triaged NOT done, pending\n"
         "- [x] CodeRabbit approval not requested\n"
-        "- [x] All Bot 1 + Bot 2 review threads resolved NOT; still open\n"
+        "- [x] All Bot A + Bot B review threads resolved NOT; still open\n"
         "- [x] Round ledger comment updated\n"
     )
     problems = gate.evaluate([CR_CLEAN], body)
     for label in (
         "Qodo findings triaged",
         "CodeRabbit feedback triaged",
-        "all Bot 1 + Bot 2 threads resolved",
+        "all Bot A + Bot B threads resolved",
     ):
         assert any(f"attestation missing: {label}" in p for p in problems), label
     # `no` is an outcome note, not a denial.
