@@ -126,6 +126,26 @@ def test_listing_contains_handles_mapping_of_objects():
     assert smoke.listing_contains(entries, "pstack")
 
 
+def test_assert_absent_ignores_the_generation_member_cache(tmp_path):
+    """plugins remove leaves hermes' lease-managed uv workspace member behind;
+    pm gc owns it, and it holds nothing importable for a content-only package."""
+    member = (
+        tmp_path / "installs" / "abc" / "environments" / "def" / "workspace"
+        / "plugin-sources" / "pstack-123"
+    )
+    member.mkdir(parents=True)
+    (member / "plugin.json").write_text('{"name": "pstack"}', encoding="utf-8")
+    smoke.assert_absent(tmp_path)  # must not raise
+
+
+def test_assert_absent_fails_on_a_copy_outside_the_generation_cache(tmp_path):
+    copy = tmp_path / "backups" / "pstack-1"
+    copy.mkdir(parents=True)
+    (copy / "plugin.json").write_text('{"name": "pstack"}', encoding="utf-8")
+    with pytest.raises(smoke.StepFailed, match="parked copy"):
+        smoke.assert_absent(tmp_path)
+
+
 PINNED_REFUSAL_GIT = (
     "Plugin 'pstack' is pinned to 08db89f384c8fbf63ece78e6ec8d116dfd7b0aec. "
     "To move it, run `hermes plugins install iap/pstack-hermes --force "
