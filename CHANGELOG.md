@@ -2,6 +2,15 @@
 
 All notable changes to the pstack-hermes port tooling will be documented in this file.
 
+## [1.3.0] - 2026-12-22
+
+### Added
+- `ketchup-video`: port the upstream companion to `ketchup`. It follows
+  `ketchup`, but shows what happened as a short subtitled slide video (at most
+  10 slides, one point each, burned-in subtitles, measured holds) and keeps the
+  waiting calls as text under it. Load it as `pstack:ketchup-video`
+  (`/ketchup-video` with the external-dir route).
+
 ## [1.2.0] - 2026-12-22
 
 ### Added
