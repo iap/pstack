@@ -690,14 +690,15 @@ def _coderabbit_review_verdict_present(check_runs: list[dict]) -> bool:
     runs = [
         entry
         for entry in check_runs or []
-        if _app(entry) == CODERABBIT_APP and not entry.get("_synthetic")
+        if _app(entry) == CODERABBIT_APP
+        and not entry.get("_synthetic")
+        # Exclude before selecting the newest: a later pre-merge-checks run
+        # must not hide an earlier successful review.
+        and not re.search(r"pre.?merge", _name(entry), re.IGNORECASE)
     ]
     if not runs:
         return False
-    latest = max(runs, key=_run_key)
-    if re.search(r"pre.?merge", _name(latest), re.IGNORECASE):
-        return False
-    return _coderabbit_success(latest)
+    return _coderabbit_success(max(runs, key=_run_key))
 
 
 def _coderabbit_pending(check_runs: list[dict]) -> bool:
@@ -838,6 +839,11 @@ def preview_lines(
         )
     elif attempts >= 2:
         action = "escalate to the maintainer; never post a third trigger"
+    elif spent == 0 and not bot_a_ready:
+        action = (
+            "wait for Bot A before retrying: a push since the rate-limited "
+            "request may have left Bot A without coverage on this head"
+        )
     elif spent == 0 and last_mode is not None and last_mode != mode["mode"]:
         action = (
             f"the release classification changed since the last request "

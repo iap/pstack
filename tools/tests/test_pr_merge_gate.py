@@ -1471,6 +1471,27 @@ def test_preview_withholds_trigger_until_bot_a_ready():
     assert "post exactly one whole-comment trigger" not in text
 
 
+def test_premerge_run_does_not_hide_earlier_review_success():
+    review = run("CodeRabbit", "success") | {"id": 1, "started_at": "2026-01-01"}
+    premerge = run("CodeRabbit: pre-merge checks", "success") | {"id": 2, "started_at": "2026-01-02"}
+    assert gate._coderabbit_review_verdict_present([review, premerge])
+
+
+def test_retry_withheld_when_bot_a_not_ready():
+    comments = [
+        _comment("iap", "@coderabbitai review", "2026-01-01"),
+        _comment(
+            "coderabbitai[bot]",
+            "<!-- This is an auto-generated comment: rate limited by coderabbit.ai -->\n"
+            "## Review limit reached\nNext included review available in 18 minutes.",
+            "2026-01-01T12:00",
+        ),
+    ]
+    text = _preview(comments=comments, bot_a_ready=False)
+    assert "wait for Bot A before retrying" in text
+    assert "one retry is allowed" not in text
+
+
 def test_premerge_check_success_is_not_a_review_verdict():
     premerge = run("CodeRabbit: pre-merge checks", "success")
     assert gate._coderabbit_verdict_present([premerge])
