@@ -33,7 +33,7 @@ pstack picks a model per role. Three layers, highest precedence first:
 | Upstream name in the method text | Roles it defaults | Hermes-side default, for now |
 |---|---|---|
 | `claude-opus-5-5-xhigh-fast` | `feature, refactoring`, `bug-fix`, `perf-issue`, `hillclimb`, `hardest tasks`, `judgment and prose`, `how explainer`, `why synthesizer`, `reflect judgment, divergent, synthesizer`, `swarm workers`, `arena runners`, `arena cross-judge pool`, `interrogate reviewers` | `anthropic/claude-opus-5.5` |
-| `claude-fable-5-2-high` | `architect runners`, `arena runners`, `interrogate reviewers` | `anthropic/claude-fable-5.2` |
+| `claude-fable-5-2-high` | `arena runners`, `interrogate reviewers` | `anthropic/claude-fable-5.2` |
 | `gemini-4-neon-xhigh` | `arena runners`, `arena cross-judge pool`, `interrogate reviewers` | `google/gemini-4-neon` |
 | (no upstream role) | `reflect tooling` | `anthropic/claude-haiku-5.5` (cheap fast worker) |
 | `auto` / `inherit-parent` | `how explorer`, `why investigators`, any role set to `inherit-parent` | omit `model`; the effective delegation model (`delegation.model` when set, else the model the delegation route supplies if any, else the parent chat model) |
@@ -52,7 +52,7 @@ override every row.
 
 ## The shipped panel
 
-`config/models.json` (shipped defaults at package root; 17 roles):
+`config/models.json` (shipped defaults at package root; 16 roles):
 
 | Role | Default |
 |---|---|
@@ -71,7 +71,6 @@ override every row.
 | arena runners | `anthropic/claude-fable-5.2`, `anthropic/claude-opus-5.5`, `google/gemini-4-neon` |
 | arena cross-judge pool | `anthropic/claude-opus-5.5`, `google/gemini-4-neon` |
 | swarm workers | `anthropic/claude-opus-5.5` |
-| architect runners | `anthropic/claude-opus-5.5`, `anthropic/claude-fable-5.2` |
 | interrogate reviewers | `anthropic/claude-fable-5.2`, `anthropic/claude-opus-5.5`, `google/gemini-4-neon` |
 
 ## Stacks

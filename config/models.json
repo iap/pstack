@@ -22,10 +22,6 @@
       "google/gemini-4-neon"
     ],
     "swarm workers": "anthropic/claude-opus-5.5",
-    "architect runners": [
-      "anthropic/claude-opus-5.5",
-      "anthropic/claude-fable-5.2"
-    ],
     "interrogate reviewers": [
       "anthropic/claude-fable-5.2",
       "anthropic/claude-opus-5.5",

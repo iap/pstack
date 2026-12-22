@@ -33,7 +33,6 @@ ROLE_LINE_SKILLS = {
     "swarm/SKILL.md": ["swarm workers"],
     "arena/SKILL.md": ["arena runners", "arena cross-judge pool"],
     "interrogate/SKILL.md": ["interrogate reviewers"],
-    "architect/SKILL.md": ["architect runners"],
     "reflect/SKILL.md": ["reflect judgment, divergent, synthesizer", "reflect tooling"],
     "poteto-mode/SKILL.md": ["feature, refactoring", "judgment and prose", "hardest tasks"],
 }
