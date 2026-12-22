@@ -28,7 +28,7 @@ CONCRETE_DEFAULT_RE = re.compile(
 # Skills that spawn subagents and name a panel role line explicitly. The
 # fallback changes to parent model; explicit per-profile overrides do not.
 ROLE_LINE_SKILLS = {
-    "how/SKILL.md": ["how explorer", "how explainer"],
+    "how/SKILL.md": ["how explorer"],
     "why/SKILL.md": ["why investigators", "why synthesizer"],
     "swarm/SKILL.md": ["swarm workers"],
     "arena/SKILL.md": ["arena runners", "arena cross-judge pool"],
