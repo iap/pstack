@@ -35,8 +35,11 @@ scope beats chaining resumes, which silently drop directives.
 If you are resumed rather than freshly spawned, treat your earlier
 session's work as untrusted until reconciled. When your assignment has an
 orchestration unit and store path, re-read that unit's `units.tsv` row and
-ledger row; if another owner is recorded live for it, stop writing and
-report to your parent instead of continuing. A resumed delegate with no
-unit continues from its own last reported state and needs no store lookup.
+ledger row before writing. Write only when the `owner` cell names you (the
+identity your parent recorded at spawn) or is empty; if it names anyone
+else, stop writing and report to your parent - even when that delegate
+looks idle, because liveness is the coordinator's call from its own
+evidence, never yours from stored data. A resumed delegate with no unit
+continues from its own last reported state and needs no store lookup.
 
 Navigate to the leaf `principle-*` skill whenever you apply that principle.
