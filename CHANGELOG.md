@@ -2,6 +2,16 @@
 
 All notable changes to the pstack-hermes port tooling will be documented in this file.
 
+## [1.4.0] - 2026-12-22
+
+### Added
+- `poteto-help`: port the upstream help skill. It answers a pstack question,
+  hands over one prompt to send, and routes to the owning skill or guide page,
+  with a table from situation to skill and fixes for common run problems. It is
+  adapted to Hermes: plugin install, `pstack-models.json`, `delegate_task`,
+  `hermes cron`, `skill_manage`, `hermesbot`, and the local docs instead of
+  Cursor modes, subagent types, and upstream guide pages.
+
 ## [1.3.0] - 2026-12-22
 
 ### Added

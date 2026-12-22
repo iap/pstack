@@ -3,7 +3,7 @@
 [![standalone](https://img.shields.io/badge/dynamic/json?url=https%3A%2F%2Fraw.githubusercontent.com%2Fiap%2Fpstack-hermes%2Fmaster%2Fplugin.json&query=%24.version&label=standalone&prefix=v&color=blue)](https://github.com/iap/pstack-hermes/releases)
 
 A standalone Hermes Agent plugin that bundles the pstack agent method - go fast
-by going deep first - as 60 Markdown skills: one mode skill, 35 workflow skills,
+by going deep first - as 61 Markdown skills: one mode skill, 36 workflow skills,
 and 24 principles. This repository is the package: no converter, no upstream
 checkout, and a locally owned version.
 
@@ -97,7 +97,7 @@ allows it and the executable performing admission sync is long-path-aware
 1. Verify the installed copy from outside any checkout:
    `hermes plugins doctor pstack --ci`. To check a local branch tree instead, run
    `hermes plugins doctor "$PWD" --ci` from that tree - it validates the checkout,
-   not an installed copy. Either way it checks that the manifest parses, all 60
+   not an installed copy. Either way it checks that the manifest parses, all 61
    skills are discovered, and registration loads.
 2. Load the `setup-pstack` skill once. It writes `pstack-models.json` beside
    hermes' `config.yaml`, outside this package, so plugin updates do not discard
@@ -154,13 +154,13 @@ or reinstall the plugin, because removing the plugin deletes that stash.
 
 ## What ships
 
-60 single-level skills under `skills/<name>/SKILL.md`, discovered through the
+61 single-level skills under `skills/<name>/SKILL.md`, discovered through the
 root `plugin.json` (agent-plugins-v1 manifest, 9 whitelisted fields).
 
 | Group | Count | Skills |
 |---|---|---|
 | Mode | 1 | `poteto-mode` |
-| Workflow | 35 | `architect`, `arena`, `automate-me`, `benchmark-checklist`, `blast-radius`, `bro`, `correct`, `create-formal-verification-skill`, `create-verification-skill`, `figure-it-out`, `hermes-agent`, `hermesbot`, `how`, `in-your-own-words`, `interrogate`, `ketchup`, `ketchup-video`, `maintain-formal-verification-skill`, `maintain-verification-skill`, `no-comments`, `no-prose`, `recall`, `reframe`, `reflect`, `setup-pstack`, `sharpen`, `show-me-your-work`, `statechart`, `swarm`, `tdd`, `teach`, `technical-writing`, `typescript-best-practices`, `unslop`, `why` |
+| Workflow | 36 | `architect`, `arena`, `automate-me`, `benchmark-checklist`, `blast-radius`, `bro`, `correct`, `create-formal-verification-skill`, `create-verification-skill`, `figure-it-out`, `hermes-agent`, `hermesbot`, `how`, `in-your-own-words`, `interrogate`, `ketchup`, `ketchup-video`, `maintain-formal-verification-skill`, `maintain-verification-skill`, `no-comments`, `no-prose`, `poteto-help`, `recall`, `reframe`, `reflect`, `setup-pstack`, `sharpen`, `show-me-your-work`, `statechart`, `swarm`, `tdd`, `teach`, `technical-writing`, `typescript-best-practices`, `unslop`, `why` |
 | Principles - Core | 10 | `laziness-protocol`, `foundational-thinking`, `redesign-from-first-principles`, `subtract-before-you-add`, `minimize-reader-load`, `outcome-oriented-execution`, `experience-first`, `exhaust-the-design-space`, `build-the-lever`, `attack-the-premise` |
 | Principles - Architecture | 6 | `model-the-domain`, `boundary-discipline`, `type-system-discipline`, `make-operations-idempotent`, `migrate-callers-then-delete-legacy-apis`, `separate-before-serializing-shared-state` |
 | Principles - Verification | 5 | `explain-the-number`, `prove-it-works`, `fix-root-causes`, `sequence-verifiable-units`, `test-behavior-not-implementation` |
@@ -171,7 +171,7 @@ Every principle is named `principle-<name>` in `skills/` and listed in the
 `poteto-mode` index. Also shipped outside the skill catalog: `config/models.json` (17-role panel),
 `NOTICE.md`, and the package `LICENSE` (`hermesbot`, the control surface on the
 gateway webhook that fills the excluded `make-bot-ui` slot, and `hermes-agent`,
-the harness entry point, are part of the 35 workflow skills above). The adapter documentation for pstack in Hermes Agent is repository
+the harness entry point, are part of the 36 workflow skills above). The adapter documentation for pstack in Hermes Agent is repository
 documentation only, at `docs/harness/hermes-platform.md` (not in the release
 archive).
 
