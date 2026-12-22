@@ -310,6 +310,17 @@ Owner-requested reviews still consume the included-review quota.
    and let the automatic approval land when clean. Record the review type, run
    id, and conclusion in the ledger.
 
+**Preview before you trigger.** `uv run --frozen python tools/pr_merge_gate.py
+<n> --preview` is read-only: it reports the required mode (full only when
+the diff bumps `plugin.json` and adds the matching changelog heading),
+prior attempts and spent count, whether a verdict is present on this
+head, ledger state, and the next safe action. Reconcile its facts with
+the live comments before posting: a spent trigger with no verdict is
+ambiguous consumption and escalates; a rate-limited attempt that
+consumed nothing keeps the one documented retry, after a capacity probe
+and any reported ETA. The preview never posts, retries, waives,
+resolves or merges.
+
 **Release PR** (mechanical definition): the diff bumps the `plugin.json`
 version and adds a matching `## [X.Y.Z]` section to `CHANGELOG.md`. Record the
 classification evidence (old -> new version, the exact heading) in the ledger
