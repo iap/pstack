@@ -6,39 +6,26 @@ disable-model-invocation: true
 
 # Arena
 
-Fan out N parallel attempts at the same task. Read every candidate end to end. Pick the strongest as the base. Graft the best ideas from the others into it. Verify the synthesized result.
-
-## Start
-
-Open a todolist with one entry per phase before launching anything.
-
-1. Frame
-2. Fan out
-3. Cross-judge
-4. Pick
-5. Graft
-6. Verify
+Open a todolist with one entry per phase (Frame, Fan out, Cross-judge, Pick, Graft, Verify) before launching anything.
 
 ## Phase A: Frame
 
-The N candidates will receive the same prompt, so the prompt is the contract.
+Every candidate gets the same prompt, so the prompt is the contract.
 
 1. State the artifact each candidate is producing.
-2. Derive the rubric. State what success looks like for *this* task, then turn it into 3-6 concrete gradeable criteria. The rubric is the picker's tool in Phase D. Candidates only see the task.
-3. Pick the runners. Use the `arena runners` line in the configured pstack model panel (`pstack-models.json` in the hermes config dir next to `config.yaml`). If the rule or that line is missing, spawn three runners with `model` unset so they use the effective delegation model (`delegation.model` when set, else the model the delegation route supplies if any, else the parent chat model); keep the configured list length authoritative when the line exists. An `inherit-parent` entry in this line or the cross-judge line also means the effective delegation model (`delegation.model` when set, else the model the delegation route supplies if any, else the parent chat model). If delegate_task rejects a configured entry, omit `model` for that seat and say so. Model diversity comes from explicit panel entries; with none configured, all seats share the effective delegation model (`delegation.model` when set, else the model the delegation route supplies if any, else the parent chat model). Spawn more when the arena covers multiple design directions. Same model N times when the work is generation-bound rather than judgment-sensitive.
-4. Assign output paths. Each candidate writes to its own location (a git worktree where possible, otherwise a scratch directory under the system temp (`arena-<slug>/candidate-<n>/`)), per the **separate-before-serializing-shared-state** principle skill.
+2. Derive the rubric, 3-6 concrete gradeable criteria for what success looks like on *this* task. It is the picker's tool in Phase D. Candidates only see the task.
+3. Pick the runners from the `arena runners` line in the configured pstack model panel (`pstack-models.json` in the hermes config dir next to `config.yaml`). If the panel or that line is missing, spawn three runners with `model` unset so they use the effective delegation model (`delegation.model` when set, else the model the delegation route supplies if any, else the parent chat model); keep the configured list length authoritative when the line exists. An `inherit-parent` entry in this line or the cross-judge line also means the effective delegation model (`delegation.model` when set, else the model the delegation route supplies if any, else the parent chat model). If delegate_task rejects a configured entry, omit `model` for that seat and say so. Model diversity comes from explicit panel entries; with none configured, all seats share the effective delegation model (`delegation.model` when set, else the model the delegation route supplies if any, else the parent chat model). Spawn more for multiple design directions, and repeat one model when the work is generation-bound, not judgment-sensitive.
+4. Give each candidate its own output location (a git worktree where possible, otherwise a scratch directory under the system temp (`arena-<slug>/candidate-<n>/`)), per the **separate-before-serializing-shared-state** principle skill.
 
 ## Phase B: Fan out
 
-Spawn all N subagents in one message with background execution, each with the task, the path to the shared grounding, its own output path, and instructions to produce both the artifact and a short rationale.
+Spawn all N subagents in one message with background execution, each with the task, the path to the shared grounding, its own output path, and instructions to produce the artifact and a short rationale naming the alternatives it considered and what it rejected.
 
-Each rationale names the alternatives the candidate considered and what it rejected.
-
-If a candidate fails to produce output, proceed with N-1 and note the dropout in the synthesis record.
+If a candidate produces no output, proceed with N-1 and note the dropout.
 
 ## Phase C: Cross-judge
 
-After all Phase B candidates complete, choose one model from the `arena cross-judge pool` line in the configured pstack model panel (`pstack-models.json` in the hermes config dir next to `config.yaml`). If the rule or that line is missing, omit `model` so the judge runs on the effective delegation model (`delegation.model` when set, else the model the delegation route supplies if any, else the parent chat model). With a configured pool, prefer a different model family from the parent's. Spawn one judge subagent instructed to work read-only on the selected model. It sees the rubric and the candidates by path label, scores each criterion, and recommends a base with rationale. It runs in parallel with the parent's reading in Phase D, not with the candidates themselves. Don't spawn the judge while candidates are still writing.
+After all Phase B candidates complete, choose one model from the `arena cross-judge pool` line in the configured pstack model panel (`pstack-models.json` in the hermes config dir next to `config.yaml`). If the panel or that line is missing, omit `model` so the judge runs on the effective delegation model (`delegation.model` when set, else the model the delegation route supplies if any, else the parent chat model). With a configured pool, prefer a different model family from the parent's. Spawn one judge subagent instructed to work read-only on the selected model. It sees the rubric and the candidates by path label, scores each criterion, and recommends a base with rationale. It runs in parallel with the parent's reading in Phase D, not with the candidates themselves. Don't spawn the judge while candidates are still writing.
 
 ## Phase D: Pick a base
 

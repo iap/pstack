@@ -2,6 +2,12 @@
 
 All notable changes to the pstack-hermes port tooling will be documented in this file.
 
+## [1.7.0] - 2026-12-22
+
+### Changed
+- Re-port `arena` from cursor/plugins@6e5454d3, keeping the Hermes panel
+  adaptations. Batch 2b of the upstream re-baseline (#537).
+
 ## [1.6.0] - 2026-12-22
 
 ### Changed
