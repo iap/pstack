@@ -203,6 +203,90 @@ def test_missing_template_token_is_drift() -> None:
     assert "ruff check" not in missing
 
 
+def test_leftover_placeholder_with_real_output_is_flagged(tmp_path: Path) -> None:
+    body = _write(
+        tmp_path,
+        "## Verification\n- [x] `pytest -q`\n```\n<output>\n749 passed\n```\n",
+    )
+    assert pr_checklist.main([str(body)]) == 1
+
+
+def test_checked_box_plus_compact_bullet_is_flagged(tmp_path: Path) -> None:
+    body = _write(
+        tmp_path,
+        "## Verification\n"
+        "- [x] `uv run --frozen pytest -q`\n      ```\n      749 passed\n      ```\n"
+        "- `uv run --frozen ruff check tools` -> All checks passed!\n",
+    )
+    assert pr_checklist.main([str(body)]) == 1
+
+
+def test_fence_starting_with_comment_line_is_evidence(tmp_path: Path) -> None:
+    body = _write(
+        tmp_path,
+        "## Verification\n- [x] `pytest -q`\n```\n# full-suite run\n749 passed\n```\n",
+    )
+    assert pr_checklist.main([str(body)]) == 0
+
+
+def test_skip_explanation_fences_are_not_orphans(tmp_path: Path) -> None:
+    """Dependabot-batch style bodies explain skips inside unchecked fences."""
+    body = _write(
+        tmp_path,
+        "## Verification\n"
+        "- [ ] `hermes plugins doctor <pkg> --ci`, if install-relevant\n"
+        "  ```\n  n/a - no manifest, skill, or package-layout change\n  ```\n"
+        "- [ ] poteto-mode scripts green, if touched\n"
+        "  ```\n  n/a - no poteto-mode scripts touched\n  ```\n",
+    )
+    assert pr_checklist.main([str(body)]) == 0
+
+
+def test_evidence_label_without_box_is_flagged(tmp_path: Path) -> None:
+    body = _write(
+        tmp_path,
+        "## Verification\n- [ ] `pytest -q`\n  Evidence: 749 passed\n",
+    )
+    assert pr_checklist.main([str(body)]) == 1
+
+
+def test_evidence_label_skip_explanation_is_not_orphan(tmp_path: Path) -> None:
+    body = _write(
+        tmp_path,
+        "## Verification\n- [ ] `pytest -q`\n  Evidence: n/a - no code change\n",
+    )
+    assert pr_checklist.main([str(body)]) == 0
+
+
+def test_windows_pytest_variant_box_with_output_passes(tmp_path: Path) -> None:
+    body = _write(
+        tmp_path,
+        "## Verification\n"
+        '- [x] `uv run --frozen pytest -q -m "not needs_bash"`\n'
+        "      ```\n      749 passed, 6 skipped\n      ```\n",
+    )
+    assert pr_checklist.main([str(body)]) == 0
+
+
+def test_all_boxes_flags_compact_bullets(tmp_path: Path) -> None:
+    body = _write(
+        tmp_path,
+        "## Verification\n- `uv run --frozen pytest -q` -> 749 passed\n",
+    )
+    assert pr_checklist.main(["--all-boxes", str(body)]) == 1
+
+
+def test_token_only_in_comment_is_drift() -> None:
+    text = (
+        "## Verification\n"
+        "<!-- pytest needs_bash -->\n"
+        "- [ ] `uv run --frozen ruff check tools`\n"
+    )
+    missing = pr_checklist.missing_template_tokens(text)
+    assert "pytest" in missing
+    assert "needs_bash" in missing
+
+
 def test_unchecked_box_placeholder_does_not_taint_previous_checked_box(
     tmp_path: Path,
 ) -> None:

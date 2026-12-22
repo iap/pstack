@@ -1617,6 +1617,20 @@ def test_pr_template_verification_token_missing_is_drift(tmp_path):
     assert not any("ruff check" in p for p in problems), problems
 
 
+def test_pr_template_token_only_in_comment_is_drift(tmp_path):
+    _write(
+        tmp_path / ".github" / "PULL_REQUEST_TEMPLATE.md",
+        "## Verification\n"
+        "<!-- pytest needs_bash -->\n"
+        "- [ ] `uv run --frozen ruff check tools`\n",
+    )
+
+    problems = check_docs.check_pr_template_verification_tokens(tmp_path)
+
+    assert any("pytest" in p and "drift" in p for p in problems), problems
+    assert any("needs_bash" in p for p in problems), problems
+
+
 def test_shipped_template_covers_every_verification_token():
     problems = check_docs.check_pr_template_verification_tokens()
 

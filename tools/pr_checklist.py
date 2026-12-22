@@ -106,10 +106,15 @@ def _evidence_status(window: list[str]) -> str:
     own contradiction - it renders as evidence while proving nothing.
     """
     blocks = _fence_blocks(window)
-    for block in blocks:
-        for line in block:
-            if line.strip() and not TEMPLATE_PLACEHOLDER_RE.search(line):
-                return "ok"
+    fence_lines = [line for block in blocks for line in block]
+    # A leftover template placeholder anywhere in the fence dominates: real
+    # output pasted beneath `<output>` without removing it is still partly
+    # the template, not evidence.
+    if any(TEMPLATE_PLACEHOLDER_RE.search(line) for line in fence_lines):
+        return "placeholder"
+    for line in fence_lines:
+        if line.strip():
+            return "ok"
     for line in window:
         m = _EVIDENCE_LABEL_RE.search(line)
         if m and not TEMPLATE_PLACEHOLDER_RE.search(m.group(1)):
@@ -135,8 +140,18 @@ def check_box_evidence(body: str) -> list[str]:
         # the next checkbox/heading immediately), the box is bare. A pasted
         # template placeholder is not evidence either.
         window: list[str] = []
+        in_fence = False
         for follow in lines[i + 1 :]:
-            if ANY_BOX_RE.match(follow) or follow.strip().startswith("#"):
+            if follow.strip().startswith("```"):
+                in_fence = not in_fence
+                window.append(follow)
+                continue
+            # Headings and boxes end the window only outside a fence: pasted
+            # output legitimately contains `#` comments and checkbox-like
+            # lines that are evidence, not structure.
+            if not in_fence and (
+                ANY_BOX_RE.match(follow) or follow.strip().startswith("#")
+            ):
                 break
             window.append(follow)
         status = _evidence_status(window)
@@ -160,7 +175,13 @@ def _compact_bullets(section: str) -> list[str]:
     being silently counted as a pass.
     """
     found: list[str] = []
+    in_fence = False
     for line in section.splitlines():
+        if line.strip().startswith("```"):
+            in_fence = not in_fence
+            continue
+        if in_fence:
+            continue
         stripped = line.strip()
         if not stripped.startswith(("-", "*")):
             continue
@@ -173,23 +194,51 @@ def _compact_bullets(section: str) -> list[str]:
 
 
 def _has_orphan_evidence(section: str) -> bool:
-    """True when real fenced output exists outside any checked box's slot."""
-    return any(
-        line.strip() and not TEMPLATE_PLACEHOLDER_RE.search(line)
-        for block in _fence_blocks(section.splitlines())
-        for line in block
-    )
+    """True when result-like evidence exists outside any checked box's slot.
+
+    A result marker (passed/PASS/exit 0/...) is required so that skip
+    explanations under unchecked boxes - the dependabot-batch generator
+    writes plain `n/a - ...` text into those fences - are not mistaken for
+    orphaned results. Both fenced output and `Evidence:` labels count.
+    """
+    for block in _fence_blocks(section.splitlines()):
+        for line in block:
+            if (
+                line.strip()
+                and not TEMPLATE_PLACEHOLDER_RE.search(line)
+                and _COMPACT_RESULT_RE.search(line)
+            ):
+                return True
+    for line in section.splitlines():
+        m = _EVIDENCE_LABEL_RE.search(line)
+        if (
+            m
+            and not TEMPLATE_PLACEHOLDER_RE.search(m.group(1))
+            and _COMPACT_RESULT_RE.search(m.group(1))
+        ):
+            return True
+    return False
 
 
 def missing_template_tokens(template_text: str) -> list[str]:
-    """VERIFICATION_TOKENS with no box in the template's Verification section."""
+    """VERIFICATION_TOKENS with no checkbox label in the Verification section.
+
+    Only checkbox lines count: a token surviving in a comment or prose after
+    its box was removed is drift, not coverage.
+    """
     section = re.search(
         r"^##\s+Verification\b(.*?)(?=^##\s|\Z)",
         strip_html_comments(template_text),
         re.MULTILINE | re.DOTALL,
     )
-    text = section.group(1).casefold() if section else ""
-    return [token for token in VERIFICATION_TOKENS if token.casefold() not in text]
+    labels = ""
+    if section:
+        labels = "\n".join(
+            line
+            for line in section.group(1).splitlines()
+            if ANY_BOX_RE.match(line)
+        ).casefold()
+    return [token for token in VERIFICATION_TOKENS if token.casefold() not in labels]
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -231,16 +280,18 @@ def main(argv: list[str] | None = None) -> int:
     unchecked = len(_UNCHECKED_BOX_RE.findall(section_text)) if section else 0
     bullets = _compact_bullets(section_text) if section else []
 
-    if not verification_only:
-        failures.extend(check_box_evidence(body_wo_comments))
-    elif section:
-        failures.extend(check_box_evidence(section_text))
-        # Evidence pasted without a single recognized checked box is not a
-        # pass: name the format problem instead of reporting success over
-        # zero recognized checks. A section with no claims at all (the
-        # template itself, boxes unchecked and fences still placeholders)
-        # stays a pass - nothing was claimed.
-        if checked == 0 and bullets:
+    if section:
+        if verification_only:
+            failures.extend(check_box_evidence(section_text))
+        else:
+            failures.extend(check_box_evidence(body_wo_comments))
+        # Compact-bullet evidence is unrecognized in any mix: checking one
+        # box does not excuse pasting the rest as plain bullets. Orphaned
+        # results (output with no checked box) are likewise named. A section
+        # with no claims at all (the template itself, boxes unchecked and
+        # fences still placeholders, or fences explaining skips) stays a
+        # pass - nothing was claimed.
+        if bullets:
             failures.append(
                 "verification evidence in compact-bullet format is not "
                 f"recognized ({len(bullets)} bullet(s), first: "
@@ -251,6 +302,8 @@ def main(argv: list[str] | None = None) -> int:
                 "evidence pasted in Verification but no box is checked; "
                 "check the box each output belongs to"
             )
+    elif not verification_only:
+        failures.extend(check_box_evidence(body_wo_comments))
     else:
         notes.append("no '## Verification' section found; box-evidence check skipped")
 

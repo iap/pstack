@@ -1270,17 +1270,26 @@ def check_pr_template_verification_tokens(root: Path = ROOT) -> list[str]:
             "PR template verification tokens: could not load "
             "tools/pr_checklist.py VERIFICATION_TOKENS"
         ]
+    # Only checkbox labels count as coverage: a token left behind in a
+    # comment or prose after its box was removed is drift, not a box.
+    raw = re.sub(r"<!--.*?-->", "", _read(template), flags=re.DOTALL)
     verification = re.search(
         r"^##\s+Verification\b(.*?)(?=^##\s|\Z)",
-        _read(template),
+        raw,
         re.MULTILINE | re.DOTALL,
     )
-    text = verification.group(1).casefold() if verification else ""
+    labels = ""
+    if verification:
+        labels = "\n".join(
+            line
+            for line in verification.group(1).splitlines()
+            if re.match(r"\s*[-*]\s*\[[ xX]\]", line)
+        ).casefold()
     return [
         f"PR template verification token {token!r} has no Verification box "
         f"in {PR_TEMPLATE} (drift vs tools/pr_checklist.py)"
         for token in tokens
-        if token.casefold() not in text
+        if token.casefold() not in labels
     ]
 
 
