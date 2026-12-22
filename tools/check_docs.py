@@ -1249,42 +1249,39 @@ def check_pr_template_claims(root: Path = ROOT) -> list[str]:
     return problems
 
 
-def _verification_tokens() -> tuple[str, ...] | None:
-    """VERIFICATION_TOKENS from the sibling checker, loaded by file path."""
+def _pr_checklist_module():
+    """The sibling checker module, loaded by file path."""
     path = Path(__file__).resolve().parent / "pr_checklist.py"
     spec = importlib.util.spec_from_file_location("pr_checklist_tokens", path)
     if not spec or not spec.loader:
         return None
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
-    return tuple(module.VERIFICATION_TOKENS)
+    return module
 
 
 def check_pr_template_verification_tokens(root: Path = ROOT) -> list[str]:
     template = root / PR_TEMPLATE
     if not template.is_file():
         return [f"{PR_TEMPLATE}: missing"]
-    tokens = _verification_tokens()
-    if tokens is None:
+    module = _pr_checklist_module()
+    if module is None:
         return [
             "PR template verification tokens: could not load "
             "tools/pr_checklist.py VERIFICATION_TOKENS"
         ]
+    tokens = tuple(module.VERIFICATION_TOKENS)
     # Only checkbox labels count as coverage: a token left behind in a
-    # comment or prose after its box was removed is drift, not a box.
+    # comment, prose, or quoted inside an evidence fence after its box was
+    # removed is drift, not a box. `checkbox_labels` is the checker's own
+    # fence-aware extraction so both gates agree.
     raw = re.sub(r"<!--.*?-->", "", _read(template), flags=re.DOTALL)
     verification = re.search(
         r"^##\s+Verification\b(.*?)(?=^##\s|\Z)",
         raw,
         re.MULTILINE | re.DOTALL,
     )
-    labels = ""
-    if verification:
-        labels = "\n".join(
-            line
-            for line in verification.group(1).splitlines()
-            if re.match(r"\s*[-*]\s*\[[ xX]\]", line)
-        ).casefold()
+    labels = module.checkbox_labels(verification.group(1)).casefold() if verification else ""
     return [
         f"PR template verification token {token!r} has no Verification box "
         f"in {PR_TEMPLATE} (drift vs tools/pr_checklist.py)"

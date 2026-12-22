@@ -320,6 +320,61 @@ def test_checked_looking_line_in_fenced_output_is_not_a_box_claim(
     assert pr_checklist.main([str(body)]) == 0
 
 
+def test_fenced_checkbox_does_not_cover_token() -> None:
+    text = (
+        "## Verification\n"
+        "- [ ] `uv run --frozen ruff check tools`\n"
+        "  ```\n"
+        "  - [ ] `pytest -q`\n"
+        "  ```\n"
+    )
+    assert "pytest" in pr_checklist.missing_template_tokens(text)
+
+
+def test_actions_token_required_when_box_removed() -> None:
+    text = "## Verification\n- [ ] `uv run --frozen ruff check tools`\n"
+    assert "ci.yml" in pr_checklist.missing_template_tokens(text)
+
+
+def test_compact_actionlint_bullet_is_flagged(tmp_path: Path) -> None:
+    body = _write(
+        tmp_path,
+        "## Verification\n- `uv run actionlint` -> PASS\n",
+    )
+    assert pr_checklist.main([str(body)]) == 1
+
+
+def test_evidence_label_placeholder_with_real_fence_is_flagged(
+    tmp_path: Path,
+) -> None:
+    body = _write(
+        tmp_path,
+        "## Verification\n"
+        "- [x] `pytest -q`\n"
+        "  Evidence: <output>\n"
+        "  ```\n"
+        "  749 passed\n"
+        "  ```\n",
+    )
+    assert pr_checklist.main([str(body)]) == 1
+
+
+def test_nested_four_backtick_fence_holds_shorter_fence_lines(
+    tmp_path: Path,
+) -> None:
+    body = _write(
+        tmp_path,
+        "## Verification\n"
+        "- [x] `pytest -q`\n"
+        "````\n"
+        "```\n"
+        "- `pytest` -> PASS\n"
+        "749 passed\n"
+        "````\n",
+    )
+    assert pr_checklist.main([str(body)]) == 0
+
+
 def test_unchecked_box_placeholder_does_not_taint_previous_checked_box(
     tmp_path: Path,
 ) -> None:

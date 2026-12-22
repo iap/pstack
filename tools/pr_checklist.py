@@ -57,12 +57,13 @@ VERIFICATION_TOKENS = (
     "bun run test",
     "statechart",
     "needs_bash",
+    "ci.yml",
 )
 
 # Command hints that mark a plain bullet as pasted verification evidence in
 # compact form (the format several merged PRs used instead of the boxes).
 _COMPACT_COMMAND_RE = re.compile(
-    r"validate\.py|pytest|ruff|check_docs|scanner_gate|plugins doctor|bun run",
+    r"validate\.py|pytest|ruff|check_docs|scanner_gate|plugins doctor|bun run|actionlint",
     re.IGNORECASE,
 )
 _COMPACT_RESULT_RE = re.compile(
@@ -79,20 +80,51 @@ def strip_html_comments(body: str) -> str:
     return re.sub(r"<!--.*?-->", "", body, flags=re.DOTALL)
 
 
+_FENCE_RE = re.compile(r"^\s*(`{3,}|~{3,})(.*)$")
+
+
+def _fence_opener(line: str) -> tuple[str, int] | None:
+    """(char, length) if *line* opens a fence, else None.
+
+    A backtick fence's info string may not contain backticks (CommonMark);
+    a shorter fence line inside a longer fence is content, not a closer.
+    """
+    m = _FENCE_RE.match(line)
+    if not m:
+        return None
+    fence, rest = m.groups()
+    if fence[0] == "`" and "`" in rest:
+        return None
+    return fence[0], len(fence)
+
+
+def _closes_fence(line: str, opener: tuple[str, int]) -> bool:
+    """True when *line* closes *opener*: same char, at least as long, no info."""
+    m = _FENCE_RE.match(line)
+    if not m:
+        return False
+    fence, rest = m.groups()
+    return fence[0] == opener[0] and len(fence) >= opener[1] and not rest.strip()
+
+
 def _fence_blocks(lines: list[str]) -> list[list[str]]:
     """Return the content lines of every fenced code block in *lines*."""
     blocks: list[list[str]] = []
     current: list[str] | None = None
+    opener: tuple[str, int] | None = None
     for line in lines:
-        if line.strip().startswith("```"):
-            if current is None:
+        if current is None:
+            opened = _fence_opener(line)
+            if opened is not None:
                 current = []
-            else:
-                blocks.append(current)
-                current = None
+                opener = opened
             continue
-        if current is not None:
-            current.append(line)
+        if opener is not None and _closes_fence(line, opener):
+            blocks.append(current)
+            current = None
+            opener = None
+            continue
+        current.append(line)
     if current is not None:
         blocks.append(current)
     return blocks
@@ -112,6 +144,12 @@ def _evidence_status(window: list[str]) -> str:
     # the template, not evidence.
     if any(TEMPLATE_PLACEHOLDER_RE.search(line) for line in fence_lines):
         return "placeholder"
+    # A placeholder `Evidence:` label dominates the same way, even when a
+    # real fence follows it in the window.
+    for line in window:
+        m = _EVIDENCE_LABEL_RE.search(line)
+        if m and TEMPLATE_PLACEHOLDER_RE.search(m.group(1)):
+            return "placeholder"
     for line in fence_lines:
         if line.strip():
             return "ok"
@@ -131,15 +169,18 @@ def check_box_evidence(body: str) -> list[str]:
     so itself. Flag every checked box whose own section carries no evidence."""
     problems: list[str] = []
     lines = body.splitlines()
-    in_fence = False
+    opener: tuple[str, int] | None = None
     for i, line in enumerate(lines):
-        if line.strip().startswith("```"):
-            in_fence = not in_fence
+        if opener is not None:
+            if _closes_fence(line, opener):
+                opener = None
+            continue
+        opened = _fence_opener(line)
+        if opened is not None:
+            opener = opened
             continue
         # Checkbox-looking lines inside pasted output are evidence text, not
         # box claims; only scan for boxes outside fences.
-        if in_fence:
-            continue
         m = CHECKED_BOX_RE.match(line)
         if not m:
             continue
@@ -148,18 +189,22 @@ def check_box_evidence(body: str) -> list[str]:
         # the next checkbox/heading immediately), the box is bare. A pasted
         # template placeholder is not evidence either.
         window: list[str] = []
-        in_fence = False
+        win_opener: tuple[str, int] | None = None
         for follow in lines[i + 1 :]:
-            if follow.strip().startswith("```"):
-                in_fence = not in_fence
+            if win_opener is not None:
+                window.append(follow)
+                if _closes_fence(follow, win_opener):
+                    win_opener = None
+                continue
+            opened = _fence_opener(follow)
+            if opened is not None:
+                win_opener = opened
                 window.append(follow)
                 continue
             # Headings and boxes end the window only outside a fence: pasted
             # output legitimately contains `#` comments and checkbox-like
             # lines that are evidence, not structure.
-            if not in_fence and (
-                ANY_BOX_RE.match(follow) or follow.strip().startswith("#")
-            ):
+            if ANY_BOX_RE.match(follow) or follow.strip().startswith("#"):
                 break
             window.append(follow)
         status = _evidence_status(window)
@@ -183,12 +228,15 @@ def _compact_bullets(section: str) -> list[str]:
     being silently counted as a pass.
     """
     found: list[str] = []
-    in_fence = False
+    opener: tuple[str, int] | None = None
     for line in section.splitlines():
-        if line.strip().startswith("```"):
-            in_fence = not in_fence
+        if opener is not None:
+            if _closes_fence(line, opener):
+                opener = None
             continue
-        if in_fence:
+        opened = _fence_opener(line)
+        if opened is not None:
+            opener = opened
             continue
         stripped = line.strip()
         if not stripped.startswith(("-", "*")):
@@ -208,12 +256,15 @@ def _box_counts(section: str) -> tuple[int, int]:
     those are output, not Verification boxes, and must not inflate counts.
     """
     checked = unchecked = 0
-    in_fence = False
+    opener: tuple[str, int] | None = None
     for line in section.splitlines():
-        if line.strip().startswith("```"):
-            in_fence = not in_fence
+        if opener is not None:
+            if _closes_fence(line, opener):
+                opener = None
             continue
-        if in_fence:
+        opened = _fence_opener(line)
+        if opened is not None:
+            opener = opened
             continue
         if CHECKED_BOX_RE.match(line):
             checked += 1
@@ -249,6 +300,29 @@ def _has_orphan_evidence(section: str) -> bool:
     return False
 
 
+def checkbox_labels(section_text: str) -> str:
+    """Checkbox label lines outside fenced output, joined with newlines.
+
+    Shared by `missing_template_tokens` here and the drift check in
+    `check_docs.py` so both count coverage identically: a checkbox quoted
+    inside an evidence fence is pasted output, not a template box.
+    """
+    labels: list[str] = []
+    opener: tuple[str, int] | None = None
+    for line in section_text.splitlines():
+        if opener is not None:
+            if _closes_fence(line, opener):
+                opener = None
+            continue
+        opened = _fence_opener(line)
+        if opened is not None:
+            opener = opened
+            continue
+        if ANY_BOX_RE.match(line):
+            labels.append(line)
+    return "\n".join(labels)
+
+
 def missing_template_tokens(template_text: str) -> list[str]:
     """VERIFICATION_TOKENS with no checkbox label in the Verification section.
 
@@ -260,13 +334,7 @@ def missing_template_tokens(template_text: str) -> list[str]:
         strip_html_comments(template_text),
         re.MULTILINE | re.DOTALL,
     )
-    labels = ""
-    if section:
-        labels = "\n".join(
-            line
-            for line in section.group(1).splitlines()
-            if ANY_BOX_RE.match(line)
-        ).casefold()
+    labels = checkbox_labels(section.group(1)).casefold() if section else ""
     return [token for token in VERIFICATION_TOKENS if token.casefold() not in labels]
 
 
