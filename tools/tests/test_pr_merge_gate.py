@@ -1339,3 +1339,136 @@ def test_fork_overrides_are_rejected_for_same_repo_prs():
     assert gate._override_problem(True, qodo=False, greptile=True)
     assert gate._override_problem(True, qodo=False, greptile=False) is None
     assert gate._override_problem(False, qodo=True, greptile=True) is None
+
+
+# --- --preview (issue #542): required mode, attempts, next safe action ---
+
+def _preview(**over):
+    facts = {
+        "pr": 42,
+        "head_sha": "b" * 40,
+        "mode": gate.review_mode("1.0.0", "1.0.0", "## [1.0.0]\n", "## [1.0.0]\n", []),
+        "comments": [],
+        "check_runs": [],
+        "ledger_head": None,
+        "ledger_required": True,
+        "bot_authored": False,
+    }
+    facts.update(over)
+    return "\n".join(gate.preview_lines(**facts))
+
+
+def test_review_mode_full_requires_bump_and_new_heading():
+    mode = gate.review_mode(
+        "1.0.0", "1.1.0", "## [1.0.0] - 2026-01-01\n",
+        "## [1.1.0] - 2026-02-01\n\n## [1.0.0] - 2026-01-01\n", [],
+    )
+    assert mode["mode"] == "full"
+    assert mode["heading_added"] is True
+    assert mode["unknowns"] == []
+
+
+def test_review_mode_bump_without_heading_is_ambiguous():
+    mode = gate.review_mode("1.0.0", "1.1.0", "## [1.0.0]\n", "## [1.0.0]\n", [])
+    assert mode["mode"] == "incremental"
+    assert any("ambiguous" in u for u in mode["unknowns"])
+
+
+def test_review_mode_unversioned_package_files_surface_separately():
+    mode = gate.review_mode(
+        "1.0.0", "1.0.0", "## [1.0.0]\n", "## [1.0.0]\n",
+        ["skills/how/SKILL.md", "tools/x.py", "config/models.json"],
+    )
+    assert mode["unversioned_package_files"] == [
+        "skills/how/SKILL.md", "config/models.json",
+    ]
+    bumped = gate.review_mode(
+        "1.0.0", "1.0.1", "## [1.0.0]\n", "## [1.0.1]\n## [1.0.0]\n",
+        ["skills/how/SKILL.md"],
+    )
+    assert bumped["unversioned_package_files"] == []
+
+
+def test_preview_first_trigger_names_incremental_command():
+    text = _preview()
+    assert "required mode: incremental" in text
+    assert "next safe action: post exactly one whole-comment trigger: @coderabbitai review" in text
+    assert "@coderabbitai full review" not in text
+
+
+def test_preview_full_mode_names_full_trigger():
+    mode = gate.review_mode(
+        "1.0.0", "1.1.0", "## [1.0.0]\n", "## [1.1.0]\n## [1.0.0]\n", [],
+    )
+    text = _preview(mode=mode)
+    assert "required mode: full" in text
+    assert "post exactly one whole-comment trigger: @coderabbitai full review" in text
+
+
+def test_preview_pending_review_waits():
+    comments = [_comment("iap", "@coderabbitai review", "2026-01-01")]
+    runs = [run("CodeRabbit", "", status="in_progress")]
+    text = _preview(comments=comments, check_runs=runs)
+    assert "next safe action: wait for the pending review" in text
+
+
+def test_preview_rate_limited_attempt_allows_one_retry():
+    comments = [
+        _comment("iap", "@coderabbitai review", "2026-01-01"),
+        _comment(
+            "coderabbitai[bot]",
+            "<!-- This is an auto-generated comment: rate limited by coderabbit.ai -->\n"
+            "## Review limit reached\nNext included review available in 18 minutes.",
+            "2026-01-01T12:00",
+        ),
+    ]
+    text = _preview(comments=comments)
+    assert "attempts: 1 (spent: 0)" in text
+    assert "one retry is allowed" in text
+    assert "@coderabbitai rate limit" in text
+
+
+def test_preview_two_attempts_escalate_never_third():
+    comments = [
+        _comment("iap", "@coderabbitai review", "2026-01-01"),
+        _comment("iap", "@coderabbitai review", "2026-01-02"),
+    ]
+    text = _preview(comments=comments)
+    assert "escalate to the maintainer; never post a third trigger" in text
+
+
+def test_preview_verdict_present_never_retriggers():
+    comments = [_comment("iap", "@coderabbitai review", "2026-01-01")]
+    text = _preview(comments=comments, check_runs=[CR_CLEAN])
+    assert "verdict on this head: present" in text
+    assert "do not trigger again" in text
+
+
+def test_preview_spent_without_verdict_escalates_as_ambiguous():
+    comments = [_comment("iap", "@coderabbitai review", "2026-01-01")]
+    runs = [run("CodeRabbit", "skipped")]
+    text = _preview(comments=comments, check_runs=runs)
+    assert "consumption as ambiguous" in text
+
+
+def test_preview_bot_authored_is_exempt():
+    text = _preview(bot_authored=True)
+    assert "Bot B is exempt for bot-authored PRs" in text
+
+
+def test_preview_ledger_states():
+    assert "ledger: names this head" in _preview(ledger_head="b" * 40)
+    assert "ledger: names aaaaaaaa != head; refresh it" in _preview(
+        ledger_head="a" * 40
+    )
+    assert "ledger: not required (fork PR)" in _preview(ledger_required=False)
+
+
+def test_preview_cli_rejects_offline_inputs(tmp_path):
+    script = ROOT / "tools" / "pr_merge_gate.py"
+    proc = subprocess.run(
+        [sys.executable, str(script), "1", "--preview", "--json", str(tmp_path / "x.json")],
+        capture_output=True, text=True, check=False,
+    )
+    assert proc.returncode == 2
+    assert "--preview reads live GitHub state" in proc.stderr

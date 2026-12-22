@@ -30,6 +30,11 @@ Usage::
     python tools/pr_merge_gate.py 203 --repo iap/pstack-hermes
     python tools/pr_merge_gate.py 203 --json check-runs.json --body-file body.md
     python tools/pr_merge_gate.py 203 --json check-runs.json --body-file body.md --allow-incomplete
+    python tools/pr_merge_gate.py 203 --preview
+
+--preview is read-only: it reports the required CodeRabbit mode (full only
+for a release diff), prior attempts, ledger state and the next safe
+action. It never posts, retries, waives, resolves or merges.
 
 Exit codes: 0 clean; 1 blocked; 2 the gate could not run.
 """
@@ -37,6 +42,7 @@ Exit codes: 0 clean; 1 blocked; 2 the gate could not run.
 from __future__ import annotations
 
 import argparse
+import base64
 import json
 import re
 import subprocess
@@ -521,6 +527,271 @@ def _coderabbit_verdict_present(check_runs: list[dict]) -> bool:
     if not runs:
         return False
     return _coderabbit_success(max(runs, key=_run_key))
+
+
+_PACKAGE_FILES = frozenset({"plugin.json", "README.md", "LICENSE", "NOTICE.md"})
+
+
+def _is_package_file(path: str) -> bool:
+    return path in _PACKAGE_FILES or path.startswith(("skills/", "config/"))
+
+
+def _plugin_version(text: str | None) -> str | None:
+    if not text:
+        return None
+    try:
+        value = json.loads(text).get("version")
+    except (ValueError, AttributeError):
+        return None
+    return str(value) if value else None
+
+
+def _changelog_versions(text: str | None) -> list[str]:
+    if not text:
+        return []
+    return re.findall(r"^## \[([^\]]+)\]", text, re.MULTILINE)
+
+
+def review_mode(
+    old_version: str | None,
+    new_version: str | None,
+    base_changelog: str | None,
+    head_changelog: str | None,
+    changed_files: list[str],
+) -> dict:
+    """Required Bot B mode from the mechanical release definition.
+
+    Full review is required only when the diff bumps ``plugin.json``'s
+    version AND adds a matching ``## [X.Y.Z]`` changelog heading
+    (docs/agent/bot-reviews.md). A bump without the heading, and package
+    changes without any bump, are surfaced separately instead of being
+    silently classified incremental.
+    """
+    unknowns: list[str] = []
+    if old_version is None:
+        unknowns.append("base plugin.json version could not be read")
+    if new_version is None:
+        unknowns.append("head plugin.json version could not be read")
+    bumped = bool(old_version and new_version and old_version != new_version)
+    heading_added = bool(
+        bumped
+        and new_version in _changelog_versions(head_changelog)
+        and new_version not in _changelog_versions(base_changelog)
+    )
+    if bumped and not heading_added:
+        unknowns.append(
+            f"version {old_version} -> {new_version} without a matching new "
+            "changelog heading; release classification is ambiguous"
+        )
+    package_changed = [p for p in changed_files if _is_package_file(p)]
+    return {
+        "mode": "full" if heading_added else "incremental",
+        "old_version": old_version,
+        "new_version": new_version,
+        "heading_added": heading_added,
+        "bumped": bumped,
+        "unversioned_package_files": [] if bumped else package_changed,
+        "unknowns": unknowns,
+    }
+
+
+def _latest_coderabbit_status(check_runs: list[dict]) -> str | None:
+    runs = [
+        entry
+        for entry in check_runs or []
+        if _app(entry) == CODERABBIT_APP and not entry.get("_synthetic")
+    ]
+    if not runs:
+        return None
+    latest = max(runs, key=_run_key)
+    return _status(latest) or _conclusion(latest) or None
+
+
+def preview_lines(
+    *,
+    pr: int,
+    head_sha: str | None,
+    mode: dict,
+    comments: list[dict],
+    check_runs: list[dict],
+    ledger_head: str | None,
+    ledger_required: bool,
+    bot_authored: bool,
+    unknowns: list[str] | tuple[str, ...] = (),
+) -> list[str]:
+    """Read-only preview lines: required mode, attempts, next safe action.
+
+    Pure over already-fetched facts so tests need no network. A spent
+    trigger with no verdict is ambiguous consumption (seat, changed head,
+    or a miss) and escalates rather than inviting a second request; a
+    rate-limited attempt that consumed nothing (``spent < attempts``)
+    keeps the one documented retry, after a capacity probe.
+    """
+    attempts, spent = _trigger_state(comments)
+    verdict = _coderabbit_verdict_present(check_runs)
+    latest = _latest_coderabbit_status(check_runs)
+    trigger = (
+        "@coderabbitai full review" if mode["mode"] == "full" else "@coderabbitai review"
+    )
+    lines = [
+        f"PR #{pr} review preview (read-only; this tool posts nothing):",
+        f"  head: {(head_sha or '?')[:8]}",
+        f"  required mode: {mode['mode']} "
+        f"(version {mode['old_version'] or '?'} -> {mode['new_version'] or '?'}; "
+        f"changelog heading {'added' if mode['heading_added'] else 'not added'})",
+        f"  CodeRabbit attempts: {attempts} (spent: {spent}); "
+        f"verdict on this head: {'present' if verdict else 'none'}; "
+        f"latest check: {latest or 'none'}",
+    ]
+    if not ledger_required:
+        lines.append("  ledger: not required (fork PR)")
+    elif ledger_head == head_sha and head_sha:
+        lines.append("  ledger: names this head")
+    elif ledger_head:
+        lines.append(
+            f"  ledger: names {ledger_head[:8]} != head; refresh it "
+            "(gh workflow run round-ledger.yml -f pr=<n>)"
+        )
+    else:
+        lines.append(
+            "  ledger: none names this head; refresh it "
+            "(gh workflow run round-ledger.yml -f pr=<n>)"
+        )
+    if mode["unversioned_package_files"]:
+        joined = ", ".join(mode["unversioned_package_files"][:8])
+        lines.append(
+            f"  unversioned package changes (no version bump): {joined}"
+        )
+    for unknown in [*mode["unknowns"], *unknowns]:
+        lines.append(f"  unknown: {unknown}")
+    if bot_authored:
+        action = (
+            "Bot B is exempt for bot-authored PRs (no seat reserved); "
+            "Bot A + CI carry the gate"
+        )
+    elif verdict:
+        action = "do not trigger again; drain findings on the reviewed head"
+    elif attempts == 0:
+        action = (
+            f"post exactly one whole-comment trigger: {trigger} "
+            "(probe capacity first with @coderabbitai rate limit)"
+        )
+    elif latest is not None and latest.upper() in UNFINISHED:
+        action = "wait for the pending review; never re-send while pending/in_progress"
+    elif attempts >= 2:
+        action = "escalate to the maintainer; never post a third trigger"
+    elif spent == 0:
+        action = (
+            "the previous request was rate-limited without consuming a "
+            "review; one retry is allowed - probe capacity "
+            "(@coderabbitai rate limit) and wait out any ETA first"
+        )
+    else:
+        action = (
+            "a trigger was spent without a verdict on this head; treat "
+            "consumption as ambiguous and escalate to the maintainer"
+        )
+    lines.append(f"  next safe action: {action}")
+    return lines
+
+
+def fetch_preview(pr: int, repo: str) -> list[str]:
+    """Read live PR state for --preview. Read-only: every call is a GET."""
+
+    def gh_json(args: list[str]) -> object:
+        proc = subprocess.run(
+            args,
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            timeout=120,
+            check=False,
+        )
+        if proc.returncode != 0:
+            raise RuntimeError((proc.stderr or proc.stdout).strip()[:400])
+        return json.loads(proc.stdout)
+
+    pull = gh_json(["gh", "api", f"repos/{repo}/pulls/{pr}"])
+    if not isinstance(pull, dict):
+        raise RuntimeError("unexpected pull response")
+    try:
+        base_sha = str(pull["base"]["sha"])
+        head_sha = str(pull["head"]["sha"])
+        head_repo_obj = pull["head"].get("repo")
+        head_repo = (
+            str(head_repo_obj["full_name"]) if isinstance(head_repo_obj, dict) else None
+        )
+    except (KeyError, TypeError) as exc:
+        raise RuntimeError(f"unexpected pull response: {exc}") from exc
+    author_obj = pull.get("user")
+    author = (
+        str(author_obj.get("login") or "").casefold()
+        if isinstance(author_obj, dict)
+        else ""
+    )
+    bot_authored = author.endswith("[bot]")
+
+    def content(path: str, ref: str) -> str | None:
+        try:
+            obj = gh_json(["gh", "api", f"repos/{repo}/contents/{path}?ref={ref}"])
+        except RuntimeError:
+            return None
+        if not isinstance(obj, dict):
+            return None
+        raw = str(obj.get("content") or "")
+        try:
+            return base64.b64decode(raw).decode("utf-8", "replace")
+        except ValueError:
+            return None
+
+    def flatten(payload: object) -> list[dict]:
+        pages = payload if isinstance(payload, list) else [payload]
+        return [e for page in pages for e in (page or []) if isinstance(e, dict)]
+
+    changed_files = [
+        str(e.get("filename") or "")
+        for e in flatten(
+            gh_json(
+                ["gh", "api", "--paginate", "--slurp",
+                 f"repos/{repo}/pulls/{pr}/files?per_page=100"]
+            )
+        )
+    ]
+    unknowns: list[str] = []
+    if len(changed_files) >= 3000:
+        unknowns.append("changed-file list may be truncated at the API cap")
+    comments = flatten(
+        gh_json(
+            ["gh", "api", "--paginate", "--slurp",
+             f"repos/{repo}/issues/{pr}/comments?per_page=100"]
+        )
+    )
+    runs = load_check_runs(
+        gh_json(
+            ["gh", "api", "--paginate", "--slurp", _check_runs_url(repo, head_sha)]
+        ),
+        pr,
+    )
+    ledger_required = _ledger_applies(head_repo, repo)
+    mode = review_mode(
+        _plugin_version(content("plugin.json", base_sha)),
+        _plugin_version(content("plugin.json", head_sha)),
+        content("CHANGELOG.md", base_sha),
+        content("CHANGELOG.md", head_sha),
+        changed_files,
+    )
+    return preview_lines(
+        pr=pr,
+        head_sha=head_sha,
+        mode=mode,
+        comments=comments,
+        check_runs=runs,
+        ledger_head=_ledger_head(comments) if ledger_required else None,
+        ledger_required=ledger_required,
+        bot_authored=bot_authored,
+        unknowns=unknowns,
+    )
 
 
 def load_check_runs(payload: object, pr: int) -> list[dict]:
@@ -1168,7 +1439,28 @@ def main(argv: list[str] | None = None) -> int:
         action="store_true",
         help="maintainer override after the bounded Greptile wait (fork PRs have no ledger)",
     )
+    ap.add_argument(
+        "--preview",
+        action="store_true",
+        help="read-only: report required Bot B mode, prior attempts, ledger "
+        "state and next safe action; never posts",
+    )
     args = ap.parse_args(argv)
+
+    if args.preview:
+        if args.runs_file or args.body_file or args.check_runs_line:
+            print(
+                "merge-gate: --preview reads live GitHub state and cannot "
+                "combine with --json/--body-file/--check-runs-line",
+                file=sys.stderr,
+            )
+            return 2
+        try:
+            print("\n".join(fetch_preview(args.pr, args.repo)))
+        except (OSError, RuntimeError, subprocess.SubprocessError, json.JSONDecodeError) as exc:
+            print(f"merge-gate: cannot preview PR #{args.pr}: {exc}", file=sys.stderr)
+            return 2
+        return 0
 
     if args.check_runs_line:
         try:
