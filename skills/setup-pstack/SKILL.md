@@ -50,7 +50,7 @@ Semantics: `github` is the default policy - `gh` chains and PR operations only; 
 - `stealth/free — detected free/stealth slugs only`
 - `custom — choose per role`
 
-Map the preset onto the 17 roles using detected slugs only (`inherit-parent` is always valid; never write an unconfirmed slug). `frontier` starts from the shipped panel - resolve it from the installed package root (the directory containing this skill's `skills/` tree) at `config/models.json` - and keeps a default only when it is detected, falling back to the same family's detected slug. If the shipped panel cannot be read, say so plainly and offer `custom` without changing the saved panel. `stealth/free` considers only detected slugs matching `stealth/*` or containing `:free` or `-free`: per role prefer a same-family free variant, else the highest-effort free slug (ladder below; ties go to the first detected); panel lists keep their shipped length, cycling distinct free slugs; a role with no free candidate becomes `inherit-parent`. `custom` skips preset mapping and starts from the current table (step 2), edited per role in (e). On a re-run, a preset replaces role values wholesale - say so before applying.
+Map the preset onto the 16 roles using detected slugs only (`inherit-parent` is always valid; never write an unconfirmed slug). `frontier` starts from the shipped panel - resolve it from the installed package root (the directory containing this skill's `skills/` tree) at `config/models.json` - and keeps a default only when it is detected, falling back to the same family's detected slug. If the shipped panel cannot be read, say so plainly and offer `custom` without changing the saved panel. `stealth/free` considers only detected slugs matching `stealth/*` or containing `:free` or `-free`: per role prefer a same-family free variant, else the highest-effort free slug (ladder below; ties go to the first detected); panel lists keep their shipped length, cycling distinct free slugs; a role with no free candidate becomes `inherit-parent`. `custom` skips preset mapping and starts from the current table (step 2), edited per role in (e). On a re-run, a preset replaces role values wholesale - say so before applying.
 
 **(c) Ask for a budget.** Prefer clarify over free text. Offer these three options with these exact labels, and name the current budget when the rule records one.
 
@@ -84,7 +84,6 @@ Write `pstack-models.json` in the target profile's home (step 0, next to that pr
     "judgment and prose": "inherit-parent",
     "hardest tasks": "inherit-parent",
     "how explorer": "inherit-parent",
-    "how explainer": "inherit-parent",
     "why investigators": "inherit-parent",
     "why synthesizer": "inherit-parent",
     "reflect tooling": "inherit-parent",
