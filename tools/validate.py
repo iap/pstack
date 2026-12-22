@@ -214,7 +214,6 @@ ROLE_VALUE_SHAPES = {
     "judgment and prose": str,
     "hardest tasks": str,
     "how explorer": str,
-    "how explainer": str,
     "why investigators": str,
     "why synthesizer": str,
     "reflect tooling": str,

@@ -32,7 +32,7 @@ pstack picks a model per role. Three layers, highest precedence first:
 
 | Upstream name in the method text | Roles it defaults | Hermes-side default, for now |
 |---|---|---|
-| `claude-opus-5-5-xhigh-fast` | `feature, refactoring`, `bug-fix`, `perf-issue`, `hillclimb`, `hardest tasks`, `judgment and prose`, `how explainer`, `why synthesizer`, `reflect judgment, divergent, synthesizer`, `swarm workers`, `arena runners`, `arena cross-judge pool`, `interrogate reviewers` | `anthropic/claude-opus-5.5` |
+| `claude-opus-5-5-xhigh-fast` | `feature, refactoring`, `bug-fix`, `perf-issue`, `hillclimb`, `hardest tasks`, `judgment and prose`, `why synthesizer`, `reflect judgment, divergent, synthesizer`, `swarm workers`, `arena runners`, `arena cross-judge pool`, `interrogate reviewers` | `anthropic/claude-opus-5.5` |
 | `claude-fable-5-2-high` | `arena runners`, `interrogate reviewers` | `anthropic/claude-fable-5.2` |
 | `gemini-4-neon-xhigh` | `arena runners`, `arena cross-judge pool`, `interrogate reviewers` | `google/gemini-4-neon` |
 | (no upstream role) | `reflect tooling` | `anthropic/claude-haiku-5.5` (cheap fast worker) |
@@ -63,7 +63,6 @@ override every row.
 | judgment and prose | `anthropic/claude-opus-5.5` |
 | hardest tasks | `anthropic/claude-opus-5.5` |
 | how explorer | `inherit-parent` |
-| how explainer | `anthropic/claude-opus-5.5` |
 | why investigators | `inherit-parent` |
 | why synthesizer | `anthropic/claude-opus-5.5` |
 | reflect tooling | `anthropic/claude-haiku-5.5` |
