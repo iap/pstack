@@ -546,9 +546,14 @@ def _plugin_version(text: str | None) -> str | None:
     return str(value) if value else None
 
 
-def _changelog_versions(text: str | None) -> list[str]:
-    if not text:
-        return []
+def _changelog_versions(text: str | None) -> list[str] | None:
+    """Released versions in a changelog, or None when the text is unreadable.
+
+    None is distinct from an empty changelog: an unread changelog cannot
+    prove that a heading is new, so classification must stay unknown.
+    """
+    if text is None:
+        return None
     return re.findall(r"^## \[([^\]]+)\]", text, re.MULTILINE)
 
 
@@ -575,17 +580,35 @@ def review_mode(
     if new_version is None:
         unknowns.append("head plugin.json version could not be read")
     bumped = bool(old_version and new_version and old_version != new_version)
+    base_versions = _changelog_versions(base_changelog)
+    head_versions = _changelog_versions(head_changelog)
+    readability_unknown = bool(
+        bumped and (base_versions is None or head_versions is None)
+    )
+    if readability_unknown:
+        unknowns.append(
+            "CHANGELOG.md could not be read on both sides; cannot prove the "
+            "matching heading is new"
+        )
     heading_added = bool(
         bumped
-        and new_version in _changelog_versions(head_changelog)
-        and new_version not in _changelog_versions(base_changelog)
+        and not readability_unknown
+        and head_versions is not None
+        and base_versions is not None
+        and new_version in head_versions
+        and new_version not in base_versions
     )
-    if bumped and not heading_added:
+    if bumped and not heading_added and not readability_unknown:
         unknowns.append(
             f"version {old_version} -> {new_version} without a matching new "
             "changelog heading; release classification is ambiguous"
         )
-    if old_version is None or new_version is None or (bumped and not heading_added):
+    if (
+        old_version is None
+        or new_version is None
+        or readability_unknown
+        or (bumped and not heading_added)
+    ):
         mode = "unknown"
     elif heading_added:
         mode = "full"
@@ -626,31 +649,82 @@ def _last_trigger_mode(comments: list[dict]) -> str | None:
     return None
 
 
-def _ledger_pending_request(comments: list[dict], ledger_required: bool) -> bool:
-    """True when the ledger's manual record says a Bot B request is pending.
+def _ledger_bot_b_state(comments: list[dict], ledger_required: bool) -> str | None:
+    """Last affirmative Bot B trigger state the ledger's manual record names.
 
-    The ledger is the cross-session record: after a lost session a `PENDING`
-    row can be the only trace that a review slot may already be spent. Only
-    the manual section counts (the auto block's "no clean verdict" line is
-    not a trigger state), and only an explicit PENDING word on a
-    CodeRabbit/Bot B row, to keep false positives out.
+    Returns "pending", "spent" or None. The ledger is the cross-session
+    record: after a lost session a row can be the only trace that a review
+    slot may already be reserved or spent. Only the manual section counts
+    (the auto block's "no clean verdict" line is not a trigger state), and
+    negated forms ("no pending", "not spent", "pending ... resolved") are
+    ignored so the heuristic stays conservative.
     """
     if not ledger_required:
-        return False
+        return None
     _head, manual = _select_ledger(comments)
     if not manual:
-        return False
+        return None
+    state: str | None = None
     for line in manual.splitlines():
         lowered = line.casefold()
         if "coderabbit" not in lowered and "bot b" not in lowered:
             continue
-        if not re.search(r"\bpending\b", lowered):
+        if re.search(r"\b(?:no|not|never)\s+(?:pending|spent)\b", lowered):
             continue
-        # "no pending request" or "pending request resolved" is not a pending
-        # state; only an explicit affirmative PENDING marker escalates.
-        if re.search(r"\b(?:no|not|never)\s+pending\b|\bpending\b[^.]*\bresolved\b", lowered):
+        if re.search(r"\b(?:pending|spent)\b[^.]*\bresolved\b", lowered):
             continue
-        return True
+        if re.search(r"\bspent\b", lowered):
+            state = "spent"
+        elif re.search(r"\bpending\b", lowered):
+            state = "pending"
+    return state
+
+
+def _coderabbit_review_verdict_present(check_runs: list[dict]) -> bool:
+    """A clean CodeRabbit verdict from a review run, not pre-merge checks.
+
+    ``_coderabbit_verdict_present`` accepts any successful CodeRabbit-app run;
+    a standalone "pre-merge checks" success is not review coverage
+    (docs/agent/bot-reviews.md), so it never counts as a verdict here.
+    """
+    runs = [
+        entry
+        for entry in check_runs or []
+        if _app(entry) == CODERABBIT_APP and not entry.get("_synthetic")
+    ]
+    if not runs:
+        return False
+    latest = max(runs, key=_run_key)
+    if re.search(r"pre.?merge", _name(latest), re.IGNORECASE):
+        return False
+    return _coderabbit_success(latest)
+
+
+def _coderabbit_pending(check_runs: list[dict]) -> bool:
+    """True when an unfinished CodeRabbit run is newer than the last conclusive one.
+
+    Same rule as ``_coderabbit_problems``: a later SKIPPED or no-op run does
+    not supersede a still-unfinished earlier run, so reading only the newest
+    run would hide a pending review.
+    """
+    runs = [
+        entry
+        for entry in check_runs or []
+        if _app(entry) == CODERABBIT_APP and not entry.get("_synthetic")
+    ]
+    if not runs:
+        return False
+    ordered = sorted(runs, key=_run_key)
+    conclusive = [
+        entry
+        for entry in ordered
+        if _coderabbit_success(entry) or _conclusion(entry) in FAILING | STALE
+    ]
+    last_conclusive = _run_key(conclusive[-1]) if conclusive else None
+    for entry in ordered:
+        if _status(entry) in UNFINISHED or _conclusion(entry) in UNFINISHED:
+            if last_conclusive is None or _run_key(entry) > last_conclusive:
+                return True
     return False
 
 
@@ -676,7 +750,8 @@ def preview_lines(
     ledger_head: str | None,
     ledger_required: bool,
     bot_authored: bool,
-    ledger_pending: bool = False,
+    ledger_state: str | None = None,
+    bot_a_ready: bool = True,
     unknowns: list[str] | tuple[str, ...] = (),
 ) -> list[str]:
     """Read-only preview lines: required mode, attempts, next safe action.
@@ -691,7 +766,8 @@ def preview_lines(
     what the earlier request assumed, after a capacity probe.
     """
     attempts, spent = _trigger_state(comments)
-    verdict = _coderabbit_verdict_present(check_runs)
+    verdict = _coderabbit_review_verdict_present(check_runs)
+    pending = _coderabbit_pending(check_runs)
     latest = _latest_coderabbit_status(check_runs)
     last_mode = _last_trigger_mode(comments)
     trigger = (
@@ -740,19 +816,26 @@ def preview_lines(
             "reconcile with the maintainer before triggering; the required "
             "mode is not established from the readable evidence"
         )
-    elif attempts == 0 and ledger_pending:
+    elif pending:
+        action = "wait for the pending review; never re-send while pending/in_progress"
+    elif ledger_state and (attempts == 0 or (spent == 0 and ledger_state == "pending")):
         action = (
-            "the ledger records a pending Bot B request but no trigger "
-            "comment is visible; the review slot may be spent - escalate to "
-            "the maintainer instead of posting another request"
+            f"the ledger records a Bot B request as {ledger_state.upper()} but "
+            "the visible comments do not settle it; the review slot may be "
+            "spent - escalate to the maintainer instead of posting another "
+            "request"
+        )
+    elif attempts == 0 and not bot_a_ready:
+        action = (
+            "wait for Bot A: the standing trigger is allowed only after every "
+            "Bot A provider is clean or waived on this head"
         )
     elif attempts == 0:
         action = (
             f"post exactly one whole-comment trigger: {trigger} "
-            "(probe capacity first with @coderabbitai rate limit)"
+            "(probe capacity first with @coderabbitai rate limit; confirm Bot "
+            "A findings are drained)"
         )
-    elif latest is not None and latest.upper() in UNFINISHED:
-        action = "wait for the pending review; never re-send while pending/in_progress"
     elif attempts >= 2:
         action = "escalate to the maintainer; never post a third trigger"
     elif spent == 0 and last_mode is not None and last_mode != mode["mode"]:
@@ -848,16 +931,18 @@ def fetch_preview(pr: int, repo: str) -> list[str]:
         unknowns.append("changed-file list may be truncated at the API cap")
     # Compare against the merge base, not the base tip: another release can
     # land on the base while this PR waits, and it is not part of this diff.
-    compare_sha = base_sha
+    # An unavailable merge base leaves classification unknown - the base tip
+    # can differ from the branch point and would misclassify the mode.
+    compare_sha: str | None = None
     try:
         compare = gh_json(["gh", "api", f"repos/{repo}/compare/{base_sha}...{head_sha}"])
         merge_base = compare.get("merge_base_commit") if isinstance(compare, dict) else None
         if isinstance(merge_base, dict) and merge_base.get("sha"):
             compare_sha = str(merge_base["sha"])
-        else:
-            unknowns.append("merge base unavailable; compared against the base tip")
     except RuntimeError:
-        unknowns.append("merge base unavailable; compared against the base tip")
+        pass
+    if compare_sha is None:
+        unknowns.append("merge base unavailable; the required mode is unknown")
     comments = flatten(
         gh_json(
             ["gh", "api", "--paginate", "--slurp",
@@ -872,11 +957,24 @@ def fetch_preview(pr: int, repo: str) -> list[str]:
     )
     ledger_required = _ledger_applies(head_repo, repo)
     mode = review_mode(
-        _plugin_version(content("plugin.json", compare_sha)),
+        _plugin_version(content("plugin.json", compare_sha)) if compare_sha else None,
         _plugin_version(content("plugin.json", head_sha, head_repo)),
-        content("CHANGELOG.md", compare_sha),
+        content("CHANGELOG.md", compare_sha) if compare_sha else None,
         content("CHANGELOG.md", head_sha, head_repo),
         changed_files,
+    )
+    # Bot A readiness: the standing trigger is allowed only after every Bot A
+    # provider is clean or waived on this head. Coverage, not findings
+    # resolution, is what the gate can observe - the action text says so.
+    qodo_ready = (
+        _latest_qodo_commit(comments, repo) == head_sha
+        or _ledger_no_review("Qodo", head_sha, comments)
+        or bot_authored
+    )
+    greptile_ready = (
+        _greptile_coverage(runs)
+        or _ledger_no_review("Greptile", head_sha, comments)
+        or bot_authored
     )
     # The reads above take time: a push can change the head and with it the
     # required mode. Reject a moved snapshot instead of advising on stale data.
@@ -897,7 +995,8 @@ def fetch_preview(pr: int, repo: str) -> list[str]:
         ledger_head=_ledger_head(comments) if ledger_required else None,
         ledger_required=ledger_required,
         bot_authored=bot_authored,
-        ledger_pending=_ledger_pending_request(comments, ledger_required),
+        ledger_state=_ledger_bot_b_state(comments, ledger_required),
+        bot_a_ready=qodo_ready and greptile_ready,
         unknowns=unknowns,
     )
 

@@ -1426,23 +1426,77 @@ def test_preview_retry_refused_when_release_classification_changed():
     assert "one retry is allowed" in _preview(mode=incremental, comments=comments)
 
 
-def test_ledger_pending_request_escalates_without_visible_trigger():
-    ledger = _ledger_comment(
-        "<!-- round-ledger -->\n<!-- round-ledger:auto:start -->\n"
-        f"- head: `{'b' * 40}`\n<!-- round-ledger:auto:end -->\n"
-        "<!-- round-ledger:manual -->\n- CODERABBIT Bot B trigger: PENDING (requested)\n"
-    )
-    assert gate._ledger_pending_request([ledger], True) is True
-    assert gate._ledger_pending_request([ledger], False) is False
-    clean = _ledger_comment(
-        "<!-- round-ledger -->\n<!-- round-ledger:auto:start -->\n"
-        f"- head: `{'b' * 40}`\n<!-- round-ledger:auto:end -->\n"
-        "<!-- round-ledger:manual -->\n- CODERABBIT: no pending request\n"
-    )
-    assert gate._ledger_pending_request([clean], True) is False
-    text = _preview(ledger_pending=True)
-    assert "the ledger records a pending Bot B request" in text
+def _ledger_with_manual(row: str) -> list[dict]:
+    return [
+        _ledger_comment(
+            "<!-- round-ledger -->\n<!-- round-ledger:auto:start -->\n"
+            f"- head: `{'b' * 40}`\n<!-- round-ledger:auto:end -->\n"
+            f"<!-- round-ledger:manual -->\n{row}\n"
+        )
+    ]
+
+
+def test_ledger_pending_and_spent_requests_escalate_without_visible_trigger():
+    pending = _ledger_with_manual("- CODERABBIT Bot B trigger: PENDING (requested)")
+    spent = _ledger_with_manual("- CODERABBIT Bot B trigger: SPENT (run 123)")
+    assert gate._ledger_bot_b_state(pending, True) == "pending"
+    assert gate._ledger_bot_b_state(spent, True) == "spent"
+    assert gate._ledger_bot_b_state(pending, False) is None
+    clean = _ledger_with_manual("- CODERABBIT: no pending request, not spent")
+    assert gate._ledger_bot_b_state(clean, True) is None
+    resolved = _ledger_with_manual("- Bot B pending request resolved")
+    assert gate._ledger_bot_b_state(resolved, True) is None
+    for state in ("pending", "spent"):
+        text = _preview(ledger_state=state)
+        assert f"the ledger records a Bot B request as {state.upper()}" in text
+        assert "post exactly one whole-comment trigger" not in text
+    # A pending reservation also blocks retry advice after a rate-limited try.
+    comments = [
+        _comment("iap", "@coderabbitai review", "2026-01-01"),
+        _comment(
+            "coderabbitai[bot]",
+            "<!-- This is an auto-generated comment: rate limited by coderabbit.ai -->\n"
+            "## Review limit reached\nNext included review available in 18 minutes.",
+            "2026-01-01T12:00",
+        ),
+    ]
+    retry = _preview(comments=comments, ledger_state="pending")
+    assert "escalate to the maintainer" in retry
+    assert "one retry is allowed" not in retry
+
+
+def test_preview_withholds_trigger_until_bot_a_ready():
+    text = _preview(bot_a_ready=False)
+    assert "next safe action: wait for Bot A" in text
     assert "post exactly one whole-comment trigger" not in text
+
+
+def test_premerge_check_success_is_not_a_review_verdict():
+    premerge = run("CodeRabbit: pre-merge checks", "success")
+    assert gate._coderabbit_verdict_present([premerge])
+    assert not gate._coderabbit_review_verdict_present([premerge])
+    assert gate._coderabbit_review_verdict_present([CR_CLEAN])
+    text = _preview(check_runs=[premerge])
+    assert "verdict on this head: none" in text
+    assert "do not trigger again" not in text
+
+
+def test_pending_run_hidden_by_newer_skipped_run_still_waits():
+    older_pending = run("CodeRabbit", "", status="in_progress") | {"id": 1, "started_at": "2026-01-01"}
+    newer_skip = run("CodeRabbit", "skipped") | {"id": 2, "started_at": "2026-01-02"}
+    assert gate._coderabbit_pending([older_pending, newer_skip])
+    text = _preview(check_runs=[older_pending, newer_skip])
+    assert "wait for the pending review" in text
+    conclusive = run("CodeRabbit", "success") | {"id": 3, "started_at": "2026-01-03"}
+    assert not gate._coderabbit_pending([older_pending, newer_skip, conclusive])
+
+
+def test_review_mode_base_changelog_unreadable_is_unknown():
+    mode = gate.review_mode(
+        "1.0.0", "1.1.0", None, "## [1.1.0]\n## [1.0.0]\n", [],
+    )
+    assert mode["mode"] == "unknown"
+    assert any("CHANGELOG.md could not be read" in u for u in mode["unknowns"])
 
 
 def test_review_mode_unversioned_package_files_surface_separately():
