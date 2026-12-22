@@ -7,10 +7,6 @@
     "judgment and prose": "anthropic/claude-opus-5.5",
     "hardest tasks": "anthropic/claude-opus-5.5",
     "how explorer": "inherit-parent",
-    "why investigators": "inherit-parent",
-    "why synthesizer": "anthropic/claude-opus-5.5",
-    "reflect tooling": "anthropic/claude-haiku-5.5",
-    "reflect judgment, divergent, synthesizer": "anthropic/claude-opus-5.5",
     "arena runners": [
       "anthropic/claude-fable-5.2",
       "anthropic/claude-opus-5.5",

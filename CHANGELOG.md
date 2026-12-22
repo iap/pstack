@@ -2,6 +2,16 @@
 
 All notable changes to the pstack-hermes port tooling will be documented in this file.
 
+## [1.10.0] - 2026-12-22
+
+### Changed
+- Re-port `why`, `reflect` and `swarm` from cursor/plugins@6e5454d3, adapting
+  them to Hermes (`session_search`, `delegate_task`, the panel fallback,
+  local-skill paths). Four unused panel roles are retired: `why investigators`,
+  `why synthesizer`, `reflect tooling` and
+  `reflect judgment, divergent, synthesizer`; the panel has 12 roles.
+  Batch 3b-2 of the upstream re-baseline (#537).
+
 ## [1.9.0] - 2026-12-22
 
 ### Changed
