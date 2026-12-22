@@ -7,7 +7,9 @@ All notable changes to the pstack-hermes port tooling will be documented in this
 ### Changed
 - Re-port the 24 `principle-*` skills from cursor/plugins@6e5454d3 (upstream
   rewrote them into a denser style). The `poteto-mode` principles index is
-  regenerated from the leaves. First batch of the upstream re-baseline (#537).
+  regenerated from the leaves. Four local clarifications from bot review:
+  eval-score limiters, a single-viable exception, boundary rejection, and
+  asserted error messages. First batch of the upstream re-baseline (#537).
 
 ## [1.4.0] - 2026-12-22
 

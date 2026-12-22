@@ -47,8 +47,6 @@ Remaining triggers:
 
 ## Principles
 
-## Principles
-
 Read the leaf skill in full for any principle you apply. Each entry names when it applies.
 
 **Core**
