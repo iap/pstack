@@ -563,9 +563,11 @@ def review_mode(
 
     Full review is required only when the diff bumps ``plugin.json``'s
     version AND adds a matching ``## [X.Y.Z]`` changelog heading
-    (docs/agent/bot-reviews.md). A bump without the heading, and package
-    changes without any bump, are surfaced separately instead of being
-    silently classified incremental.
+    (docs/agent/bot-reviews.md). The mode is ``unknown`` - never a
+    definitive command - when a version could not be read or a bump lacks
+    its heading, because the documented rule is to ask the maintainer when
+    the classification is unclear. Package changes without any bump are
+    surfaced separately.
     """
     unknowns: list[str] = []
     if old_version is None:
@@ -583,16 +585,73 @@ def review_mode(
             f"version {old_version} -> {new_version} without a matching new "
             "changelog heading; release classification is ambiguous"
         )
+    if old_version is None or new_version is None or (bumped and not heading_added):
+        mode = "unknown"
+    elif heading_added:
+        mode = "full"
+    else:
+        mode = "incremental"
     package_changed = [p for p in changed_files if _is_package_file(p)]
     return {
-        "mode": "full" if heading_added else "incremental",
+        "mode": mode,
         "old_version": old_version,
         "new_version": new_version,
         "heading_added": heading_added,
         "bumped": bumped,
-        "unversioned_package_files": [] if bumped else package_changed,
+        "unversioned_package_files": package_changed if mode == "incremental" else [],
         "unknowns": unknowns,
     }
+
+
+def _last_trigger_mode(comments: list[dict]) -> str | None:
+    """The mode of the last whole-comment trigger request, from its own text.
+
+    ``None`` when no trigger exists; the command is the only record of what
+    the request assumed, so a later release classification change is
+    detectable by comparing it with the current required mode.
+    """
+    ordered = sorted(
+        comments,
+        key=lambda c: (str(c.get("created_at") or ""), int(c.get("id") or 0)),
+    )
+    for comment in reversed(ordered):
+        login = _login(comment)
+        if not login or login.endswith("[bot]"):
+            continue
+        visible = _outside_fenced_blocks(
+            _visible_markdown(str(comment.get("body") or ""))
+        ).strip()
+        if CODERABBIT_TRIGGER_RE.fullmatch(visible):
+            return "full" if re.search(r"\bfull\b", visible, re.IGNORECASE) else "incremental"
+    return None
+
+
+def _ledger_pending_request(comments: list[dict], ledger_required: bool) -> bool:
+    """True when the ledger's manual record says a Bot B request is pending.
+
+    The ledger is the cross-session record: after a lost session a `PENDING`
+    row can be the only trace that a review slot may already be spent. Only
+    the manual section counts (the auto block's "no clean verdict" line is
+    not a trigger state), and only an explicit PENDING word on a
+    CodeRabbit/Bot B row, to keep false positives out.
+    """
+    if not ledger_required:
+        return False
+    _head, manual = _select_ledger(comments)
+    if not manual:
+        return False
+    for line in manual.splitlines():
+        lowered = line.casefold()
+        if "coderabbit" not in lowered and "bot b" not in lowered:
+            continue
+        if not re.search(r"\bpending\b", lowered):
+            continue
+        # "no pending request" or "pending request resolved" is not a pending
+        # state; only an explicit affirmative PENDING marker escalates.
+        if re.search(r"\b(?:no|not|never)\s+pending\b|\bpending\b[^.]*\bresolved\b", lowered):
+            continue
+        return True
+    return False
 
 
 def _latest_coderabbit_status(check_runs: list[dict]) -> str | None:
@@ -617,19 +676,24 @@ def preview_lines(
     ledger_head: str | None,
     ledger_required: bool,
     bot_authored: bool,
+    ledger_pending: bool = False,
     unknowns: list[str] | tuple[str, ...] = (),
 ) -> list[str]:
     """Read-only preview lines: required mode, attempts, next safe action.
 
-    Pure over already-fetched facts so tests need no network. A spent
-    trigger with no verdict is ambiguous consumption (seat, changed head,
-    or a miss) and escalates rather than inviting a second request; a
-    rate-limited attempt that consumed nothing (``spent < attempts``)
-    keeps the one documented retry, after a capacity probe.
+    Pure over already-fetched facts so tests need no network. An unsettled
+    classification (unknown mode) or a pending ledger request never gets
+    trigger advice - the documented rule is to reconcile with the
+    maintainer first. A spent trigger with no verdict is ambiguous
+    consumption (seat, changed head, or a miss) and escalates; a
+    rate-limited attempt that consumed nothing (``spent < attempts``) keeps
+    the one documented retry only while the required mode still matches
+    what the earlier request assumed, after a capacity probe.
     """
     attempts, spent = _trigger_state(comments)
     verdict = _coderabbit_verdict_present(check_runs)
     latest = _latest_coderabbit_status(check_runs)
+    last_mode = _last_trigger_mode(comments)
     trigger = (
         "@coderabbitai full review" if mode["mode"] == "full" else "@coderabbitai review"
     )
@@ -671,6 +735,17 @@ def preview_lines(
         )
     elif verdict:
         action = "do not trigger again; drain findings on the reviewed head"
+    elif mode["mode"] == "unknown":
+        action = (
+            "reconcile with the maintainer before triggering; the required "
+            "mode is not established from the readable evidence"
+        )
+    elif attempts == 0 and ledger_pending:
+        action = (
+            "the ledger records a pending Bot B request but no trigger "
+            "comment is visible; the review slot may be spent - escalate to "
+            "the maintainer instead of posting another request"
+        )
     elif attempts == 0:
         action = (
             f"post exactly one whole-comment trigger: {trigger} "
@@ -680,6 +755,12 @@ def preview_lines(
         action = "wait for the pending review; never re-send while pending/in_progress"
     elif attempts >= 2:
         action = "escalate to the maintainer; never post a third trigger"
+    elif spent == 0 and last_mode is not None and last_mode != mode["mode"]:
+        action = (
+            f"the release classification changed since the last request "
+            f"(it assumed {last_mode}, now {mode['mode']}); escalate to the "
+            "maintainer instead of retrying"
+        )
     elif spent == 0:
         action = (
             "the previous request was rate-limited without consuming a "
@@ -732,9 +813,13 @@ def fetch_preview(pr: int, repo: str) -> list[str]:
     )
     bot_authored = author.endswith("[bot]")
 
-    def content(path: str, ref: str) -> str | None:
+    def content(path: str, ref: str, source_repo: str | None = None) -> str | None:
+        # A fork head commit need not exist in the base repository, so head
+        # reads go to the head repository when one is reported.
         try:
-            obj = gh_json(["gh", "api", f"repos/{repo}/contents/{path}?ref={ref}"])
+            obj = gh_json(
+                ["gh", "api", f"repos/{source_repo or repo}/contents/{path}?ref={ref}"]
+            )
         except RuntimeError:
             return None
         if not isinstance(obj, dict):
@@ -761,6 +846,18 @@ def fetch_preview(pr: int, repo: str) -> list[str]:
     unknowns: list[str] = []
     if len(changed_files) >= 3000:
         unknowns.append("changed-file list may be truncated at the API cap")
+    # Compare against the merge base, not the base tip: another release can
+    # land on the base while this PR waits, and it is not part of this diff.
+    compare_sha = base_sha
+    try:
+        compare = gh_json(["gh", "api", f"repos/{repo}/compare/{base_sha}...{head_sha}"])
+        merge_base = compare.get("merge_base_commit") if isinstance(compare, dict) else None
+        if isinstance(merge_base, dict) and merge_base.get("sha"):
+            compare_sha = str(merge_base["sha"])
+        else:
+            unknowns.append("merge base unavailable; compared against the base tip")
+    except RuntimeError:
+        unknowns.append("merge base unavailable; compared against the base tip")
     comments = flatten(
         gh_json(
             ["gh", "api", "--paginate", "--slurp",
@@ -775,12 +872,22 @@ def fetch_preview(pr: int, repo: str) -> list[str]:
     )
     ledger_required = _ledger_applies(head_repo, repo)
     mode = review_mode(
-        _plugin_version(content("plugin.json", base_sha)),
-        _plugin_version(content("plugin.json", head_sha)),
-        content("CHANGELOG.md", base_sha),
-        content("CHANGELOG.md", head_sha),
+        _plugin_version(content("plugin.json", compare_sha)),
+        _plugin_version(content("plugin.json", head_sha, head_repo)),
+        content("CHANGELOG.md", compare_sha),
+        content("CHANGELOG.md", head_sha, head_repo),
         changed_files,
     )
+    # The reads above take time: a push can change the head and with it the
+    # required mode. Reject a moved snapshot instead of advising on stale data.
+    final = gh_json(["gh", "api", f"repos/{repo}/pulls/{pr}"])
+    final_head = (
+        str(final.get("head", {}).get("sha") or "") if isinstance(final, dict) else ""
+    )
+    if final_head and final_head != head_sha:
+        raise RuntimeError(
+            f"head moved during preview ({head_sha[:8]} -> {final_head[:8]}); rerun"
+        )
     return preview_lines(
         pr=pr,
         head_sha=head_sha,
@@ -790,6 +897,7 @@ def fetch_preview(pr: int, repo: str) -> list[str]:
         ledger_head=_ledger_head(comments) if ledger_required else None,
         ledger_required=ledger_required,
         bot_authored=bot_authored,
+        ledger_pending=_ledger_pending_request(comments, ledger_required),
         unknowns=unknowns,
     )
 

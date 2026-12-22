@@ -1368,10 +1368,81 @@ def test_review_mode_full_requires_bump_and_new_heading():
     assert mode["unknowns"] == []
 
 
-def test_review_mode_bump_without_heading_is_ambiguous():
+def test_review_mode_bump_without_heading_is_unknown():
     mode = gate.review_mode("1.0.0", "1.1.0", "## [1.0.0]\n", "## [1.0.0]\n", [])
-    assert mode["mode"] == "incremental"
+    assert mode["mode"] == "unknown"
     assert any("ambiguous" in u for u in mode["unknowns"])
+
+
+def test_review_mode_missing_versions_is_unknown_without_unversioned_list():
+    mode = gate.review_mode(
+        None, "1.1.0", "## [1.0.0]\n", "## [1.1.0]\n", ["skills/how/SKILL.md"]
+    )
+    assert mode["mode"] == "unknown"
+    assert mode["unversioned_package_files"] == []
+    assert any("base plugin.json" in u for u in mode["unknowns"])
+    both = gate.review_mode(None, None, None, None, [])
+    assert both["mode"] == "unknown"
+    assert len(both["unknowns"]) == 2
+
+
+def test_preview_unknown_mode_withholds_trigger():
+    mode = gate.review_mode("1.0.0", "1.1.0", "## [1.0.0]\n", "## [1.0.0]\n", [])
+    text = _preview(mode=mode)
+    assert "next safe action: reconcile with the maintainer" in text
+    assert "post exactly one whole-comment trigger" not in text
+    assert "unversioned package changes" not in text
+
+
+def test_last_trigger_mode_reads_the_command_text():
+    comments = [
+        _comment("iap", "@coderabbitai review", "2026-01-01"),
+        _comment("coderabbitai[bot]", "@coderabbitai review", "2026-01-01T01:00"),
+        _comment("iap", "@coderabbitai full review", "2026-01-02"),
+    ]
+    assert gate._last_trigger_mode(comments) == "full"
+    assert gate._last_trigger_mode(comments[:2]) == "incremental"
+    assert gate._last_trigger_mode([]) is None
+
+
+def test_preview_retry_refused_when_release_classification_changed():
+    comments = [
+        _comment("iap", "@coderabbitai review", "2026-01-01"),
+        _comment(
+            "coderabbitai[bot]",
+            "<!-- This is an auto-generated comment: rate limited by coderabbit.ai -->\n"
+            "## Review limit reached\nNext included review available in 18 minutes.",
+            "2026-01-01T12:00",
+        ),
+    ]
+    mode = gate.review_mode(
+        "1.0.0", "1.1.0", "## [1.0.0]\n", "## [1.1.0]\n## [1.0.0]\n", [],
+    )
+    text = _preview(mode=mode, comments=comments)
+    assert "release classification changed since the last request" in text
+    assert "one retry is allowed" not in text
+    # Same evidence with the matching mode keeps the documented retry.
+    incremental = gate.review_mode("1.0.0", "1.0.0", "## [1.0.0]\n", "## [1.0.0]\n", [])
+    assert "one retry is allowed" in _preview(mode=incremental, comments=comments)
+
+
+def test_ledger_pending_request_escalates_without_visible_trigger():
+    ledger = _ledger_comment(
+        "<!-- round-ledger -->\n<!-- round-ledger:auto:start -->\n"
+        f"- head: `{'b' * 40}`\n<!-- round-ledger:auto:end -->\n"
+        "<!-- round-ledger:manual -->\n- CODERABBIT Bot B trigger: PENDING (requested)\n"
+    )
+    assert gate._ledger_pending_request([ledger], True) is True
+    assert gate._ledger_pending_request([ledger], False) is False
+    clean = _ledger_comment(
+        "<!-- round-ledger -->\n<!-- round-ledger:auto:start -->\n"
+        f"- head: `{'b' * 40}`\n<!-- round-ledger:auto:end -->\n"
+        "<!-- round-ledger:manual -->\n- CODERABBIT: no pending request\n"
+    )
+    assert gate._ledger_pending_request([clean], True) is False
+    text = _preview(ledger_pending=True)
+    assert "the ledger records a pending Bot B request" in text
+    assert "post exactly one whole-comment trigger" not in text
 
 
 def test_review_mode_unversioned_package_files_surface_separately():
