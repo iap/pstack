@@ -82,5 +82,9 @@ detect when a worker exits.
 Report the commands run, target, results and skipped checks with reasons.
 For a PR, put actual output under each applicable
 [verification box](../../.github/PULL_REQUEST_TEMPLATE.md#verification).
+The template mirrors the command list above; `tools/pr_checklist.py`
+prints how many boxes it recognized, and flags compact command bullets
+with no box checked and empty evidence fences instead of passing them
+silently.
 Before merging, follow the [review policy](bot-reviews.md#the-gate-merge-requires-all)
 on the current head. A local pass alone cannot establish review coverage.
