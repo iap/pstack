@@ -131,7 +131,15 @@ def check_box_evidence(body: str) -> list[str]:
     so itself. Flag every checked box whose own section carries no evidence."""
     problems: list[str] = []
     lines = body.splitlines()
+    in_fence = False
     for i, line in enumerate(lines):
+        if line.strip().startswith("```"):
+            in_fence = not in_fence
+            continue
+        # Checkbox-looking lines inside pasted output are evidence text, not
+        # box claims; only scan for boxes outside fences.
+        if in_fence:
+            continue
         m = CHECKED_BOX_RE.match(line)
         if not m:
             continue

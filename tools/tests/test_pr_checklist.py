@@ -305,6 +305,21 @@ def test_checkbox_lines_in_fenced_output_do_not_inflate_counts(
     assert "unchecked=0" in out
 
 
+def test_checked_looking_line_in_fenced_output_is_not_a_box_claim(
+    tmp_path: Path,
+) -> None:
+    body = _write(
+        tmp_path,
+        "## Verification\n"
+        "- [x] `pytest -q`\n"
+        "      ```\n"
+        "      - [x] completed\n"
+        "      749 passed\n"
+        "      ```\n",
+    )
+    assert pr_checklist.main([str(body)]) == 0
+
+
 def test_unchecked_box_placeholder_does_not_taint_previous_checked_box(
     tmp_path: Path,
 ) -> None:
