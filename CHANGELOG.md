@@ -2,16 +2,30 @@
 
 All notable changes to the pstack-hermes port tooling will be documented in this file.
 
-## [1.8.1] - 2026-12-22
+## [1.9.1] - 2026-12-22
 
 ### Fixed
 - `poteto-mode`: after a gateway restart, reconcile in-flight units before
   replacing a writer. Resumed delegate work (with `delegation.auto_resume`)
   could run beside a freshly spawned sub-coordinator for the same unit. The
-  orchestrate playbook now reconciles by unit, recorded owner, branch, head
-  and ledger read-only, keeps a live owner, replaces a confirmed missing one
-  once, holds writes on ambiguous units, and the wrapper tells a resumed
-  delegate to stop if another owner is live (#543).
+  orchestrate playbook reconciles by unit, the persisted `owner` column,
+  branch, head and ledger read-only, keeps a live owner, replaces a
+  confirmed missing one once, holds writes on ambiguous units, and accepts
+  a late completion only on a matching head. The wrapper tells a resumed
+  delegate to write only when the unit names it (#543).
+
+## [1.9.0] - 2026-12-22
+
+### Changed
+- Re-port 14 workflow skills from cursor/plugins@6e5454d3: `interrogate`,
+  `maintain-formal-verification-skill`, `maintain-verification-skill`,
+  `no-comments`, `no-prose`, `recall`, `reframe`, `sharpen`,
+  `show-me-your-work`, `teach`, `technical-writing`,
+  `typescript-best-practices` and `unslop` (`tdd` was already identical),
+  keeping the Hermes adaptations (`session_search`, `delegate_task`, the
+  panel fallback, portable commands). Batch 3b-1 of the upstream
+  re-baseline (#537).
+>>>>>>> origin/master
 
 ## [1.8.0] - 2026-12-22
 
