@@ -297,7 +297,8 @@ The [PR template](.github/PULL_REQUEST_TEMPLATE.md) asks for pasted output
 for the gates the change needs: validate exit 0 with `git status` showing
 only the intended diff, `hermes plugins doctor <pkg> --ci` exit 0 for
 install-relevant changes, and a clean banned-construct scan (output or CI
-build link), plus the poteto-mode Bun suite (`bun run test` / `bun run typecheck`).
+build link), plus unit tests, lint, `tools/check_docs.py`, and the
+poteto-mode Bun suite (`bun run test` / `bun run typecheck`).
 Install-relevant changes run doctor locally from the repo root or the
 installed package (see [verification](docs/agent/verification.md#hermes-doctor)).
 Hosted runners lack Hermes, so CI runs validate, the scanner, the Bun suite, unit tests, and lint

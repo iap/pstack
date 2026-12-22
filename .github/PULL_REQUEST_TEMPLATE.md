@@ -32,18 +32,26 @@ exact-command exception; no per-PR attribution checkbox.
 
 ## Verification
 <!-- Paste the command output. A checked box with no output below it is flagged
-     by tools/pr_checklist.py. Put each command's output under its own box. -->
+     by tools/pr_checklist.py, as are empty fences and compact command bullets
+     with no box checked. Put each command's output under its own box. On
+     Windows use the `not needs_bash` pytest variant. Boxes that do not apply
+     stay unchecked; say why in Notes for reviewers when a required check is
+     skipped. -->
+- [ ] validate exits 0 (`uv run --frozen tools/validate.py`), and `git status` shows only the intended diff
+      ```
+      <output>
+      ```
+- [ ] `uv run --frozen pytest -q` (Windows: `uv run --frozen pytest -q -m "not needs_bash"`)
+      ```
+      <output>
+      ```
 - [ ] `uv run --frozen ruff check tools`
       ```
       <output>
       ```
-- [ ] `uv run --frozen pytest -q`
+- [ ] `uv run --frozen python tools/check_docs.py`
       ```
       <output>
-      ```
-- [ ] package validated (validate exits 0) and `git status` shows only the intended diff
-      ```
-      <git status --porcelain output, or "n/a - no package change">
       ```
 - [ ] `hermes plugins doctor <pkg> --ci` exit 0, if install-relevant
       ```
@@ -56,6 +64,14 @@ exact-command exception; no per-PR attribution checkbox.
 - [ ] poteto-mode scripts green, if touched (`bun run test` + `bun run typecheck` from `skills/poteto-mode/scripts/`)
       ```
       <output, or "n/a">
+      ```
+- [ ] statechart scripts green, if touched (`bun install --frozen-lockfile` + `bun run test` from `skills/statechart/scripts/`, POSIX host)
+      ```
+      <output, or "n/a">
+      ```
+- [ ] GitHub Actions lint green, if workflows touched (lint steps in `.github/workflows/ci.yml`)
+      ```
+      <output, or CI run link>
       ```
 
 ## Notes for reviewers

@@ -1605,6 +1605,24 @@ def test_pr_template_claims_reports_missing_inputs_on_empty_root(tmp_path):
     assert any("PULL_REQUEST_TEMPLATE.md" in p and "missing" in p for p in problems), problems
 
 
+def test_pr_template_verification_token_missing_is_drift(tmp_path):
+    _write(
+        tmp_path / ".github" / "PULL_REQUEST_TEMPLATE.md",
+        "## Verification\n- [ ] `uv run --frozen ruff check tools`\n",
+    )
+
+    problems = check_docs.check_pr_template_verification_tokens(tmp_path)
+
+    assert any("check_docs.py" in p and "drift" in p for p in problems), problems
+    assert not any("ruff check" in p for p in problems), problems
+
+
+def test_shipped_template_covers_every_verification_token():
+    problems = check_docs.check_pr_template_verification_tokens()
+
+    assert problems == [], problems
+
+
 def test_default_branch_refs_reports_missing_skills_on_empty_root(tmp_path):
     problems = check_docs.check_default_branch_refs(tmp_path)
 

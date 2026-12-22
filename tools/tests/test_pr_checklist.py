@@ -118,6 +118,91 @@ def test_output_file_is_not_a_template_placeholder(tmp_path: Path) -> None:
     assert pr_checklist.main([str(body)]) == 0
 
 
+def test_empty_fence_is_not_evidence(tmp_path: Path) -> None:
+    body = _write(
+        tmp_path,
+        "## Verification\n- [x] `pytest -q`\n      ```\n      ```\n",
+    )
+    assert pr_checklist.main([str(body)]) == 1
+
+
+def test_whitespace_only_fence_is_not_evidence(tmp_path: Path) -> None:
+    body = _write(
+        tmp_path,
+        "## Verification\n- [x] `pytest -q`\n```\n   \n```\n",
+    )
+    assert pr_checklist.main([str(body)]) == 1
+
+
+def test_evidence_label_with_text_counts(tmp_path: Path) -> None:
+    body = _write(
+        tmp_path,
+        "## Verification\n- [x] `pytest -q`\n  Evidence: 749 passed, 6 skipped\n",
+    )
+    assert pr_checklist.main([str(body)]) == 0
+
+
+def test_compact_bullets_without_boxes_are_flagged(tmp_path: Path, capsys) -> None:
+    """The bullet format merged PRs used must not read as a silent pass."""
+    body = _write(
+        tmp_path,
+        "## Verification\n"
+        "- `uv run --frozen pytest -q` -> 749 passed\n"
+        "- `uv run --frozen tools/validate.py` -> PASS\n",
+    )
+    assert pr_checklist.main([str(body)]) == 1
+    out = capsys.readouterr().out
+    assert "checked=0" in out
+    assert "unrecognized-bullets=2" in out
+
+
+def test_orphan_evidence_without_checked_box_is_flagged(tmp_path: Path) -> None:
+    body = _write(
+        tmp_path,
+        "## Verification\n- [ ] `pytest -q`\n```\n749 passed\n```\n",
+    )
+    assert pr_checklist.main([str(body)]) == 1
+
+
+def test_missing_section_reports_zero_recognized_checks(tmp_path: Path, capsys) -> None:
+    """No Verification section stays advisory, but never silently 'validates'."""
+    body = _write(tmp_path, "## What changed\njust prose\n")
+    assert pr_checklist.main([str(body)]) == 0
+    out = capsys.readouterr().out
+    assert "checked=0" in out
+    assert "no '## Verification' section" in out
+
+
+def test_summary_counts_checked_and_unchecked(tmp_path: Path, capsys) -> None:
+    body = _write(
+        tmp_path,
+        "## Verification\n"
+        "- [x] `pytest -q`\n      ```\n      749 passed\n      ```\n"
+        "- [ ] `hermes plugins doctor <pkg> --ci`, if install-relevant\n"
+        "      ```\n      <output, or leave unchecked>\n      ```\n",
+    )
+    assert pr_checklist.main([str(body)]) == 0
+    out = capsys.readouterr().out
+    assert "checked=1" in out
+    assert "unchecked=1" in out
+
+
+def test_shipped_template_has_every_required_token() -> None:
+    repo = Path(__file__).resolve().parents[2]
+    template = repo / ".github" / "PULL_REQUEST_TEMPLATE.md"
+    if not template.is_file():  # pragma: no cover - template always ships
+        pytest.skip("template not present")
+    assert pr_checklist.missing_template_tokens(template.read_text(encoding="utf-8")) == []
+
+
+def test_missing_template_token_is_drift() -> None:
+    text = "## Verification\n- [ ] `uv run --frozen ruff check tools`\n"
+    missing = pr_checklist.missing_template_tokens(text)
+    assert "check_docs.py" in missing
+    assert "tools/validate.py" in missing
+    assert "ruff check" not in missing
+
+
 def test_unchecked_box_placeholder_does_not_taint_previous_checked_box(
     tmp_path: Path,
 ) -> None:
