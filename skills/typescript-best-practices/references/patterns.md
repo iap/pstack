@@ -184,6 +184,8 @@ type User = { id: string; name: string };
 const userSchema: z.ZodType<User> = z.object({ id: z.string(), name: z.string() });
 ```
 
+`z.ZodType` proves the shape only for fields the schema actually validates: a field typed `z.any()` compiles under this annotation and accepts anything, so review the schema itself, not only the annotation.
+
 When refactoring an `as` out of existing code, identify why TypeScript can't infer:
 
 - Missing discriminant: add one, switch to a discriminated union.

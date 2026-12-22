@@ -28,7 +28,7 @@ Rule numbers are stable ids that other skills cite. A removed rule leaves a gap.
 20. No chatbot phrases ("I hope this helps!", "Let me know if...").
 22. No praise or agreement openers. Respond directly.
 23. Cut filler. "In order to" becomes "to". Delete "it is important to note that".
-24. One hedge at most: "may".
+24. One hedge at most: "may". Keep evidence-based confidence language ("likely", "one possibility") when it distinguishes how sure you are.
 25. No generic conclusions. State specific plans or facts.
 26. No abstract metaphor nouns: substrate, wedge, vector, nexus, primitive, harness, surface, scaffolding, paradigm, ratchet, north star, flywheel. Use the concrete word.
 27. Say what it does, not how it feels. Name the mechanism or the number. Cut a sentence that could appear unchanged in another project's docs.
