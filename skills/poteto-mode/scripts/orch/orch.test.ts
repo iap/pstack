@@ -969,9 +969,12 @@ exec 3>&-`,
     const first = await store.status.render();
     expect(first.changed).toBe("first render");
     expect(first.summary.openGateIds).toEqual(["release"]);
-    expect(await readFile(join(directory, "status.md"), "utf8")).toContain(
-      "| release | open | Ship now? |"
+    const statusMd = await readFile(join(directory, "status.md"), "utf8");
+    expect(statusMd).toContain(
+      "| ID | Track | State | Branch | PR | SHA | Brief | Owner |"
     );
+    expect(statusMd).toContain("| u1 | build | pending |  |  |  |  |  |");
+    expect(statusMd).toContain("| release | open | Ship now? |");
     expect((await store.status.render()).changed).toBe("no derived changes");
 
     expect(

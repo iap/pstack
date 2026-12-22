@@ -1185,7 +1185,7 @@ Generated: ${new Date().toISOString()}
 States: ${countLine(currentSummary.unitStates)}
 
 ${table(
-  ["ID", "Track", "State", "Branch", "PR", "SHA", "Brief"],
+  ["ID", "Track", "State", "Branch", "PR", "SHA", "Brief", "Owner"],
   unitRows.map(unitCells)
 )}
 
