@@ -19,8 +19,11 @@ retired the upstream converter and the rebuild and re-pin steps.
 The block between `## Principles` and `## Autonomy` in
 `skills/poteto-mode/SKILL.md` is generated from the `principle-*` leaves
 by `tools/principles_index.py`; `validate.py`'s R1 check fails when it
-drifts. After editing a leaf's title or description, regenerate only
-that block (the surrounding hand-written text is preserved):
+drifts. A brand-new `principle-*` leaf must first be added to
+`PRINCIPLE_GROUPS` in `tools/principles_index.py` (the generator reports
+it as `unlisted principle leaf`, and R1 fails, until it is). After
+editing a leaf's title or description, regenerate only that block (the
+surrounding hand-written text is preserved):
 
 ```python
 import sys
