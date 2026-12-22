@@ -2,6 +2,18 @@
 
 All notable changes to the pstack-hermes port tooling will be documented in this file.
 
+## [1.9.0] - 2026-12-22
+
+### Changed
+- Re-port 14 workflow skills from cursor/plugins@6e5454d3: `interrogate`,
+  `maintain-formal-verification-skill`, `maintain-verification-skill`,
+  `no-comments`, `no-prose`, `recall`, `reframe`, `sharpen`,
+  `show-me-your-work`, `teach`, `technical-writing`,
+  `typescript-best-practices` and `unslop` (`tdd` was already identical),
+  keeping the Hermes adaptations (`session_search`, `delegate_task`, the
+  panel fallback, portable commands). Batch 3b-1 of the upstream
+  re-baseline (#537).
+
 ## [1.8.0] - 2026-12-22
 
 ### Changed
