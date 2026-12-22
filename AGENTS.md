@@ -26,6 +26,10 @@ a PR or releasing.
 - Read-only investigations need no claim. Before shared implementation,
   check for an existing owner and [claim the issue](docs/agent/dev-ops.md#multiple-agents-on-one-repository).
   If publishing is outside the request, keep the proposal local.
+  During PR review the same split holds: anyone may investigate
+  read-only in parallel, but only the branch owner edits, pushes,
+  replies to review threads, or merges (see
+  [Review handoff](docs/agent/dev-ops.md#review-handoff)).
 - Limit the diff to the task. Report unrelated findings separately.
   Use native delegation for independent reads, triage and checks when
   available and permitted. Otherwise work sequentially. Keep one writer
@@ -45,6 +49,12 @@ for `benny` and `make-bot-ui`. There is no converter or rebuild step.
 **Model panel exception.** Edit `tools/assets/model-panel.json` and mirror it
 to `config/models.json` in the same change. Follow the
 [model panel procedure](CONTRIBUTING.md#change-the-model-panel).
+
+**Principles index exception.** Edit the `principle-*` leaves, never the
+generated block inside `skills/poteto-mode/SKILL.md` by hand; regenerate
+only that block from the leaves (procedure in
+[Adaptation](docs/agent/convert-adapt.md#refresh-the-principles-index)).
+`validate.py`'s R1 check fails on drift.
 
 ## Router
 
