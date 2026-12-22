@@ -44,10 +44,17 @@ Then run `tools/validate.py` and confirm the R1 check passes.
 Ports from upstream are reviewed batches, tracked in GitHub issues
 (current re-baseline: [#537](https://github.com/iap/pstack-hermes/issues/537)):
 
-1. Diff the pinned upstream baseline against current upstream, grouped
-   by skill, so batch order follows real size.
+1. Diff three ways, grouped by skill: the starting commit (below)
+   against current upstream, and current upstream against the current
+   Hermes-adapted tree — the second diff is what a port would overwrite
+   or duplicate. Batch order follows real size.
 2. Per skill or file, record a keep, adapt or retire decision in the
-   tracking issue (local-only files upstream removed included).
+   tracking issue (local-only files upstream removed included). The
+   statechart scripts toolchain is a separate decision, never folded
+   into a skill batch: inventory it first with
+   `git ls-files 'skills/statechart/scripts/**'` (498 files at the last
+   count) and record its keep, adapt or retire decision before
+   proposing any import.
 3. Port in small batches (one skill group per PR), retaining the Hermes
    adaptations in [the vocabulary map](../hermes-vocabulary.md)
    (`delegate_task`, `clarify`, `session_search`, `hermes cron`,
