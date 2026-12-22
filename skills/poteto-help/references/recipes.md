@@ -2,7 +2,7 @@
 
 Swap in the real paths, skills, and done checks. Informal wording works.
 
-`/name` in a prompt means the skill; on a default plugin install use the registered id `pstack:<name>` with `skill_view`, since the slash form needs `skills.external_dirs`.
+`/name` in a prompt means the skill. For pstack's own skills on a default plugin install, use the registered id `pstack:<name>` with `skill_view`; the slash form needs `skills.external_dirs`. A project-local skill such as `/verify-<app>` keeps its own registered name.
 
 ## Understand
 

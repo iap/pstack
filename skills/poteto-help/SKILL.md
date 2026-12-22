@@ -38,12 +38,12 @@ When the panel file is missing and it matters, ask whether the user wants to pic
 ## Get set up
 
 1. Install the pstack plugin, as the [README](../../README.md) install steps describe.
-2. Run [`/setup-pstack`](../setup-pstack/SKILL.md). It asks for a reasoning budget, maps a model to each role, and writes the panel file. The panel applies to the current profile in the running session; switching to a newly configured profile or changing the delegation backend can need a new session. Then it offers once each to generate a verification skill and a formal verification skill for the project, unless the project already has one.
-3. Start a real task with `/poteto-mode`, a goal, and a check that can pass or fail.
+2. Run the `setup-pstack` skill (`pstack:setup-pstack` with `skill_view`; `/setup-pstack` when the slash route is configured). It asks for a reasoning budget, maps a model to each role, and writes the panel file. The panel applies to the current profile in the running session; switching to a newly configured profile or changing the delegation backend can need a new session. Then it offers once each to generate a verification skill and a formal verification skill for the project, unless the project already has one.
+3. Start a real task with `poteto-mode` (the same route), a goal, and a check that can pass or fail.
 
 Installing changes nothing until the user invokes a skill. The [README](../../README.md) and [USING](../../docs/USING.md) have the details. Offer to word their first prompt with them, per [`references/prompting.md`](references/prompting.md).
 
-If cost is the worry, say where the tokens go and how to spend fewer. pstack spends extra tokens on parallel workers and review panels. Rerun `/setup-pstack` and pick a smaller budget or cheaper models. With the advanced-delegation backend active, a role left on its default follows the delegation route; with stock delegation, every worker runs on the main model, so panel choices do not change worker cost. A shorter panel list runs fewer workers, one for each entry. Save `/poteto-mode` for work that needs rigor.
+If cost is the worry, say where the tokens go and how to spend fewer. pstack spends extra tokens on parallel workers and review panels. Rerun `/setup-pstack` and pick a smaller budget or cheaper models. Panel choices are intent, not effective routing: with stock delegation, workers run on the delegation route (the main model unless `delegation.model` is set), so a cheaper panel slug does not change their cost; with the advanced-delegation backend, a role routes only through the configured route's `option` or `profile`, so check the active route and its task schema. A shorter panel list runs fewer workers, one for each entry. Save `/poteto-mode` for work that needs rigor.
 
 In Hermes the workflow skills use `delegate_task` for their workers, and scheduled runs use `hermes cron`. A step that needs a surface Hermes does not have is skipped with a one-line note.
 
@@ -117,7 +117,7 @@ Not in pstack:
 
 Playbooks are step lists inside `/poteto-mode`, not skills, so they have no slash command. Inside `/poteto-mode`, describing the task picks one, and these phrases name one directly:
 
-- "babysit this pr" or "check on pr 123" runs Babysit. It drives the PR to merge-ready and stops there. It doesn't merge unless the user asks to merge, land, or ship.
+- "babysit this pr" drives the PR to merge-ready and stops there. "check on pr 123" runs Babysit's check mode: one status pass and a report, without driving it. It doesn't merge unless the user asks to merge, land, or ship.
 - "land the stack" runs Shipping.
 - "take over this branch" runs Session pickup.
 - "pause safely" runs Pause safely.
