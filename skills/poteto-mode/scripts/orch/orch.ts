@@ -43,6 +43,7 @@ interface GlobalOptions {
 interface UnitAddOptions {
   readonly track: string;
   readonly brief?: string;
+  readonly owner?: string;
 }
 
 interface UnitSetOptions {
@@ -50,6 +51,7 @@ interface UnitSetOptions {
   readonly branch?: string;
   readonly pr?: number;
   readonly sha?: string;
+  readonly owner?: string;
 }
 
 interface UnitListOptions {
@@ -133,6 +135,7 @@ function unitLine(unit: Unit): string {
     unit.pr,
     unit.sha,
     unit.brief,
+    unit.owner,
   ].join("\t");
 }
 
@@ -296,6 +299,7 @@ function createProgram(io: Io): Command {
   leaf(unit, "add <id>", "add a unit")
     .requiredOption("--track <track>", "unit track")
     .option("--brief <path>", "brief path")
+    .option("--owner <owner>", "owning agent (writer slot)")
     .action((id: string, options: UnitAddOptions) =>
       runStore(
         program,
@@ -305,6 +309,7 @@ function createProgram(io: Io): Command {
             id,
             track: options.track,
             brief: options.brief,
+            owner: options.owner,
           }),
         unitLine
       )
@@ -314,6 +319,7 @@ function createProgram(io: Io): Command {
     .option("--branch <branch>", "branch name")
     .option("--pr <number>", "pull request number", positiveInteger)
     .option("--sha <sha>", "commit SHA")
+    .option("--owner <owner>", "owning agent (writer slot)")
     .action((id: string, options: UnitSetOptions) =>
       runStore(
         program,
@@ -325,6 +331,7 @@ function createProgram(io: Io): Command {
             branch: options.branch,
             pr: options.pr,
             sha: options.sha,
+            owner: options.owner,
           }),
         unitLine
       )

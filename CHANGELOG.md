@@ -2,6 +2,18 @@
 
 All notable changes to the pstack-hermes port tooling will be documented in this file.
 
+## [1.9.1] - 2026-12-22
+
+### Fixed
+- `poteto-mode`: after a gateway restart, reconcile in-flight units before
+  replacing a writer. Resumed delegate work (with `delegation.auto_resume`)
+  could run beside a freshly spawned sub-coordinator for the same unit. The
+  orchestrate playbook reconciles by unit, the persisted `owner` column,
+  branch, head and ledger read-only, keeps a live owner, replaces a
+  confirmed missing one once, holds writes on ambiguous units, and accepts
+  a late completion only on a matching head. The wrapper tells a resumed
+  delegate to write only when the unit names it (#543).
+
 ## [1.9.0] - 2026-12-22
 
 ### Changed

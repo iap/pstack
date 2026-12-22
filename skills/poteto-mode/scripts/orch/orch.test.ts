@@ -303,6 +303,7 @@ describe("Store", () => {
       branch: "poteto/u1",
       pr: 184530,
       sha: "abc123",
+      owner: "worker-a",
     });
     expect(updated).toEqual({
       id: "u1",
@@ -312,6 +313,7 @@ describe("Store", () => {
       pr: "184530",
       sha: "abc123",
       brief: "briefs/u1.md",
+      owner: "worker-a",
     });
     expect(await store.units.get("u1")).toEqual(updated);
     expect(
@@ -331,8 +333,8 @@ describe("Store", () => {
     await store.units.add({ id: "u1", track: "build", brief: "briefs/u1.md" });
 
     const headerAndRow =
-      "id\ttrack\tstate\tbranch\tpr\tsha\tbrief\n" +
-      "u2\tbuild\tdone\tpoteto/u2\t42\tabc123\tbriefs/u2.md\n";
+      "id\ttrack\tstate\tbranch\tpr\tsha\tbrief\towner\n" +
+      "u2\tbuild\tdone\tpoteto/u2\t42\tabc123\tbriefs/u2.md\tworker-b\n";
     await writeFile(
       join(directory, "units.tsv"),
       Buffer.concat([
@@ -350,9 +352,33 @@ describe("Store", () => {
         pr: "42",
         sha: "abc123",
         brief: "briefs/u2.md",
+        owner: "worker-b",
       },
     ]);
     expect(await store.units.get("u2")).toMatchObject({ id: "u2" });
+  });
+
+  it("reads a legacy store without an owner column and upgrades on write", async () => {
+    const { directory, store } = await initializedStore();
+    await writeFile(
+      join(directory, "units.tsv"),
+      "id\ttrack\tstate\tbranch\tpr\tsha\tbrief\n" +
+        "u1\tbuild\tdone\tpoteto/u1\t42\tabc123\tbriefs/u1.md\n"
+    );
+
+    expect(await store.units.get("u1")).toMatchObject({ id: "u1", owner: "" });
+
+    const updated = await store.units.set({
+      id: "u1",
+      state: "done",
+      owner: "worker-c",
+    });
+    expect(updated.owner).toBe("worker-c");
+    const persisted = await readFile(join(directory, "units.tsv"), "utf8");
+    expect(persisted.split("\n")[0]).toBe(
+      "id\ttrack\tstate\tbranch\tpr\tsha\tbrief\towner"
+    );
+    expect(persisted).toContain("worker-c");
   });
 
   it("counts prototype-named states as numbers", async () => {
@@ -943,9 +969,12 @@ exec 3>&-`,
     const first = await store.status.render();
     expect(first.changed).toBe("first render");
     expect(first.summary.openGateIds).toEqual(["release"]);
-    expect(await readFile(join(directory, "status.md"), "utf8")).toContain(
-      "| release | open | Ship now? |"
+    const statusMd = await readFile(join(directory, "status.md"), "utf8");
+    expect(statusMd).toContain(
+      "| ID | Track | State | Branch | PR | SHA | Brief | Owner |"
     );
+    expect(statusMd).toContain("| u1 | build | pending |  |  |  |  |  |");
+    expect(statusMd).toContain("| release | open | Ship now? |");
     expect((await store.status.render()).changed).toBe("no derived changes");
 
     expect(
@@ -1334,7 +1363,7 @@ exec 3>&-`,
     );
     await writeFile(
       join(directory, "units.tsv"),
-      "id\ttrack\tstate\tbranch\tpr\tsha\tbrief\nshort\trow\n"
+      "id\ttrack\tstate\tbranch\tpr\tsha\tbrief\towner\nshort\trow\n"
     );
     await expect(store.units.list()).rejects.toThrow(
       "units.tsv has a malformed row"
@@ -1517,6 +1546,7 @@ describe("orch CLI", () => {
       pr: "",
       sha: "",
       brief: "",
+      owner: "",
     });
   });
 
