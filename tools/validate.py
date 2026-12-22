@@ -222,7 +222,6 @@ ROLE_VALUE_SHAPES = {
     "arena runners": list,
     "arena cross-judge pool": list,
     "swarm workers": str,
-    "architect runners": list,
     "interrogate reviewers": list,
 }
 HERMES_ADAPTATION_BANS = {
@@ -797,7 +796,7 @@ def check_phase1(pkg: Path, rep: Report) -> None:
             def _ok_value(v):
                 vals = v if isinstance(v, list) else [v]
                 return bool(vals) and all(isinstance(x, str) and x.strip() for x in vals)
-            if len(roles) == 17 and all(_ok_value(v) for v in roles.values()):
+            if set(roles) == set(ROLE_VALUE_SHAPES) and all(_ok_value(v) for v in roles.values()):
                 rep.ok(f"T10: config/models.json present, {len(roles)} roles, string/array values")
             else:
                 rep.fail("T10: config/models.json shape unexpected")

@@ -14,7 +14,7 @@ For a quick ballpark the user asked for, one run is enough. Still check question
 
 - Write down the claim you expect to make, in the words you would ship ("export is 30% faster at p50 on the 60k-row dataset"). The questions test that sentence.
 - Read the measurement script. Note what it times, counts, and ignores.
-- Check the load average with `uptime` and the core count with `nproc`. If the machine is busy, find out what is running. If you cannot stop it, interleave the sides so both see the same noise, and say so in the report.
+- Check the load average with `uptime` and the core count with `nproc` (macOS: `sysctl -n hw.ncpu`; Windows PowerShell: `$env:NUMBER_OF_PROCESSORS`). If the machine is busy, find out what is running. If you cannot stop it, interleave the sides so both see the same noise, and say so in the report.
 
 ## The questions
 
@@ -31,9 +31,10 @@ For a quick ballpark the user asked for, one run is enough. Still check question
 - Lead with the verdict: faster, slower, no measurable difference, or inconclusive.
 - Give the number with its unit, the run count, the range, and the limiter. For example, "p50 41 ms → 33 ms, median of 7 runs per side, range 32 to 35 ms after, bound by JSON parsing on one core."
 - Call the verdict inconclusive when you claim a difference but cannot name the limiter, when a side ran untuned, or when you could not check questions 4 and 7. Name the gap.
+- When question 4 finds failed attempts, compare successful work only, or call the verdict inconclusive.
 - Keep a PR body to one primary number. Put the runs, range, and limiter evidence in a linked artifact or notes file.
 
 ## Other perf material
 
 - Vet the **Perf issue** playbook's baseline before the playbook plans from it, and every number after that.
-- Vet the **Hillclimb** playbook's harness before it is frozen. When the frozen harness prints error, correctness and work counts, each keep-or-revert checks questions 4 and 7 for free; when it prints only a metric, check them yourself on every measurement.
+- Vet the **Hillclimb** playbook's harness before it is frozen. When the frozen harness prints error, correctness and work counts, each keep-or-revert checks questions 4 and 7 for free; when it prints only a metric, check them yourself on every measurement. Counts alone do not show when the work completed, so establish question 7's timing condition for each measurement.

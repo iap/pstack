@@ -166,7 +166,7 @@ def test_shipped_panel_has_no_dead_slugs():
     assert config.read_bytes() == panel.read_bytes()
     for path in (config, panel):
         roles = json.loads(path.read_text(encoding="utf-8")).get("roles", {})
-        assert len(roles) == 17, path
+        assert set(roles) == set(validate.ROLE_VALUE_SHAPES), path
         for role, value in roles.items():
             vals = value if isinstance(value, list) else [value]
             assert vals, (path, role)
