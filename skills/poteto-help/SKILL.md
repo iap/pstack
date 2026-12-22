@@ -12,6 +12,8 @@ A message that asks for work, such as "use pstack to fix this bug", is not a hel
 
 This file maps questions to the skills and guide pages that hold the answers. Those files own the details. Read the file you route to before you quote it, and trust it when it disagrees with this map. The links here point into the installed plugin, which the user may not be able to open, so give the user the file's public copy: `https://github.com/iap/pstack-hermes/blob/master/` followed by its path.
 
+Skills are named as `/name` for brevity. On a default plugin install they load by registered id with `skill_view`: `pstack:<skill-name>` (older releases: `agent-plugin-pstack-<digest>:<skill-name>`). The `/name` slash form works only when this package's `skills` directory is in `skills.external_dirs`.
+
 ## Find out what they need
 
 Infer the need from the message and the conversation. A named situation, such as "which skill reviews a PR?", goes straight to its section. If the need is still unclear, ask one multiple-choice question with these options, then answer only the section they pick:
@@ -24,7 +26,7 @@ Infer the need from the message and the conversation. A named situation, such as
 
 Check the state that changes the answer, and mention it only when it does:
 
-- No `pstack-models.json` beside the hermes `config.yaml` means `/setup-pstack` hasn't run for this user, so every role uses its default model.
+- No `pstack-models.json` beside the hermes `config.yaml` means `/setup-pstack` hasn't run for this user, so every role follows the default delegation route.
 - No `verify-*` skill or other app harness in the project means agents have no scripted way to drive the app. Mention `/create-verification-skill` when the question is about proving a change works.
 - No formal verification skill in the project means no property is checked past what tests reach. Mention `/create-formal-verification-skill` when the question is about a race, an invariant, or another case tests rarely hit. When one exists and the code it covers changed after the commit it records as last in sync, mention `/maintain-formal-verification-skill` if the question touches that code.
 
@@ -36,12 +38,12 @@ When the panel file is missing and it matters, ask whether the user wants to pic
 ## Get set up
 
 1. Install the pstack plugin, as the [README](../../README.md) install steps describe.
-2. Run [`/setup-pstack`](../setup-pstack/SKILL.md). It asks for a reasoning budget, maps a model to each role, and writes the panel file. It applies to new sessions. Then it offers once each to generate a verification skill and a formal verification skill for the project, unless the project already has one.
+2. Run [`/setup-pstack`](../setup-pstack/SKILL.md). It asks for a reasoning budget, maps a model to each role, and writes the panel file. The panel applies to the current profile in the running session; switching to a newly configured profile or changing the delegation backend can need a new session. Then it offers once each to generate a verification skill and a formal verification skill for the project, unless the project already has one.
 3. Start a real task with `/poteto-mode`, a goal, and a check that can pass or fail.
 
 Installing changes nothing until the user invokes a skill. The [README](../../README.md) and [USING](../../docs/USING.md) have the details. Offer to word their first prompt with them, per [`references/prompting.md`](references/prompting.md).
 
-If cost is the worry, say where the tokens go and how to spend fewer. pstack spends extra tokens on parallel workers and review panels. Rerun `/setup-pstack` and pick a smaller budget or cheaper models. A role left on its default runs on the chat's model, which saves tokens when the chat runs on a cheaper model. A shorter panel list runs fewer workers, one for each entry. Save `/poteto-mode` for work that needs rigor.
+If cost is the worry, say where the tokens go and how to spend fewer. pstack spends extra tokens on parallel workers and review panels. Rerun `/setup-pstack` and pick a smaller budget or cheaper models. With the advanced-delegation backend active, a role left on its default follows the delegation route; with stock delegation, every worker runs on the main model, so panel choices do not change worker cost. A shorter panel list runs fewer workers, one for each entry. Save `/poteto-mode` for work that needs rigor.
 
 In Hermes the workflow skills use `delegate_task` for their workers, and scheduled runs use `hermes cron`. A step that needs a surface Hermes does not have is skipped with a one-line note.
 
@@ -134,11 +136,11 @@ Principles are one-rule skills that `/poteto-mode` reads and cites in its replie
 |---|---|
 | The mode stopped applying after a few turns | Reload it with `/poteto-mode`. A long session or a compaction can drop it. |
 | A question got treated as the next step of the last task | Say "new task", or say the turn doesn't need the mode. |
-| A new model choice had no effect | A panel change applies to the next session unless it was applied with `--now`. Start one, or use `--now`. |
+| A new model choice had no effect | A panel written by `/setup-pstack` applies to the current profile in the running session; reload the skill if it does not. A delegation backend change applies to the next session unless it was applied with `--now`. |
 | Runs cost more than expected | See the cost paragraph under Get set up. |
 | A skill didn't load on its own | Skills are opt-in. Load one by name, or let `/poteto-mode` run it as a step. |
 | Parallel agents overwrote each other | Give each agent its own worktree; `delegate_task` workers share the workspace otherwise. |
-| An overnight run moved but finished nothing | `hermes cron` needs a check that can pass or fail, not a duration. |
+| An overnight run moved but finished nothing | The scheduled job only wakes the session. Give the running agent a done check that can pass or fail, and confirm the job can wake this session. |
 | The reply claims success from a green build | Ask for the real command, flow, stored value, or profile. That's the prove-it-works principle. |
 
 For a run that drifts, [`references/prompting.md`](references/prompting.md) has one-line steers.
