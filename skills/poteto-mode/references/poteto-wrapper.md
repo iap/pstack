@@ -33,9 +33,10 @@ provider-limit reset or gateway restart. A fresh spawn with consolidated
 scope beats chaining resumes, which silently drop directives.
 
 If you are resumed rather than freshly spawned, treat your earlier
-session's work as untrusted until reconciled: re-read the store's
-`units.tsv` row and ledger row for your unit, and if another owner is
-recorded live for it, stop writing and report to your parent instead of
-continuing.
+session's work as untrusted until reconciled. When your assignment has an
+orchestration unit and store path, re-read that unit's `units.tsv` row and
+ledger row; if another owner is recorded live for it, stop writing and
+report to your parent instead of continuing. A resumed delegate with no
+unit continues from its own last reported state and needs no store lookup.
 
 Navigate to the leaf `principle-*` skill whenever you apply that principle.
