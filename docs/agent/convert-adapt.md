@@ -54,10 +54,13 @@ Ports from upstream are reviewed batches, tracked in GitHub issues
    `hermesbot`, `skill_manage`) and re-checking every relative link.
 4. Run [verification](verification.md) per batch.
 
-Keep the three pins apart: the package version is `plugin.json`'s, the
-upstream baseline is the pin recorded in `tools/validate.py` comments,
-and the retired converter is history ([standalone decisions](../standalone-decisions.md),
-#156) — re-baselining upstream never moves the package version by itself.
+Keep the three pins apart: the package version is `plugin.json`'s. The
+upstream starting commit is the last ported commit recorded in the
+tracking issue and the `CHANGELOG.md` port entries — not the historical
+`c47b1284` reference in `tools/validate.py` comments, which the
+re-baseline re-pins. The retired converter is history
+([standalone decisions](../standalone-decisions.md), #156) —
+re-baselining upstream never moves the package version by itself.
 
 ## Hermes vocabulary
 
