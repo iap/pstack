@@ -24,7 +24,7 @@ Open a todolist with one entry per phase before launching anything.
 
 ## Phase B: Fan out
 
-Spawn all N workers in one message with `delegate_task` (role: `leaf`), background execution, and the step 3 model, left unset for `inherit-parent`. Give each worker its own worktree when it writes.
+Spawn all N workers in one message with `delegate_task` (role: `leaf`), background execution, and the step 3 model, left unset for `inherit-parent`. Give each worker its own worktree when it writes, and require its report to name the worktree and the commit or artifact it produced.
 
 Every brief stands alone. Include the goal, scope, exact slice or race arm, how to verify, and what to report. Reports use `PASS`, `ISSUES`, or `BLOCKED` with evidence. A worker that can prove a defect reports `ISSUES` and lists every issue it can prove, not only the first.
 
@@ -32,7 +32,7 @@ If a worker drops out, proceed with N-1 and note it.
 
 ## Phase C: Aggregate
 
-Read the terminal results. Drop a result that does not record the SHAs and method its brief names, and respawn that worker once. After a second miss, record a gap. A gap does not count as a pass. For coverage, every required slice needs a result. For a race, apply the selection rule declared up front. Use first pass, rank all, or best-of. Do not paste raw worker dumps.
+Read the terminal results. For writing briefs, inspect each accepted output in its worktree, integrate it into the target checkout, and verify the integrated artifact. A PASS that was not landed is a gap, not completed work. Drop a result that does not record the SHAs and method its brief names, and respawn that worker once. After a second miss, record a gap. A gap does not count as a pass. For coverage, every required slice needs a result. For a race, apply the selection rule declared up front. Use first pass, rank all, or best-of. Do not paste raw worker dumps.
 
 ## Phase D: Report
 
