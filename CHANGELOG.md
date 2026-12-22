@@ -2,6 +2,14 @@
 
 All notable changes to the pstack-hermes port tooling will be documented in this file.
 
+## [1.6.0] - 2026-12-22
+
+### Changed
+- Re-port `architect`, `benchmark-checklist` and `blast-radius` from
+  cursor/plugins@6e5454d3 (`bro` was already identical). The shorter upstream
+  `architect` no longer spawns runners, so its entry leaves the model-default
+  test's role-line map. Batch 2a of the upstream re-baseline (#537).
+
 ## [1.5.0] - 2026-12-22
 
 ### Changed
