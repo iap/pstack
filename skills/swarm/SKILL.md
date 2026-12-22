@@ -32,7 +32,7 @@ If a worker drops out, proceed with N-1 and note it.
 
 ## Phase C: Aggregate
 
-Read the terminal results. For writing briefs, inspect each accepted output in its worktree, integrate it into the target checkout, and verify the integrated artifact. A PASS that was not landed is a gap, not completed work. Drop a result that does not record the SHAs and method its brief names, and respawn that worker once. After a second miss, record a gap. A gap does not count as a pass. For coverage, every required slice needs a result. For a race, apply the selection rule declared up front. Use first pass, rank all, or best-of. Do not paste raw worker dumps.
+Read the terminal results. Drop a result that does not record the SHAs and method its brief names, and respawn that worker once. After a second miss, record a gap. A gap does not count as a pass. For coverage, every required slice needs a result. For a race, apply the selection rule declared up front (first pass, rank all, or best-of) before integrating anything: losing candidates are not gaps. For writing briefs, inspect each selected or accepted output in its worktree, integrate it into the target checkout, and verify the integrated artifact. A PASS that was not landed is a gap, not completed work. Do not paste raw worker dumps.
 
 ## Phase D: Report
 
