@@ -15,7 +15,10 @@ import {
 import { basename, dirname, join, resolve } from "node:path";
 import { hostEnv } from "../host-env.ts";
 
-const UNIT_HEADER = "id\ttrack\tstate\tbranch\tpr\tsha\tbrief";
+const UNIT_HEADER = "id\ttrack\tstate\tbranch\tpr\tsha\tbrief\towner";
+// Stores created before the owner column read as legacy: rows are padded in
+// memory (owner ""), and the next write persists the new header.
+const LEGACY_UNIT_HEADER = "id\ttrack\tstate\tbranch\tpr\tsha\tbrief";
 const LEDGER_HEADER = "pr\tsha\tverdict\tevidence\tverifier\tts";
 const LOCK_FILE = ".orch.lock";
 // Cap every synchronous gh/git child: a hung process (dead TLS, credential
@@ -37,6 +40,9 @@ export interface Unit {
   readonly pr: string;
   readonly sha: string;
   readonly brief: string;
+  // The agent that owns the unit's writer slot (set when spawned, updated by
+  // a replacement). Restart recovery reconciles it instead of guessing.
+  readonly owner: string;
 }
 
 export interface LedgerEntry {
@@ -124,6 +130,7 @@ export interface AddUnitParams {
   readonly id: string;
   readonly track: string;
   readonly brief?: string;
+  readonly owner?: string;
 }
 
 export interface SetUnitParams {
@@ -132,6 +139,7 @@ export interface SetUnitParams {
   readonly branch?: string;
   readonly pr?: number;
   readonly sha?: string;
+  readonly owner?: string;
 }
 
 export interface ListUnitsParams {
@@ -669,17 +677,33 @@ async function writeTsv(
 }
 
 async function readUnits(store: string): Promise<readonly Unit[]> {
-  return (await readTsv(join(store, "units.tsv"), UNIT_HEADER, 7)).map(
-    (row) => ({
-      id: row[0] ?? "",
-      track: row[1] ?? "",
-      state: row[2] ?? "",
-      branch: row[3] ?? "",
-      pr: row[4] ?? "",
-      sha: row[5] ?? "",
-      brief: row[6] ?? "",
-    })
-  );
+  const path = join(store, "units.tsv");
+  const lines = (await requiredFile(path)).replace(/\r/g, "").split("\n");
+  const header = lines.shift();
+  const legacy = header === LEGACY_UNIT_HEADER;
+  if (header !== UNIT_HEADER && !legacy) {
+    throw new UserError(`${basename(path)} has an invalid header`);
+  }
+  const width = legacy ? 7 : 8;
+  return lines
+    .filter((value) => value.length > 0)
+    .map((value) => {
+      const cells = value.split("\t");
+      if (cells.length !== width) {
+        throw new UserError(`${basename(path)} has a malformed row`);
+      }
+      const row = legacy ? [...cells, ""] : cells;
+      return {
+        id: row[0] ?? "",
+        track: row[1] ?? "",
+        state: row[2] ?? "",
+        branch: row[3] ?? "",
+        pr: row[4] ?? "",
+        sha: row[5] ?? "",
+        brief: row[6] ?? "",
+        owner: row[7] ?? "",
+      };
+    });
 }
 
 function unitCells(unit: Unit): readonly string[] {
@@ -691,6 +715,7 @@ function unitCells(unit: Unit): readonly string[] {
     unit.pr,
     unit.sha,
     unit.brief,
+    unit.owner,
   ];
 }
 
@@ -1160,7 +1185,7 @@ Generated: ${new Date().toISOString()}
 States: ${countLine(currentSummary.unitStates)}
 
 ${table(
-  ["ID", "Track", "State", "Branch", "PR", "SHA", "Brief"],
+  ["ID", "Track", "State", "Branch", "PR", "SHA", "Brief", "Owner"],
   unitRows.map(unitCells)
 )}
 
@@ -1759,6 +1784,10 @@ export function openStore(
             params.brief === undefined
               ? ""
               : requiredCell(params.brief, "brief"),
+          owner:
+            params.owner === undefined
+              ? ""
+              : requiredCell(params.owner, "owner"),
         };
         const rows = [...(await readUnits(store))];
         if (rows.some((unit) => unit.id === row.id)) {
@@ -1793,6 +1822,10 @@ export function openStore(
             params.sha === undefined
               ? old.sha
               : requiredCell(params.sha, "SHA"),
+          owner:
+            params.owner === undefined
+              ? old.owner
+              : requiredCell(params.owner, "owner"),
         };
         rows[index] = row;
         await saveUnits(store, rows);
