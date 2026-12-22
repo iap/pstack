@@ -33,6 +33,8 @@ broke:
     names, trigger handles, vendor bot names or links to the repo-only
     bot-review SSOT, which the release zip does not ship.
 12. Repository paths in agent instructions and verification commands exist.
+13. The PR template's Verification boxes cover every token in
+    `tools/pr_checklist.py`'s VERIFICATION_TOKENS (template/checker drift).
 
 Exit codes: 0 clean; 1 drift found; 2 unreadable input.
 """
@@ -41,6 +43,7 @@ from __future__ import annotations
 
 import argparse
 import ast
+import importlib.util
 import json
 import re
 import shlex
@@ -131,6 +134,7 @@ STAGE_MARKERS = (
 )
 PR_GATE_TOKENS = (
     ("validate", ("validate exit 0", "validate exits 0")),
+    ("check_docs", ("check_docs",)),
     ("doctor", ("doctor",)),
     ("banned-construct scan", ("banned-construct",)),
     ("bun run test", ("bun run test",)),
@@ -1245,6 +1249,47 @@ def check_pr_template_claims(root: Path = ROOT) -> list[str]:
     return problems
 
 
+def _pr_checklist_module():
+    """The sibling checker module, loaded by file path."""
+    path = Path(__file__).resolve().parent / "pr_checklist.py"
+    spec = importlib.util.spec_from_file_location("pr_checklist_tokens", path)
+    if not spec or not spec.loader:
+        return None
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def check_pr_template_verification_tokens(root: Path = ROOT) -> list[str]:
+    template = root / PR_TEMPLATE
+    if not template.is_file():
+        return [f"{PR_TEMPLATE}: missing"]
+    module = _pr_checklist_module()
+    if module is None:
+        return [
+            "PR template verification tokens: could not load "
+            "tools/pr_checklist.py VERIFICATION_TOKENS"
+        ]
+    tokens = tuple(module.VERIFICATION_TOKENS)
+    # Only checkbox labels count as coverage: a token left behind in a
+    # comment, prose, or quoted inside an evidence fence after its box was
+    # removed is drift, not a box. `checkbox_labels` is the checker's own
+    # fence-aware extraction so both gates agree.
+    raw = re.sub(r"<!--.*?-->", "", _read(template), flags=re.DOTALL)
+    verification = re.search(
+        r"^##\s+Verification\b(.*?)(?=^##\s|\Z)",
+        raw,
+        re.MULTILINE | re.DOTALL,
+    )
+    labels = module.checkbox_labels(verification.group(1)).casefold() if verification else ""
+    return [
+        f"PR template verification token {token!r} has no Verification box "
+        f"in {PR_TEMPLATE} (drift vs tools/pr_checklist.py)"
+        for token in tokens
+        if token.casefold() not in labels
+    ]
+
+
 _PATH_SUBCOMMANDS = frozenset({"diff", "checkout", "reset", "log"})
 
 
@@ -1492,6 +1537,7 @@ CHECKS = (
     ("vocabulary map matches gate lists and skill", check_vocab_map),
     ("validate stage order matches code", check_validate_stage_order),
     ("PR template gate claims match its boxes", check_pr_template_claims),
+    ("PR template verification tokens match the checker", check_pr_template_verification_tokens),
     ("shipped skills avoid hardcoded trunk branches", check_default_branch_refs),
     ("shipped skills keep bot-review vocabulary generic", check_shipped_bot_vocabulary),
     ("README skill catalog matches skills on disk", check_readme_skill_catalog),
