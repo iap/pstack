@@ -6,50 +6,16 @@ disable-model-invocation: true
 
 # How
 
-Explore the codebase to answer "how does X work?" questions. Produce architectural explanations at the level of a senior engineer onboarding onto a subsystem, enough to build a working mental model, not so much that it reads like annotated source code.
-
-Each spawn below names a role line in the pstack model panel (`pstack-models.json` in the hermes config dir next to `config.yaml`). Set `model` to that line's value when the rule and the line exist. Leave `model` unset when the rule or the line is missing, or when the value is `inherit-parent`, so the subagent runs on the effective delegation model (`delegation.model` when set, else the model the delegation route supplies if any, else the parent chat model). If delegate_task rejects a configured slug, leave `model` unset for that spawn and say so.
-
-## Step 1. Assess Complexity
+Explore the codebase to answer "how does X work?" questions.
 
 If the scope is ambiguous, state your interpretation and explore. The user can redirect.
 
-- **Simple** (a single module, a small utility, a narrow question such as "how does function X work"): no explorers. One explainer explores and explains in a single pass. Go to Step 2b.
-- **Complex** (a subsystem spanning multiple files or services, a cross-cutting feature, a full architectural overview): spawn parallel explorers first, then hand off to the explainer. Go to Step 2a.
+## 1. Explain
 
-When in doubt, take the simple path.
+Spawn one read-only `delegate_task` subagent that explores and explains in one pass. Set `model` from the `how explorer` line in the pstack model panel (`pstack-models.json` in the hermes config dir next to `config.yaml`) when it exists; otherwise omit `model` so the seat uses the effective delegation model (`delegation.model` when set, else the model the delegation route supplies if any, else the parent chat model). Give it the user's question and this brief:
 
-## Step 2a. Explore (complex questions only)
+> You are writing an architectural explanation for a senior engineer. Explore the codebase and write an explanation that a senior engineer unfamiliar with this area could read and walk away with a solid mental model. They should understand the architecture well enough to start working in it confidently. You have read-only access to the codebase.
 
-Decompose the question into 2 to 4 exploration angles, each a distinct slice of the subsystem. Spawn all explorers in a single message:
+## 2. Present
 
-- `delegate_task`: role `leaf`
-- `model`: the `how explorer` line; unset when the line is missing (the effective delegation model (`delegation.model` when set, else the model the delegation route supplies if any, else the parent chat model))
-
-Each explorer gets the prompt in `references/explorer-prompt.md` with its angle filled in, and is told to work read-only: inspect and report, never edit. Then go to Step 3.
-
-## Step 2b. Direct Explain (simple questions)
-
-Spawn one delegate subagent that explores and explains in one pass:
-
-- `delegate_task`: role `leaf`
-- `model`: the `how explainer` line; unset when the line is missing (the effective delegation model (`delegation.model` when set, else the model the delegation route supplies if any, else the parent chat model))
-
-Build its prompt from `references/explainer-prompt.md` without the explorer-findings section, and instruct the explainer to inspect the code itself before answering (there are no explorer findings to rely on). Go to Step 4.
-
-## Step 3. Synthesize (complex questions only)
-
-Once all explorers have returned, spawn one delegate subagent to synthesize their findings into one explanation:
-
-- `delegate_task`: role `leaf`
-- `model`: the `how explainer` line; unset when the line is missing (the effective delegation model (`delegation.model` when set, else the model the delegation route supplies if any, else the parent chat model))
-
-Build its prompt from `references/explainer-prompt.md` with every explorer's findings filled in.
-
-## Step 4. Present
-
-Present the explainer's output to the user. Light edits for clarity or context from the conversation are fine. Do not substantially rewrite it.
-
-## Output Format
-
-The explanation uses the sections defined in `references/explainer-prompt.md`, dropping any that do not apply: Overview, Key Concepts, How It Works, Where Things Live, Gotchas.
+Present the subagent's output. Light edits for clarity or context from the conversation are fine. Do not substantially rewrite it.

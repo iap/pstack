@@ -2,6 +2,15 @@
 
 All notable changes to the pstack-hermes port tooling will be documented in this file.
 
+## [1.8.0] - 2026-12-22
+
+### Changed
+- Re-port `correct`, `create-formal-verification-skill`, `figure-it-out`,
+  `in-your-own-words` and `how` from cursor/plugins@6e5454d3, and merge
+  upstream's new verification guidance into `create-verification-skill`.
+  `how` is now a single read-only pass, so `how explainer` leaves the panel.
+  Batch 3a of the upstream re-baseline (#537).
+
 ## [1.7.0] - 2026-12-22
 
 ### Changed
