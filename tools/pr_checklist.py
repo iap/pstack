@@ -193,6 +193,27 @@ def _compact_bullets(section: str) -> list[str]:
     return found
 
 
+def _box_counts(section: str) -> tuple[int, int]:
+    """(checked, unchecked) box counts outside fenced output.
+
+    Pasted results can contain checkbox-looking lines (`- [ ] follow-up`);
+    those are output, not Verification boxes, and must not inflate counts.
+    """
+    checked = unchecked = 0
+    in_fence = False
+    for line in section.splitlines():
+        if line.strip().startswith("```"):
+            in_fence = not in_fence
+            continue
+        if in_fence:
+            continue
+        if CHECKED_BOX_RE.match(line):
+            checked += 1
+        elif _UNCHECKED_BOX_RE.match(line):
+            unchecked += 1
+    return checked, unchecked
+
+
 def _has_orphan_evidence(section: str) -> bool:
     """True when result-like evidence exists outside any checked box's slot.
 
@@ -276,8 +297,7 @@ def main(argv: list[str] | None = None) -> int:
     section = re.search(r"^##\s+Verification\b(.*?)(?=^##\s|\Z)",
                         body_wo_comments, re.MULTILINE | re.DOTALL)
     section_text = section.group(1) if section else ""
-    checked = len(CHECKED_BOX_RE.findall(section_text)) if section else 0
-    unchecked = len(_UNCHECKED_BOX_RE.findall(section_text)) if section else 0
+    checked, unchecked = _box_counts(section_text) if section else (0, 0)
     bullets = _compact_bullets(section_text) if section else []
 
     if section:

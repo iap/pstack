@@ -287,6 +287,24 @@ def test_token_only_in_comment_is_drift() -> None:
     assert "needs_bash" in missing
 
 
+def test_checkbox_lines_in_fenced_output_do_not_inflate_counts(
+    tmp_path: Path, capsys
+) -> None:
+    body = _write(
+        tmp_path,
+        "## Verification\n"
+        "- [x] `pytest -q`\n"
+        "      ```\n"
+        "      749 passed\n"
+        "      - [ ] follow-up\n"
+        "      ```\n",
+    )
+    assert pr_checklist.main([str(body)]) == 0
+    out = capsys.readouterr().out
+    assert "checked=1" in out
+    assert "unchecked=0" in out
+
+
 def test_unchecked_box_placeholder_does_not_taint_previous_checked_box(
     tmp_path: Path,
 ) -> None:
