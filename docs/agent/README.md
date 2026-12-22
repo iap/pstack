@@ -16,4 +16,6 @@ Start with [AGENTS.md](../../AGENTS.md). Use the guides that apply to the task.
 | Set up, edit Actions, submit a PR or release | [Contributing](../../CONTRIBUTING.md) |
 
 Give each new procedure a focused guide and link it from both indexes.
-Track adaptation work in [GitHub issues](https://github.com/iap/pstack-hermes/issues/94).
+Track adaptation work in GitHub issues; the current upstream re-baseline
+is [#537](https://github.com/iap/pstack-hermes/issues/537) — see
+[Adaptation](convert-adapt.md#adapt-upstream-content) for the procedure.

@@ -161,3 +161,9 @@ Follow its Windows instructions to avoid hanging POSIX shell tests.
 If authorized to push and manage the PR, follow [bot-reviews.md](bot-reviews.md)
 through review. Otherwise report the local result and outstanding steps.
 Never merge with open findings or failed checks on the current head.
+
+Reviewing someone else's PR is read-only work: parallel investigation
+needs no claim and never edits the owner's branch. Hand findings to the
+branch owner (in-thread replies, fixes, pushes and merge stay with the
+owner — see "One owner per branch and PR" above). A reviewer who is not
+the owner does not tick the owner's attestation boxes.
