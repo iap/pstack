@@ -438,10 +438,16 @@ def test_subprocess_env_strips_terminal_overrides(monkeypatch):
         monkeypatch.setenv(var, "1")
     for var in bans._GIT_ENV_OVERRIDES:
         monkeypatch.setenv(var, "/elsewhere")
+    for var in ("GIT_CONFIG_COUNT", "GIT_CONFIG_KEY_0", "GIT_CONFIG_VALUE_0", "GIT_CONFIG_PARAMETERS"):
+        monkeypatch.setenv(var, "url.x.insteadOf")
 
     env = dependabot_batch._subprocess_env()
 
-    for var in ("GH_FORCE_TTY", "CLICOLOR_FORCE", "FORCE_COLOR", "CLICOLOR", *bans._GIT_ENV_OVERRIDES):
+    for var in (
+        "GH_FORCE_TTY", "CLICOLOR_FORCE", "FORCE_COLOR", "CLICOLOR",
+        "GIT_CONFIG_COUNT", "GIT_CONFIG_KEY_0", "GIT_CONFIG_VALUE_0",
+        "GIT_CONFIG_PARAMETERS", *bans._GIT_ENV_OVERRIDES,
+    ):
         assert var not in env
     assert env["NO_COLOR"] == "1"
     assert env["GH_PAGER"] == ""
