@@ -188,7 +188,7 @@ describe("stale takeover and the orphaned installer", () => {
     breakInstallKey();
     const lockDirectory = `${installKeyPath}.lock`;
     const holder = await deadPid();
-    Bun.spawnSync(["mkdir", "-p", lockDirectory]);
+    mkdirSync(lockDirectory, { recursive: true });
     writeFileSync(join(lockDirectory, "pid"), `${holder}\n`, "utf8");
     writeFileSync(join(lockDirectory, "installer"), `${installerPid}\n`, "utf8");
     Bun.spawn = (() => fakeInstaller(0)) as unknown as typeof Bun.spawn;
@@ -268,6 +268,17 @@ describe("stale takeover and the orphaned installer", () => {
         ensureDependenciesInstalled({ installKeyPath, lockWaitMs: 300 })
       ).rejects.toThrow(/timed out waiting for another bun install.*pid was never registered/);
       expect(readFileSync(marker, "utf8").trim()).toBe("pending");
+    },
+    20_000
+  );
+
+  test.skipIf(process.platform !== "win32")(
+    "win32 recovers a stale lock whose recorded installer pid is dead",
+    async () => {
+      // Existence is provable on win32 even though identity is not: a dead
+      // recorded pid is a confirmed mismatch, so takeover proceeds.
+      const dead = await deadPid();
+      await runWithStaleLock(dead);
     },
     20_000
   );
