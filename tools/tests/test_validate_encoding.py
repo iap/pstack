@@ -507,6 +507,8 @@ def test_tracked_files_strips_repo_location_overrides(tmp_path, monkeypatch):
     assert "GIT_CONFIG_KEY_0" not in seen
     assert "GIT_CONFIG_VALUE_0" not in seen
     assert seen.get("KEEP_ME") == "kept"
+    # The exported-tree diagnostic must be English under any caller locale.
+    assert seen.get("LC_ALL") == "C"
 
 
 def test_tracked_files_returns_none_outside_git_checkout(tmp_path, monkeypatch):

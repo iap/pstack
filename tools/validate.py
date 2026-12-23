@@ -181,6 +181,9 @@ def tracked_files(root: Path) -> set[str] | None:
     lookup always reads the package's own index, matching bans.py.
     """
     env = {k: v for k, v in os.environ.items() if not is_git_env_override(k)}
+    # Pin the locale so the "not a git repository" diagnostic is English
+    # regardless of the caller's locale, matching bans._git_tracked_files.
+    env["LC_ALL"] = "C"
     try:
         proc = subprocess.run(
             ["git", "-C", str(root), "ls-files", "-z"],
