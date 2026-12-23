@@ -171,8 +171,17 @@ function probeInstaller(pid: number): Probe {
         { timeout: 10_000 }
       );
       if (result.exitCode !== 0) return "unknown";
-      const output = result.stdout.toString().trim();
-      return !output || output.startsWith("INFO:") ? "mismatch" : "unknown";
+      // The no-match message is localized ("INFO:" is English-only), so
+      // existence comes from the CSV PID column: a matched row is
+      // "image","pid",...; no row with this pid means the process is gone.
+      const exists = result.stdout
+        .toString()
+        .split(/\r?\n/)
+        .some((line) => {
+          const row = line.match(/^"[^"]*","(\d+)"/);
+          return row !== null && Number(row[1]) === pid;
+        });
+      return exists ? "unknown" : "mismatch";
     }
     const result = Bun.spawnSync(["ps", "-p", String(pid), "-o", "command="], {
       timeout: 10_000,
