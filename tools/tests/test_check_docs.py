@@ -2133,6 +2133,53 @@ body:
     assert check_docs.check_issue_templates(root) == []
 
 
+def test_issue_templates_accept_inline_comments_and_multiline_label_lists(tmp_path):
+    idea = """name: Idea # chooser name
+description: Propose an idea
+labels: [ # existing labels
+  "bug",
+  "enhancement"
+]
+body:
+  - type: markdown
+    attributes:
+      value: hi
+"""
+    bug = """name: Bug report
+description: Report a bug
+labels: ["bug"] # existing label
+body:
+  - type: markdown
+    attributes:
+      value: hi
+"""
+    root = _issue_template_tree(tmp_path, {"idea.yml": idea, "bug_report.yml": bug})
+
+    assert check_docs.check_issue_templates(root) == []
+
+
+def test_issue_templates_flag_empty_body_forms(tmp_path):
+    for index, body_line in enumerate(("body: null", "body: {}", "body: [] # no fields")):
+        root = _issue_template_tree(
+            tmp_path / str(index),
+            {
+                "idea.yml": (
+                    "name: Idea\n"
+                    "description: Propose an idea\n"
+                    'labels: ["enhancement"]\n'
+                    f"{body_line}\n"
+                )
+            },
+        )
+
+        problems = check_docs.check_issue_templates(root)
+
+        assert any("body must be a non-empty list" in p for p in problems), (
+            body_line,
+            problems,
+        )
+
+
 def test_issue_templates_flag_an_empty_form(tmp_path):
     root = _issue_template_tree(tmp_path, {"idea.yml": ""})
 

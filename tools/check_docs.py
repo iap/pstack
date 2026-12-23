@@ -1601,6 +1601,24 @@ def _strip_yaml_scalar(value: str) -> str:
     return value
 
 
+def _strip_yaml_comment(line: str) -> str:
+    quote: str | None = None
+    escaped = False
+    for index, char in enumerate(line):
+        if quote is not None:
+            if escaped:
+                escaped = False
+            elif char == "\\" and quote == '"':
+                escaped = True
+            elif char == quote:
+                quote = None
+        elif char in ("'", '"'):
+            quote = char
+        elif char == "#" and (index == 0 or line[index - 1].isspace()):
+            return line[:index].rstrip()
+    return line.rstrip()
+
+
 def _parse_issue_form(text: str) -> dict[str, object]:
     """Read top-level issue-form metadata without PyYAML.
 
@@ -1609,8 +1627,9 @@ def _parse_issue_form(text: str) -> dict[str, object]:
     """
     sections: dict[str, list[str]] = {}
     current: str | None = None
-    for line in text.splitlines():
-        if line.strip().startswith("#"):
+    for raw_line in text.splitlines():
+        line = _strip_yaml_comment(raw_line)
+        if not line.strip():
             continue
         match = ISSUE_FORM_KEY_RE.match(line)
         if match:
@@ -1622,12 +1641,9 @@ def _parse_issue_form(text: str) -> dict[str, object]:
     data: dict[str, object] = {}
     for key, block in sections.items():
         first = block[0] if block else ""
-        body = [
-            line for line in block[1:]
-            if line.strip() and not line.strip().startswith("#")
-        ]
+        body = [line for line in block[1:] if line.strip()]
         if key in ("name", "description"):
-            if first and first not in ("|", ">", "|-", ">-"):
+            if first and first not in ("|", ">", "|-", ">-", "|+", ">+"):
                 data[key] = _strip_yaml_scalar(first)
             else:
                 data[key] = " ".join(
@@ -1635,10 +1651,18 @@ def _parse_issue_form(text: str) -> dict[str, object]:
                 ).strip()
         elif key == "labels":
             labels: list[str] = []
-            if first.startswith("[") and first.endswith("]"):
-                inner = first[1:-1].strip()
+            if first.startswith("["):
+                combined = first
+                index = 1
+                while not combined.rstrip().endswith("]") and index < len(block):
+                    combined += " " + block[index].strip()
+                    index += 1
+                combined = combined.strip()
+                inner = combined[1:-1].strip() if combined.endswith("]") else ""
                 if inner:
                     labels = [_strip_yaml_scalar(part) for part in inner.split(",")]
+            elif first in ("~", "null", "Null", "NULL"):
+                pass
             elif first:
                 labels = [
                     _strip_yaml_scalar(part)
@@ -1651,7 +1675,17 @@ def _parse_issue_form(text: str) -> dict[str, object]:
                         labels.append(_strip_yaml_scalar(item.group(1)))
             data[key] = [label for label in labels if label]
         elif key == "body":
-            data[key] = bool(first not in ("", "[]")) or bool(body)
+            has_block_entry = any(
+                ISSUE_FORM_LABEL_ITEM_RE.match(line) for line in body
+            )
+            if has_block_entry:
+                data[key] = True
+            elif first in ("", "~", "null", "Null", "NULL", "[]", "{}"):
+                data[key] = False
+            elif first.startswith("[") and first.endswith("]"):
+                data[key] = bool(first[1:-1].strip())
+            else:
+                data[key] = True
     return data
 
 
