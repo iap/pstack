@@ -2,6 +2,14 @@
 
 All notable changes to the pstack-hermes port tooling will be documented in this file.
 
+## [1.12.1] - 2026-12-23
+
+### Fixed
+- `architect`: remove the retired multi-runner reference files
+  (`references/runner-prompt.md`, `references/rationale-template.md`,
+  `references/design-red-flags.md`) that no longer matched the sketching skill
+  and were not referenced anywhere in the package (#567).
+
 ## [1.12.0] - 2026-12-23
 
 ### Changed
