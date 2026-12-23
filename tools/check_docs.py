@@ -578,16 +578,47 @@ def check_release_sources(root: Path = ROOT) -> list[str]:
 
 MODEL_PANEL = Path("tools") / "assets" / "model-panel.json"
 MODELS_DOC = Path("docs") / "MODELS.md"
-# Every doc that states how many roles the shipped panel has. MODELS.md is
-# scoped to its "## The shipped panel" section; the others are checked whole.
-# The count is prose, so it drifted separately from the table rows (README
-# said 17, MODELS.md and setup-pstack said 12 while the panel had 11).
-ROLE_COUNT_DOCS = (
-    "README.md",
-    "docs/harness/hermes-platform.md",
-    "skills/setup-pstack/SKILL.md",
+# Every doc that states how many roles the shipped panel has, with a pattern
+# anchored to its total-panel sentence. The count is prose, so it drifted
+# separately from the table rows (README said 17, MODELS.md and setup-pstack
+# said 12 while the panel had 11). Anchoring also keeps a subset count such as
+# "Of these, 3 roles take arrays" from being read as the panel size.
+ROLE_COUNT_CLAIMS = (
+    (
+        "README.md",
+        re.compile(
+            r"(?<!\d)(?P<count>\d+)[\s-]+roles?\s+(?:model\s+)?panel\b",
+            re.IGNORECASE,
+        ),
+    ),
+    (
+        MODELS_DOC.as_posix(),
+        re.compile(
+            r"shipped defaults at package root;?\s*(?P<count>\d+)\s+roles?\b",
+            re.IGNORECASE,
+        ),
+    ),
+    (
+        "docs/harness/hermes-platform.md",
+        re.compile(
+            r"reference panel(?:\s+has)?\s*\(?\s*(?P<count>\d+)\s+roles?\s*\)?",
+            re.IGNORECASE,
+        ),
+    ),
+    (
+        "skills/setup-pstack/SKILL.md",
+        re.compile(
+            r"Map the preset onto the\s+(?P<count>\d+)\s+roles?\b",
+            re.IGNORECASE,
+        ),
+    ),
 )
-ROLE_COUNT_RE = re.compile(r"(?<!\d)(\d+)[\s-]+roles?\b", re.IGNORECASE)
+INLINE_MARKDOWN_RE = re.compile(r"[*_`]")
+
+
+def _strip_inline_markdown(text: str) -> str:
+    """Drop emphasis and code delimiters so `**11** roles` reads as `11 roles`."""
+    return INLINE_MARKDOWN_RE.sub("", text)
 
 
 def check_model_map(root: Path = ROOT) -> list[str]:
@@ -651,14 +682,18 @@ def check_model_map(root: Path = ROOT) -> list[str]:
     for role in sorted(set(documented) - set(roles)):
         problems.append(f"{MODELS_DOC}: documents a role the panel does not define: {role}")
     # Compare every stated panel size with the panel itself.
-    count_texts = {MODELS_DOC.as_posix(): section}
-    for rel in ROLE_COUNT_DOCS:
+    for rel, pattern in ROLE_COUNT_CLAIMS:
         path = root / rel
-        if path.is_file():
-            count_texts[rel] = _read(path)
-    for rel, text in count_texts.items():
-        for match in ROLE_COUNT_RE.finditer(text):
-            claimed = int(match.group(1))
+        if not path.is_file():
+            continue
+        source = section if rel == MODELS_DOC.as_posix() else _read(path)
+        text = _strip_inline_markdown(source)
+        matches = list(pattern.finditer(text))
+        if not matches:
+            problems.append(f"{rel}: role-count claim not found")
+            continue
+        for match in matches:
+            claimed = int(match.group("count"))
             if claimed != len(roles):
                 problems.append(
                     f"{rel}: claims {claimed} roles, {MODEL_PANEL.as_posix()} has {len(roles)}"

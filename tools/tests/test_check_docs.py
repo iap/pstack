@@ -729,6 +729,53 @@ def test_model_map_flags_a_stale_role_count_in_every_count_doc(tmp_path):
     ), problems
 
 
+def test_model_map_flags_an_emphasized_stale_role_count(tmp_path):
+    root = _model_tree(
+        tmp_path,
+        {"reflect tooling": "qwen/qwen3-30b-a3b-instruct-2507"},
+        "| reflect tooling | `qwen/qwen3-30b-a3b-instruct-2507` |\n",
+    )
+    _write(
+        root / "docs" / "harness" / "hermes-platform.md",
+        "- The package ships the reference panel (**12** roles).\n",
+    )
+
+    problems = check_docs.check_model_map(root)
+
+    assert any(
+        "docs/harness/hermes-platform.md: claims 12 roles" in problem for problem in problems
+    ), problems
+
+
+def test_model_map_ignores_subset_role_counts(tmp_path):
+    root = _model_tree(
+        tmp_path,
+        {"role a": "vendor/a-1", "role b": "vendor/b-1"},
+        "| role a | `vendor/a-1` |\n| role b | `vendor/b-1` |\n",
+    )
+    _write(root / "README.md", "that is the 2-role model panel.\n")
+    _write(
+        root / "docs" / "harness" / "hermes-platform.md",
+        "- The reference panel has 2 roles. Of these, 1 role takes an array.\n",
+    )
+    _write(root / "skills" / "setup-pstack" / "SKILL.md", "Map the preset onto the 2 roles.\n")
+
+    assert check_docs.check_model_map(root) == []
+
+
+def test_model_map_flags_a_missing_role_count_claim(tmp_path):
+    root = _model_tree(
+        tmp_path,
+        {"reflect tooling": "qwen/qwen3-30b-a3b-instruct-2507"},
+        "| reflect tooling | `qwen/qwen3-30b-a3b-instruct-2507` |\n",
+    )
+    _write(root / "README.md", "the panel is documented in docs/MODELS.md\n")
+
+    problems = check_docs.check_model_map(root)
+
+    assert any("README.md: role-count claim not found" in problem for problem in problems), problems
+
+
 def test_model_map_flags_a_stale_slug(tmp_path):
     root = _model_tree(
         tmp_path,
