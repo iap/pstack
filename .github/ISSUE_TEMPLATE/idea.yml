@@ -1,12 +1,12 @@
-name: Feature or improvement
-description: Suggest an improvement to the plugin, a skill, or its tooling
+name: Idea
+description: Propose an idea or improvement to the plugin, a skill, or its tooling
 labels: ["enhancement"]
 body:
   - type: markdown
     attributes:
       value: |
-        For roadmap-level suggestions, use GitHub issues and milestones. Concrete, scoped
-        suggestions with an acceptance criterion are the most actionable.
+        For roadmap-level ideas, use GitHub issues and milestones. Concrete, scoped
+        ideas with an acceptance criterion are the most actionable.
   - type: dropdown
     id: area
     attributes:
@@ -24,7 +24,7 @@ body:
     id: proposal
     attributes:
       label: Proposal
-      description: What should change, and what problem does it solve? Include
-        an acceptance criterion if you can.
+      description: What is the idea, what problem does it solve, and what should
+        happen? Include an acceptance criterion if you can.
     validations:
       required: true

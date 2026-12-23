@@ -42,6 +42,9 @@ broke:
     landed without a table update).
 16. README relative links resolve.
 17. Repository paths in agent instructions and verification commands exist.
+18. Issue forms under `.github/ISSUE_TEMPLATE` have unique names longer than
+    three characters, a required description and body, and labels declared
+    in `labels-bootstrap.yml`.
 
 Exit codes: 0 clean; 1 drift found; 2 unreadable input.
 """
@@ -57,6 +60,8 @@ import shlex
 import sys
 from pathlib import Path
 from urllib.parse import urlparse
+
+import yaml
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -129,6 +134,9 @@ LEGACY_NAME_CONTINUATIONS = frozenset(
 )
 BARE_PACKAGE_RE = re.compile(r"(?<![\w.\-/\\])(?:\.{1,2}/)?pstack/(?=\s|$|`)")
 CONTRACT_DOCS = frozenset({"AGENTS.md", "CONTRIBUTING.md"})
+ISSUE_TEMPLATE_DIR = Path(".github") / "ISSUE_TEMPLATE"
+LABELS_BOOTSTRAP = Path(".github") / "workflows" / "labels-bootstrap.yml"
+LABEL_ENSURE_RE = re.compile(r'^\s*ensure\s+"([^"]+)"\s+"[0-9A-Fa-f]{6}"', re.MULTILINE)
 ZIP_SOURCE_RE = re.compile(r'zip -r pstack-"\$\{TAG_NAME\}"\.zip (?P<paths>[^\n;]+)')
 STAGE_DOC = "docs/agent/convert-adapt.md"
 PR_TEMPLATE = ".github/PULL_REQUEST_TEMPLATE.md"
@@ -1586,6 +1594,67 @@ def _command_path_problems(root: Path, rel: str) -> list[str]:
     return problems
 
 
+def check_issue_templates(root: Path = ROOT) -> list[str]:
+    """Issue forms must be well-formed, uniquely named and use declared labels.
+
+    GitHub silently ignores a form label that does not exist, so a template
+    typo would produce unlabeled issues with no error anywhere.
+    """
+    template_dir = root / ISSUE_TEMPLATE_DIR
+    if not template_dir.is_dir():
+        return [f"{ISSUE_TEMPLATE_DIR.as_posix()}: missing"]
+    bootstrap = root / LABELS_BOOTSTRAP
+    if not bootstrap.is_file():
+        return [f"{LABELS_BOOTSTRAP.as_posix()}: missing"]
+    declared = set(LABEL_ENSURE_RE.findall(_read(bootstrap)))
+    problems: list[str] = []
+    names: dict[str, str] = {}
+    for path in sorted(template_dir.glob("*.yml")):
+        rel = path.relative_to(root).as_posix()
+        try:
+            data = yaml.safe_load(_read(path))
+        except Exception as exc:  # invalid YAML is reported, not raised
+            problems.append(f"{rel}: invalid YAML: {exc}")
+            continue
+        if not isinstance(data, dict):
+            problems.append(f"{rel}: must be a YAML mapping")
+            continue
+        if path.name == "config.yml":
+            continue
+        name = data.get("name")
+        if not isinstance(name, str) or len(name.strip()) <= 3:
+            problems.append(f"{rel}: name must be a string longer than 3 characters")
+        else:
+            name = name.strip()
+            if name in names:
+                problems.append(
+                    f"{rel}: duplicate template name {name!r} (also in {names[name]})"
+                )
+            else:
+                names[name] = rel
+        description = data.get("description")
+        if not isinstance(description, str) or not description.strip():
+            problems.append(f"{rel}: description is required")
+        body = data.get("body")
+        if not isinstance(body, list) or not body:
+            problems.append(f"{rel}: body must be a non-empty list")
+        labels = data.get("labels", [])
+        if isinstance(labels, str):
+            labels = [part.strip() for part in labels.split(",")]
+        if not isinstance(labels, list):
+            problems.append(f"{rel}: labels must be a list or comma-delimited string")
+            continue
+        for label in labels:
+            if not isinstance(label, str):
+                problems.append(f"{rel}: labels must be strings")
+                continue
+            if label not in declared:
+                problems.append(
+                    f"{rel}: label {label!r} is not declared in {LABELS_BOOTSTRAP.as_posix()}"
+                )
+    return problems
+
+
 def check_agents_command_paths(root: Path = ROOT) -> list[str]:
     return _command_path_problems(root, "AGENTS.md") + _command_path_problems(root, VERIFICATION_DOC)
 
@@ -1608,6 +1677,7 @@ CHECKS = (
     ("README skill catalog matches skills on disk", check_readme_skill_catalog),
     ("README links resolve", check_readme_links),
     ("agent and verification command paths exist", check_agents_command_paths),
+    ("issue forms match the label palette", check_issue_templates),
 )
 
 

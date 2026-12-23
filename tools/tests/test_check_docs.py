@@ -1995,3 +1995,128 @@ def test_release_packaging_hash_inside_a_word_is_not_a_comment(tmp_path):
     problems = check_docs.check_release_sources(tmp_path)
     assert any("plugin.json#missing" in item for item in problems)
     assert not any("trailing" in item for item in problems)
+
+
+VALID_IDEA_FORM = """name: Idea
+description: Propose an idea or improvement
+labels: ["enhancement"]
+body:
+  - type: markdown
+    attributes:
+      value: hi
+"""
+
+
+def _issue_template_tree(tmp_path, forms, labels=("bug", "enhancement")):
+    palette = "".join(
+        f'          ensure "{label}" "A2EEEF" "desc"\n' for label in labels
+    )
+    _write(
+        tmp_path / ".github" / "workflows" / "labels-bootstrap.yml",
+        "jobs:\n  create-labels:\n    steps:\n      - run: |\n" + palette,
+    )
+    for name, content in forms.items():
+        _write(tmp_path / ".github" / "ISSUE_TEMPLATE" / name, content)
+    return tmp_path
+
+
+def test_issue_templates_accept_a_valid_form(tmp_path):
+    root = _issue_template_tree(
+        tmp_path,
+        {
+            "idea.yml": VALID_IDEA_FORM,
+            "config.yml": "blank_issues_enabled: false\n",
+        },
+    )
+
+    assert check_docs.check_issue_templates(root) == []
+
+
+def test_issue_templates_flag_duplicate_names(tmp_path):
+    root = _issue_template_tree(
+        tmp_path,
+        {
+            "idea.yml": VALID_IDEA_FORM,
+            "second.yml": VALID_IDEA_FORM,
+        },
+    )
+
+    problems = check_docs.check_issue_templates(root)
+
+    assert any("duplicate template name 'Idea'" in problem for problem in problems), problems
+    assert any("second.yml" in problem for problem in problems), problems
+
+
+def test_issue_templates_flag_a_name_of_three_characters_or_less(tmp_path):
+    root = _issue_template_tree(
+        tmp_path,
+        {"idea.yml": VALID_IDEA_FORM.replace("name: Idea", "name: Bug")},
+    )
+
+    problems = check_docs.check_issue_templates(root)
+
+    assert any("longer than 3 characters" in problem for problem in problems), problems
+
+
+def test_issue_templates_flag_missing_description_and_body(tmp_path):
+    root = _issue_template_tree(
+        tmp_path,
+        {"idea.yml": "name: Idea\nlabels: [enhancement]\n"},
+    )
+
+    problems = check_docs.check_issue_templates(root)
+
+    assert any("description is required" in problem for problem in problems), problems
+    assert any("body must be a non-empty list" in problem for problem in problems), problems
+
+
+def test_issue_templates_flag_an_undeclared_label(tmp_path):
+    root = _issue_template_tree(
+        tmp_path,
+        {
+            "idea.yml": VALID_IDEA_FORM.replace(
+                '["enhancement"]', '["enhancement", "idea"]'
+            )
+        },
+    )
+
+    problems = check_docs.check_issue_templates(root)
+
+    assert any(
+        "label 'idea' is not declared in .github/workflows/labels-bootstrap.yml" in problem
+        for problem in problems
+    ), problems
+
+
+def test_issue_templates_accept_comma_delimited_labels(tmp_path):
+    root = _issue_template_tree(
+        tmp_path,
+        {"idea.yml": VALID_IDEA_FORM.replace('["enhancement"]', '"bug, enhancement"')},
+    )
+
+    assert check_docs.check_issue_templates(root) == []
+
+
+def test_issue_templates_flag_an_undeclared_comma_delimited_label(tmp_path):
+    root = _issue_template_tree(
+        tmp_path,
+        {"idea.yml": VALID_IDEA_FORM.replace('["enhancement"]', '"bug, idea"')},
+    )
+
+    problems = check_docs.check_issue_templates(root)
+
+    assert any("label 'idea' is not declared" in problem for problem in problems), problems
+
+
+def test_issue_templates_flag_invalid_yaml(tmp_path):
+    root = _issue_template_tree(tmp_path, {"idea.yml": "name: [unclosed\n"})
+
+    problems = check_docs.check_issue_templates(root)
+
+    assert any("invalid YAML" in problem for problem in problems), problems
+
+
+def test_issue_templates_flag_a_missing_directory(tmp_path):
+    problems = check_docs.check_issue_templates(tmp_path)
+
+    assert any(".github/ISSUE_TEMPLATE: missing" in problem for problem in problems), problems
