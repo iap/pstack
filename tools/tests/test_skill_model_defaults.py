@@ -122,6 +122,9 @@ def test_delegation_decision_has_one_shipped_source():
     for rel in PLAYBOOKS:
         text = (SKILLS / rel).read_text(encoding="utf-8")
         assert "Delegation decision" in text, rel
+    arena = (SKILLS / "arena" / "SKILL.md").read_text(encoding="utf-8")
+    assert "different model families" in arena
+    assert "those two models are distinct" not in arena
 
 
 def test_delegation_fallback_is_not_duplicated_outside_hermes_agent():

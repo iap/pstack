@@ -31,7 +31,7 @@ After all Phase B candidates complete, resolve the requested judge role `arena c
 
 Read every candidate end to end before picking.
 
-Score each candidate against the rubric criterion by criterion, not on holistic feel. Compare against the cross-judge. This agreement is between your pick and the judge's, so record your effective model and the judge's effective model. Runner models are not part of this comparison. Agreement on the base confirms the pick only when those two models are distinct; when they share one model, agreement is not an independent check and carries no extra weight. Disagreement means one of you is biased or the rubric was ambiguous. Read both rationales before deciding.
+Score each candidate against the rubric criterion by criterion, not on holistic feel. Compare against the cross-judge. This agreement is between your pick and the judge's, so record your effective model and the judge's effective model. Runner models are not part of this comparison. Agreement on the base confirms the pick only when those two effective models are confirmed to belong to different model families; if they share one model, are different versions or effort variants of one family, or the family cannot be established, agreement is not an independent check and carries no extra weight. Disagreement means one of you is biased or the rubric was ambiguous. Read both rationales before deciding.
 
 Pick the base on which candidate a future maintainer can extend most easily without breaking invariants. Prefer the cleaner boundary or smaller API when two feel tied, per the Laziness Protocol.
 
