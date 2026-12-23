@@ -136,7 +136,7 @@ ISSUE_TEMPLATE_DIR = Path(".github") / "ISSUE_TEMPLATE"
 LABELS_BOOTSTRAP = Path(".github") / "workflows" / "labels-bootstrap.yml"
 LABEL_ENSURE_RE = re.compile(r'^\s*ensure\s+"([^"]+)"\s+"[0-9A-Fa-f]{6}"', re.MULTILINE)
 ISSUE_FORM_KEY_RE = re.compile(r"^([A-Za-z_][A-Za-z0-9_-]*):(?:\s*(.*))?$")
-ISSUE_FORM_LABEL_ITEM_RE = re.compile(r"^\s+-\s*(.+?)\s*$")
+ISSUE_FORM_LABEL_ITEM_RE = re.compile(r"^\s*-(?:\s+(.*))?$")
 ZIP_SOURCE_RE = re.compile(r'zip -r pstack-"\$\{TAG_NAME\}"\.zip (?P<paths>[^\n;]+)')
 STAGE_DOC = "docs/agent/convert-adapt.md"
 PR_TEMPLATE = ".github/PULL_REQUEST_TEMPLATE.md"
@@ -1671,7 +1671,7 @@ def _parse_issue_form(text: str) -> dict[str, object]:
             else:
                 for line in body:
                     item = ISSUE_FORM_LABEL_ITEM_RE.match(line)
-                    if item:
+                    if item and item.group(1):
                         labels.append(_strip_yaml_scalar(item.group(1)))
             data[key] = [label for label in labels if label]
         elif key == "body":
@@ -1680,12 +1680,19 @@ def _parse_issue_form(text: str) -> dict[str, object]:
             )
             if has_block_entry:
                 data[key] = True
-            elif first in ("", "~", "null", "Null", "NULL", "[]", "{}"):
+            elif first in ("", "~", "null", "Null", "NULL"):
                 data[key] = False
-            elif first.startswith("[") and first.endswith("]"):
-                data[key] = bool(first[1:-1].strip())
+            elif first.startswith("["):
+                combined = first
+                index = 1
+                while not combined.rstrip().endswith("]") and index < len(block):
+                    combined += " " + block[index].strip()
+                    index += 1
+                combined = combined.strip()
+                inner = combined[1:-1].strip() if combined.endswith("]") else ""
+                data[key] = bool(inner)
             else:
-                data[key] = True
+                data[key] = first != "{}"
     return data
 
 

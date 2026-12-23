@@ -2158,8 +2158,63 @@ body:
     assert check_docs.check_issue_templates(root) == []
 
 
+def test_issue_templates_accept_column_zero_list_items(tmp_path):
+    form = """name: Idea
+description: Propose an idea
+labels:
+- enhancement
+body:
+- type: markdown
+  attributes:
+    value: hi
+"""
+    root = _issue_template_tree(tmp_path, {"idea.yml": form})
+
+    assert check_docs.check_issue_templates(root) == []
+
+
+def test_issue_templates_flag_a_column_zero_undeclared_label(tmp_path):
+    form = """name: Idea
+description: Propose an idea
+labels:
+- enhancement
+- idea
+body:
+- type: markdown
+  attributes:
+    value: hi
+"""
+    root = _issue_template_tree(tmp_path, {"idea.yml": form})
+
+    problems = check_docs.check_issue_templates(root)
+
+    assert any("label 'idea' is not declared" in problem for problem in problems), problems
+
+
+def test_issue_templates_accept_a_commented_list_entry(tmp_path):
+    form = """name: Idea
+description: Propose an idea
+labels: ["enhancement"]
+body:
+- # markdown field
+  type: markdown
+  attributes:
+    value: hi
+"""
+    root = _issue_template_tree(tmp_path, {"idea.yml": form})
+
+    assert check_docs.check_issue_templates(root) == []
+
+
 def test_issue_templates_flag_empty_body_forms(tmp_path):
-    for index, body_line in enumerate(("body: null", "body: {}", "body: [] # no fields")):
+    variants = (
+        "body: null",
+        "body: {}",
+        "body: [] # no fields",
+        "body: [\n]",
+        "body: [ # no fields\n]",
+    )
+    for index, body_text in enumerate(variants):
         root = _issue_template_tree(
             tmp_path / str(index),
             {
@@ -2167,7 +2222,7 @@ def test_issue_templates_flag_empty_body_forms(tmp_path):
                     "name: Idea\n"
                     "description: Propose an idea\n"
                     'labels: ["enhancement"]\n'
-                    f"{body_line}\n"
+                    f"{body_text}\n"
                 )
             },
         )
@@ -2175,7 +2230,7 @@ def test_issue_templates_flag_empty_body_forms(tmp_path):
         problems = check_docs.check_issue_templates(root)
 
         assert any("body must be a non-empty list" in p for p in problems), (
-            body_line,
+            body_text,
             problems,
         )
 
