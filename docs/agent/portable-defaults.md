@@ -89,11 +89,12 @@ belongs to the user's environment, not to this repository.
   setting cannot corrupt a checkout; the real hazard is an editor or tool
   writing CRLF or a BOM into a file. Save files as UTF-8 without BOM and never
   commit a line-ending-only diff.
-- Models: use panel entries from the runtime `pstack-models.json` (written by
-  `setup-pstack`). When no runtime panel or role entry exists, leave `model`
-  unset to use the effective delegation model. The shipped `config/models.json`
-  is a reference, not a runtime fallback. A callable model in an example is an
-  example, not a universal default.
+- Models: panel entries are requested roles, not raw `model` arguments. Follow
+  the shipped `hermes-agent` skill's `Delegation decision` before dispatch:
+  send only fields the active `delegate_task` schema lists, omit unsupported
+  route fields on stock Hermes, and compare requested with effective models.
+  The shipped `config/models.json` is a reference, not a runtime fallback. A
+  callable model in an example is an example, not a universal default.
 
 ## Fail closed
 

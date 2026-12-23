@@ -82,10 +82,41 @@ def test_no_legacy_default_fallback_prose():
     assert not offenders, "legacy fallback prose in skill markdown:\n" + "\n".join(offenders)
 
 
-def test_parent_model_fallback_is_documented():
+def test_delegation_decision_has_one_shipped_source():
+    canonical = (SKILLS / "hermes-agent" / "SKILL.md").read_text(encoding="utf-8")
+    for token in (
+        "## Delegation decision (single source)",
+        "parent chat model",
+        "delegation.model",
+        "model_map",
+        "profile_routes",
+        "max_spawn_depth",
+        "max_concurrent_children",
+        "route.refused: true",
+    ):
+        assert token in canonical, token
     for rel in list(ROLE_LINE_SKILLS) + PLAYBOOKS:
-        text = (SKILLS / rel).read_text(encoding="utf-8").lower()
-        assert "parent chat model" in text or "parent model" in text, rel
+        text = (SKILLS / rel).read_text(encoding="utf-8")
+        assert "**hermes-agent**" in text, rel
+        assert "Delegation decision" in text, rel
+
+
+def test_delegation_fallback_is_not_duplicated_outside_hermes_agent():
+    canonical = SKILLS / "hermes-agent" / "SKILL.md"
+    banned = (
+        "the effective delegation model (`delegation.model` when set",
+        "If delegate_task rejects a configured",
+        "role: `leaf`",
+    )
+    offenders = []
+    for md in sorted(SKILLS.rglob("*.md")):
+        if md == canonical:
+            continue
+        text = md.read_text(encoding="utf-8")
+        for phrase in banned:
+            if phrase in text:
+                offenders.append(f"{md.relative_to(SKILLS)}: {phrase}")
+    assert not offenders, offenders
 
 
 def test_explicit_panel_role_overrides_remain():

@@ -1,32 +1,41 @@
 # Model mapping (for now)
 
-pstack picks a model per role. Three layers, highest precedence first:
+pstack records a requested model per role in your panel. The running rule
+for turning that request into a `delegate_task` route is the shipped
+`hermes-agent` skill, section "Delegation decision"; it is the single runtime
+source. This page documents the panel and its defaults.
 
 1. **Your panel** — `pstack-models.json` beside the hermes `config.yaml`
    of the profile you configure (written by `setup-pstack`; survives
-   plugin updates; carries the model `roles`, the reasoning `budget`, and
-   the `stack` preset). `setup-pstack` (registered `pstack:setup-pstack` on plugin installs; `/setup-pstack` on filesystem installs) first asks which profile: `default`
+   plugin updates; carries the requested model `roles`, the reasoning
+   `budget`, and the `stack` preset). `setup-pstack` (registered `pstack:setup-pstack` on plugin installs; `/setup-pstack` on filesystem installs) first asks which profile: `default`
    (the current profile, recommended — applies to the running session
-   now)    or `poteto` (creates a lean `poteto` profile with
+   now) or `poteto` (creates a lean `poteto` profile with
    `hermes profile create poteto --no-skills`, installs only this package
    into it, writes the panel under the `Path` reported by
    `hermes profile show poteto`, and applies after restarting with
    `hermes -p poteto chat`; an existing `poteto` profile is only reused
    after the user confirms it, and declining the new profile falls back
-   to `default`). Each profile keeps its own panel, and
-   profiles are per-device: setup configures the local hermes install
-   only.
+   to `default`). Each profile keeps its own panel, and profiles are
+   per-device: setup configures the local hermes install only.
 2. **The shipped panel** — `config/models.json` inside the package. A documented
    reference of the defaults, re-verified against the provider catalog by
-   `model-drift-watch`; skills do not read it at runtime. A role uses your panel
-   when it exists, otherwise the effective delegation model (`delegation.model` when set, else the model the delegation route supplies if any, else the parent chat model) (layer 3).
-3. **The method text** — skills name a panel role line, not a concrete
-   model. With no panel or role line they omit `model` and run on the
-   effective delegation model (`delegation.model` when set, else the
-   `delegation.provider` default, else the parent chat model). The upstream Cursor-family names (`claude-opus-5-5-xhigh-fast`,
-   `gemini-4-neon-xhigh`) survive only as effort-tier examples in
-   `setup-pstack`; the mapping below is the shipped panel's provenance for all
-   upstream names.
+   `model-drift-watch`; skills do not read it at runtime.
+3. **The effective route** — the `hermes-agent` skill's "Delegation decision"
+   reads the live `delegate_task` schema. On stock Hermes there is no
+   per-task `model` field, so a panel role does not change the route: the
+   effective model is `delegation.model` when set, else the model the
+   delegation route supplies if any, else the parent chat model. On
+   `advanced-delegation`, a role maps to the live `option` (`model_map`) or
+   `profile` (`profile_routes`) enum only when the session's schema exposes
+   it; otherwise the backend default or parent route applies. Every result
+   reports its effective `model` (and `route` when backend-routed), which is
+   what you compare with the requested role.
+
+The upstream Cursor-family names (`claude-opus-5-5-xhigh-fast`,
+`gemini-4-neon-xhigh`) survive only as effort-tier examples in
+`setup-pstack`; the mapping below is the shipped panel's provenance for all
+upstream names.
 
 ## Upstream name → hermes-side default
 
@@ -35,7 +44,7 @@ pstack picks a model per role. Three layers, highest precedence first:
 | `claude-opus-5-5-xhigh-fast` | `feature, refactoring`, `bug-fix`, `perf-issue`, `hillclimb`, `hardest tasks`, `judgment and prose`, `swarm workers`, `arena runners`, `arena cross-judge pool`, `interrogate reviewers` | `anthropic/claude-opus-5.5` |
 | `claude-fable-5-2-high` | `arena runners`, `interrogate reviewers` | `anthropic/claude-fable-5.2` |
 | `gemini-4-neon-xhigh` | `arena runners`, `arena cross-judge pool`, `interrogate reviewers` | `google/gemini-4-neon` |
-| `auto` / `inherit-parent` | `how explorer`, any role set to `inherit-parent` | omit `model`; the effective delegation model (`delegation.model` when set, else the model the delegation route supplies if any, else the parent chat model) |
+| `auto` / `inherit-parent` | `how explorer`, any role set to `inherit-parent` | no per-task route requested; the **hermes-agent** skill's "Delegation decision" resolves the effective delegation model |
 
 The `vendor/model` values are ids from the provider catalog the tooling checks
 against (OpenRouter); the weekly `model-drift-watch` workflow re-verifies every

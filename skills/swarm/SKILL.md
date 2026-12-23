@@ -19,12 +19,12 @@ Open a todolist with one entry per phase before launching anything.
 
 1. State the done predicate and the artifact or report the swarm must return.
 2. Choose the shape. Partition into slices, race N workers on identical briefs, or mix both. For a race or mixed shape, declare `first pass`, `rank all`, or `best-of` before spawning.
-3. Pick the worker model from the `swarm workers` line in the configured pstack model panel (`pstack-models.json` in the hermes config dir next to `config.yaml`). If the panel or that line is missing, omit `model` so the workers use the effective delegation model (`delegation.model` when set, else the model the delegation route supplies if any, else the parent chat model). For `inherit-parent`, omit `model`. If delegate_task rejects a configured entry, omit `model` for that seat and say so. For a model race, name each arm's model up front.
+3. Resolve the requested role `swarm workers` through the **hermes-agent** skill's `Delegation decision` section (load it with `skill_view` if it is not in context) and send only fields the current `delegate_task` schema lists. For a model race, name each arm's requested model up front and report the effective model from each result; if the effective models collapse or cannot be confirmed, flag the race diversity as incomplete.
 4. Give each worker its own writable output when it writes. When workers verify or measure commits, each brief names the exact SHAs. A measurement brief also names the method (sample count, what one sample is, order). The worker records both in its result.
 
 ## Phase B: Fan out
 
-Spawn all N workers in one message with `delegate_task` (role: `leaf`), background execution, and the step 3 model, left unset for `inherit-parent`. Give each worker its own worktree when it writes, and require its report to name the worktree and the commit or artifact it produced.
+Spawn all N workers in one message with `delegate_task`, using the route from step 3 only when the current schema exposes it. If the live schema's `max_concurrent_children` is below N, split the fan-out into sequential calls per the `Delegation decision` section; never drop a slice silently. Give each worker its own worktree when it writes, and require its report to name the worktree and the commit or artifact it produced.
 
 Every brief stands alone. Include the goal, scope, exact slice or race arm, how to verify, and what to report. Reports use `PASS`, `ISSUES`, or `BLOCKED` with evidence. A worker that can prove a defect reports `ISSUES` and lists every issue it can prove, not only the first.
 

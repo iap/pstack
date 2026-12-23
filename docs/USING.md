@@ -49,8 +49,11 @@ convenience route when you want `/poteto-mode` style commands.
    supplies, or the parent chat model).
    The upstream-name → hermes-default mapping (for now) is in
    [MODELS.md](MODELS.md).
-   Workflow skills consume those roles; a bad slug shows up later at delegation
-   time — not as an upstream bug.
+   Workflow skills treat those roles as requested models; the shipped
+   `hermes-agent` skill's `Delegation decision` resolves them against the
+   active `delegate_task` schema and reports requested versus effective
+   models. A bad slug shows up later at delegation time — not as an upstream
+   bug.
 3. **Give it a real task** and load `poteto-mode`. It classifies the work and
    routes to the right playbook; you do not pick the playbook yourself.
 
