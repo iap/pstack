@@ -63,7 +63,7 @@ jobs:
           ensure "tooling"            "D93F0B" "Tools, CI, release, and bot config"
           ensure "documentation"      "006B75" "Docs, templates, and repo prose"
           ensure "scanner-clean"      "BFD4F2" "Verified: install-scanner safe verdict"
-          ensure "hermes-compat"      "F9D0C4" "Hermes compatibility fix"
+          ensure "hermes-adap"        "D4AF37" "Hermes adaptation"
           ensure "bug"                "D73A4A" "Something is broken"
           ensure "enhancement"        "A2EEEF" "New feature or request"
           ensure "port"               "E4E669" "Cursor -> hermes port work (manual)"
