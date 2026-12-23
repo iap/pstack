@@ -587,7 +587,7 @@ ROLE_COUNT_DOCS = (
     "docs/harness/hermes-platform.md",
     "skills/setup-pstack/SKILL.md",
 )
-ROLE_COUNT_RE = re.compile(r"(?<!\d)(\d+)(?:\s+|-)+roles?\b", re.IGNORECASE)
+ROLE_COUNT_RE = re.compile(r"(?<!\d)(\d+)[\s-]+roles?\b", re.IGNORECASE)
 
 
 def check_model_map(root: Path = ROOT) -> list[str]:
@@ -651,7 +651,7 @@ def check_model_map(root: Path = ROOT) -> list[str]:
     for role in sorted(set(documented) - set(roles)):
         problems.append(f"{MODELS_DOC}: documents a role the panel does not define: {role}")
     # Compare every stated panel size with the panel itself.
-    count_texts = {str(MODELS_DOC): section}
+    count_texts = {MODELS_DOC.as_posix(): section}
     for rel in ROLE_COUNT_DOCS:
         path = root / rel
         if path.is_file():
