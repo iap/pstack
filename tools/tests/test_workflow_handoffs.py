@@ -100,3 +100,12 @@ def test_figure_it_out_runs_architect_once():
         "run the **architect** skill once; it runs **arena** when the design is "
         "large or contested" in text
     )
+
+
+def test_architect_ships_only_the_current_sketching_skill():
+    references = SKILLS / "architect" / "references"
+    for name in ("runner-prompt.md", "rationale-template.md", "design-red-flags.md"):
+        assert not (references / name).exists(), name
+    text = _read("architect/SKILL.md")
+    assert "Phase B" not in text
+    assert "runner-prompt" not in text
