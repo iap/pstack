@@ -2,6 +2,19 @@
 
 All notable changes to the pstack-hermes port tooling will be documented in this file.
 
+## [1.11.0] - 2026-12-23
+
+### Changed
+- Delegation guidance now has one shipped source: the `hermes-agent` skill's
+  `Delegation decision` section. It reads the live `delegate_task` schema
+  before dispatch, omits unsupported fields on stock Hermes, maps panel roles
+  to `option` (`model_map`) or `profile` (`profile_routes`) only when the
+  session exposes them, compares requested with effective models from each
+  result, flags incomplete diversity, and defines behavior at depth and
+  worker-capacity limits. `how`, `swarm`, `arena`, `interrogate`,
+  `poteto-mode` and its playbooks reference it instead of repeating
+  Cursor-era per-task model instructions (#544, part of #539).
+
 ## [1.10.1] - 2026-12-23
 
 ### Fixed

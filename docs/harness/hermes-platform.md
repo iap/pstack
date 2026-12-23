@@ -44,6 +44,11 @@ registered ID (see `skill_view` above) before translating a request.
 
 ## Delegation
 
+The packaged runtime rule for choosing a route, model or nesting level is
+`skills/hermes-agent/SKILL.md`, section "Delegation decision". It is the
+single shipped source; this section explains the platform mechanics and
+evidence.
+
 - The top-level `delegate_task` signature has **no `subagent_type` and no
   `model` parameter** (verified): a task carries `goal`/`context`, and the
   legacy `role` field is depth-derived, not a type selector. Batched task
@@ -84,7 +89,7 @@ registered ID (see `skill_view` above) before translating a request.
   to an ID the provider or endpoint serves. Opt-in delegation backends may
   choose their own route.
   It never forces the parent model over a configured delegation model.
-  Without a panel or role entry, skills omit `model` the same way.
+  Without a panel or role entry, skills request no per-task route the same way.
 - The package ships `config/models.json` as the reference panel (11 roles).
   `setup-pstack` presets (`frontier`, `stealth/free`, `custom`) and budgets
   (`large`/`medium`/`small`; retired `unlimited` reads as `large`) are
@@ -172,6 +177,8 @@ with the plugin disabled belongs upstream (`NousResearch/hermes-agent`).
 
   Both behaviors exist as skill content; `delegate_task` has no per-task
   agent type to select them with.
-- A model `auto` selector - use `inherit-parent` or omit `model`.
+- A model `auto` selector - the panel records requested intent; the live
+  delegation schema in the `hermes-agent` skill's "Delegation decision"
+  decides what runs.
 - Cursor tool names and path conventions - the mapping home is
   [`docs/hermes-vocabulary.md`](../hermes-vocabulary.md).
