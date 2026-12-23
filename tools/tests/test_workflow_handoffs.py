@@ -24,6 +24,7 @@ def test_feature_passes_discovery_to_architect_and_keeps_one_owner():
         "assumptions",
         "traced findings",
         "one implementation owner",
+        "refresh discovery only if the revision, a dependency or an assumption changed",
         "authorized actions",
         "local-only work stops before forge actions",
     ):
@@ -39,6 +40,8 @@ def test_architect_reuses_discovery_and_keeps_standalone_behavior():
         "assumptions",
         "traced `how` findings",
         "Do not repeat discovery",
+        "matches the current revision, dependencies and assumptions",
+        "refresh it with the `how` skill only when one of them changed",
         "one implementation owner named by Feature",
         "Standalone, sketch in the caller's session",
         "arena",
@@ -78,10 +81,9 @@ def test_worker_briefs_carry_authorization_and_local_only_stops():
         assert token in worker, token
 
 
-def test_figure_it_out_does_not_claim_architect_runs_arena():
+def test_figure_it_out_runs_architect_once():
     text = _read("figure-it-out/SKILL.md")
-    assert "it runs **arena**" not in text
     assert (
-        "run the **architect** skill; for a large or contested design, run **arena** "
-        "instead of sketching alone" in text
+        "run the **architect** skill once; it runs **arena** when the design is "
+        "large or contested" in text
     )
