@@ -155,7 +155,7 @@ def test_phase1_f16_companion_missing_file_fails_loudly(tmp_path):
 def test_model_panel_role_shapes_are_validated(tmp_path):
     payload = {
         "roles": {
-            "reflect judgment, divergent, synthesizer": ["z-ai/glm-5.2"],
+            "hardest tasks": ["z-ai/glm-5.2"],
             "swarm workers": ["meituan/longcat-2.0"],
         }
     }
@@ -169,7 +169,7 @@ def test_model_panel_role_shapes_are_validated(tmp_path):
     validate.check_model_panel(pkg, rep, asset=asset)
 
     joined = "\n".join(rep.failed)
-    assert "reflect judgment, divergent, synthesizer" in joined
+    assert "hardest tasks" in joined
     assert "swarm workers" in joined
 
 
