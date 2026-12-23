@@ -85,7 +85,7 @@ registered ID (see `skill_view` above) before translating a request.
   choose their own route.
   It never forces the parent model over a configured delegation model.
   Without a panel or role entry, skills omit `model` the same way.
-- The package ships `config/models.json` as the reference panel (17 roles).
+- The package ships `config/models.json` as the reference panel (11 roles).
   `setup-pstack` presets (`frontier`, `stealth/free`, `custom`) and budgets
   (`large`/`medium`/`small`; retired `unlimited` reads as `large`) are
   defined once in [`docs/MODELS.md`](../MODELS.md) - this doc does not copy

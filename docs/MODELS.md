@@ -51,7 +51,7 @@ override every row.
 
 ## The shipped panel
 
-`config/models.json` (shipped defaults at package root; 12 roles):
+`config/models.json` (shipped defaults at package root; 11 roles):
 
 | Role | Default |
 |---|---|
