@@ -12,7 +12,7 @@ If the scope is ambiguous, state your interpretation and explore. The user can r
 
 ## 1. Explain
 
-Resolve the requested role `how explorer` through the **hermes-agent** skill's `Delegation decision` section (load it with `skill_view` if it is not in context) and send only the fields the current `delegate_task` schema lists. Spawn one read-only `delegate_task` subagent that explores and explains in one pass. Give it the user's question and this brief:
+Load this package's `hermes-agent` skill and follow its `Delegation decision` section before dispatch: `skill_view` id `pstack:hermes-agent` on current Hermes, `agent-plugin-pstack-<digest>:hermes-agent` on older releases, or the installed package's `skills/hermes-agent/SKILL.md` on a `skills.external_dirs`-only install (never a bare `hermes-agent` lookup, which can resolve to the host's bundled skill). Resolve the requested role `how explorer` through that section and send only the fields the current `delegate_task` schema lists. Spawn one read-only `delegate_task` subagent that explores and explains in one pass. Give it the user's question and this brief:
 
 > You are writing an architectural explanation for a senior engineer. Explore the codebase and write an explanation that a senior engineer unfamiliar with this area could read and walk away with a solid mental model. They should understand the architecture well enough to start working in it confidently. You have read-only access to the codebase: inspect and report only. Never create, edit, or delete files.
 

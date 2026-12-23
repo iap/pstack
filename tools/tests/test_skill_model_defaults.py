@@ -93,11 +93,34 @@ def test_delegation_decision_has_one_shipped_source():
         "max_spawn_depth",
         "max_concurrent_children",
         "route.refused: true",
+        "different model families",
     ):
         assert token in canonical, token
-    for rel in list(ROLE_LINE_SKILLS) + PLAYBOOKS:
+    scenarios = (
+        "Stock Hermes",
+        "Missing panel or `inherit-parent`",
+        "`model_map`",
+        "`profile_routes`",
+        "Stale session",
+        "Shallow depth",
+        "Identical effective models",
+        "Directly invoked skill",
+        "Nested workflow",
+    )
+    for scenario in scenarios:
+        assert f"| {scenario} |" in canonical, scenario
+    callers = [*ROLE_LINE_SKILLS, "no-comments/SKILL.md"]
+    for rel in callers:
         text = (SKILLS / rel).read_text(encoding="utf-8")
-        assert "**hermes-agent**" in text, rel
+        for token in (
+            "Delegation decision",
+            "pstack:hermes-agent",
+            "agent-plugin-pstack-<digest>:hermes-agent",
+            "skills/hermes-agent/SKILL.md",
+        ):
+            assert token in text, (rel, token)
+    for rel in PLAYBOOKS:
+        text = (SKILLS / rel).read_text(encoding="utf-8")
         assert "Delegation decision" in text, rel
 
 

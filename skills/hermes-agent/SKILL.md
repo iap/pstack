@@ -119,10 +119,12 @@ effective model and say which one actually ran. If a requested slug or family
 is unavailable, report it rather than claiming it ran.
 
 When a workflow requests distinct model families (arena runners, interrogate
-reviewers, panel seats), confirm the effective `model` values are distinct. If
-they collapse to one model or cannot be confirmed, flag diversity as
-incomplete and do not treat agreement between those seats as independent.
-Never claim independent multi-model agreement from panel entries alone.
+reviewers, panel seats), confirm the effective `model` values belong to
+different model families, not merely that the strings differ. Different
+versions, dates or effort variants of one family are not independent; when the
+family cannot be established, flag diversity as incomplete and do not treat
+agreement between those seats as independent. Never claim independent
+multi-model agreement from panel entries alone.
 
 **5. Respect depth and capacity.**
 
@@ -139,6 +141,20 @@ Never claim independent multi-model agreement from panel entries alone.
 - A refused task entry reports `status: "error"`, the reason and
   `route.refused: true`, while its siblings still run. Fix or omit the refused
   field and dispatch only that task again.
+
+**Scenario outcomes.**
+
+| Scenario | Sent in the task | Expected outcome |
+|---|---|---|
+| Stock Hermes | `goal`, `context`, optional `output_schema`/`images`; no `model`, `option`, `profile` or `role` | Runs on `delegation.model` if set, else the route model, else the parent chat model; result `model` reports which. |
+| Missing panel or `inherit-parent` | Same as stock; no per-task route | No route requested; effective model still reported from the result. |
+| `model_map` | `goal`, `context`, `option: "<name from the live enum>"` | That named route runs; result `route` reports backend, label, provider, model, reasoning effort, service tier. |
+| `profile_routes` | `goal`, `context`, `profile: "<name from the live enum>"` | Child runs as that Hermes profile; result `route` reports backend, label and effective model. |
+| Stale session | Re-read the current `delegate_task` schema; omit any field it does not list | Use `/delegation <backend> --now` or `/new` to refresh; otherwise no unsupported field is sent and the mismatch is reported. |
+| Shallow depth | A child at `max_spawn_depth` (default 1) tries to delegate | Refused; child does the work, flattens, or hands fan-out to the parent; never reports nested agents ran. |
+| Identical effective models | Requested distinct families, but results carry one `model` or only versions of one family | Diversity is flagged incomplete; agreement is not treated as independent. |
+| Directly invoked skill | Caller loads this package's `hermes-agent` by registered id and applies this section | Panel role maps to the live schema; no unsupported field is sent. |
+| Nested workflow | Playbook or sub-coordinator checks `max_spawn_depth` and `max_concurrent_children` before dispatch | Work is flattened or handed back at depth; over-capacity batches are split; no slice is silently dropped. |
 
 If the user types `subagent` or `agent swarm` for delegating, redirect to `delegate_task` (or the **swarm** skill for fan-out: `/swarm` when the skills dir is in `skills.external_dirs`, else `skill_view` id `pstack:swarm` on current Hermes — `agent-plugin-pstack-<digest>:swarm` on older releases). `<digest>` is the first 8 hex digits of the sha256 of the plugin key; use the registered namespace if the directory is renamed.
 
