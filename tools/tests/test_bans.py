@@ -219,6 +219,22 @@ def _git_env(extra: dict[str, str] | None = None) -> dict[str, str]:
     return env
 
 
+def test_git_env_override_predicate_covers_command_scoped_config():
+    # Mirrors host-env.ts COMMAND_SCOPED_CONFIG: git -c style config can
+    # rewrite URLs (url.*.insteadOf), so it must never reach git subprocesses.
+    for name in bans._GIT_ENV_OVERRIDES:
+        assert bans.is_git_env_override(name)
+    for name in (
+        "GIT_CONFIG_COUNT",
+        "GIT_CONFIG_PARAMETERS",
+        "GIT_CONFIG_KEY_0",
+        "GIT_CONFIG_VALUE_12",
+    ):
+        assert bans.is_git_env_override(name), name
+    for name in ("GIT_CONFIG_GLOBAL", "GIT_CONFIG", "GIT_AUTHOR_NAME", "HOME"):
+        assert not bans.is_git_env_override(name), name
+
+
 def _git_track(pkg: Path, *paths: str) -> None:
     if shutil.which("git") is None:
         pytest.skip("git not available")

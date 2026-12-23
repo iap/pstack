@@ -161,15 +161,18 @@ type Probe = "match" | "mismatch" | "unknown";
 function probeInstaller(pid: number): Probe {
   try {
     if (process.platform === "win32") {
+      // tasklist reports only the image name on this path, not the command
+      // line, so it can prove existence but never identity. A dead pid is a
+      // confirmed mismatch (safe takeover, nothing to signal); a live pid is
+      // "unknown" - after PID reuse it could be an unrelated Bun process, so
+      // defer instead of signalling ("unknown" is never permission to kill).
       const result = Bun.spawnSync(
         ["tasklist", "/FI", `PID eq ${pid}`, "/FO", "CSV", "/NH"],
         { timeout: 10_000 }
       );
       if (result.exitCode !== 0) return "unknown";
       const output = result.stdout.toString().trim();
-      if (!output || output.startsWith("INFO:")) return "mismatch"; // no such process
-      const image = output.match(/^"([^"]+)"/)?.[1] ?? "";
-      return image.toLowerCase().startsWith("bun") ? "match" : "mismatch";
+      return !output || output.startsWith("INFO:") ? "mismatch" : "unknown";
     }
     const result = Bun.spawnSync(["ps", "-p", String(pid), "-o", "command="], {
       timeout: 10_000,

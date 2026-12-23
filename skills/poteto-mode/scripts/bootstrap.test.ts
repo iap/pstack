@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, spyOn, test } from "bun:test";
-import { existsSync, mkdtempSync, readFileSync, rmSync, utimesSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { ensureDependenciesInstalled, INSTALL_TIMEOUT_MS } from "./bootstrap.ts";
@@ -188,7 +188,7 @@ describe("stale takeover and the orphaned installer", () => {
     breakInstallKey();
     const lockDirectory = `${installKeyPath}.lock`;
     const holder = await deadPid();
-    Bun.spawnSync(["mkdir", "-p", lockDirectory]);
+    mkdirSync(lockDirectory, { recursive: true });
     writeFileSync(join(lockDirectory, "pid"), `${holder}\n`, "utf8");
     writeFileSync(join(lockDirectory, "installer"), `${installerPid}\n`, "utf8");
     Bun.spawn = (() => fakeInstaller(0)) as unknown as typeof Bun.spawn;
@@ -268,6 +268,53 @@ describe("stale takeover and the orphaned installer", () => {
         ensureDependenciesInstalled({ installKeyPath, lockWaitMs: 300 })
       ).rejects.toThrow(/timed out waiting for another bun install.*pid was never registered/);
       expect(readFileSync(marker, "utf8").trim()).toBe("pending");
+    },
+    20_000
+  );
+
+  test.skipIf(process.platform !== "win32")(
+    "win32 recovers a stale lock whose recorded installer pid is dead",
+    async () => {
+      // Existence is provable on win32 even though identity is not: a dead
+      // recorded pid is a confirmed mismatch, so takeover proceeds.
+      const dead = await deadPid();
+      await runWithStaleLock(dead);
+    },
+    20_000
+  );
+
+  test.skipIf(process.platform !== "win32")(
+    "win32 defers instead of signalling an unidentifiable recorded pid",
+    async () => {
+      // tasklist shows only the image name, so the win32 probe is always
+      // "unknown": takeover defers and the recorded (possibly recycled)
+      // pid is never signalled.
+      const stranger = Bun.spawn([
+        process.execPath,
+        "--eval",
+        "setTimeout(() => {}, 30000)",
+      ]);
+      try {
+        breakInstallKey();
+        const lockDirectory = `${installKeyPath}.lock`;
+        const holder = await deadPid();
+        mkdirSync(lockDirectory, { recursive: true });
+        writeFileSync(join(lockDirectory, "pid"), `${holder}\n`, "utf8");
+        writeFileSync(
+          join(lockDirectory, "installer"),
+          `${stranger.pid}\n`,
+          "utf8"
+        );
+        await expect(
+          ensureDependenciesInstalled({ installKeyPath, lockWaitMs: 300 })
+        ).rejects.toThrow(
+          /timed out waiting for another bun install.*could not be inspected/
+        );
+        expect(alive(stranger.pid)).toBe(true);
+      } finally {
+        stranger.kill("SIGKILL");
+        await stranger.exited;
+      }
     },
     20_000
   );

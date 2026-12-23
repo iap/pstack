@@ -567,6 +567,20 @@ _GIT_ENV_OVERRIDES = (
     "GIT_NAMESPACE",
 )
 
+# Command-scoped git config (git -c / GIT_CONFIG_COUNT + KEY/VALUE pairs) can
+# rewrite URLs (url.*.insteadOf) and redirect repository discovery. The
+# TypeScript mirror is host-env.ts COMMAND_SCOPED_CONFIG; keep them in sync.
+_COMMAND_SCOPED_GIT_CONFIG_RE = re.compile(
+    r"^GIT_CONFIG_(?:COUNT|PARAMETERS|KEY_\d+|VALUE_\d+)$"
+)
+
+
+def is_git_env_override(name: str) -> bool:
+    """True for env vars that must not redirect git away from the chosen repo."""
+    return name in _GIT_ENV_OVERRIDES or bool(
+        _COMMAND_SCOPED_GIT_CONFIG_RE.match(name)
+    )
+
 
 def _git_tracked_files(pkg: Path) -> set[str] | None:
     """Repo-relative POSIX paths Git tracks under *pkg*, per coverage mode.
@@ -588,7 +602,7 @@ def _git_tracked_files(pkg: Path) -> set[str] | None:
     diverge from the names the walk produces. Repo-local Git environment
     overrides are stripped so the lookup always reads *pkg*'s own index.
     """
-    env = {k: v for k, v in os.environ.items() if k not in _GIT_ENV_OVERRIDES}
+    env = {k: v for k, v in os.environ.items() if not is_git_env_override(k)}
     # Pin the locale so the "not a git repository" diagnostic below is
     # English regardless of the caller's locale.
     env["LC_ALL"] = "C"
