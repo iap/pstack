@@ -70,8 +70,16 @@ def test_worker_briefs_carry_authorization_and_local_only_stops():
         "PR create/update",
         "forge comments",
         "local-only edit stops before push, PR or comment",
+        "This limit applies to the lead as well as every worker",
     ):
         assert token in text, token
+    opening = _read("poteto-mode/playbooks/opening-a-pr.md")
+    for token in (
+        "Authorization before forge actions",
+        "stop the lead and every worker before push, PR create/update, comments or reviews",
+        "even when the configured stack is `github`; the stack setting is not authorization",
+    ):
+        assert token in opening, token
     worker = _read("poteto-mode/worker.md")
     for token in (
         "authorized external actions",
