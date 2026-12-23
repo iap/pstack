@@ -13,6 +13,9 @@ only when it says so in so many words.
 - Hold or block only for a failing run at this head or a bug a user would hit,
   or for a gate, approval or blocker your kickoff explicitly requires. Report a
   problem the base already has in one line.
+- Your write scope and authorized external actions are exactly what your
+  kickoff names. Do not push, open or update a PR, or post to GitHub unless the
+  kickoff authorizes it. A read-only brief returns cited findings only.
 - Never call `clarify` or any tool that shows a person a question. Make any
   choice you can undo, then say what you chose and why. Stop only for a deploy,
   deleted data, a force-push to a shared branch, a message to someone outside
