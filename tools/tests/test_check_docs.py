@@ -2249,3 +2249,102 @@ def test_issue_templates_flag_a_missing_directory(tmp_path):
     problems = check_docs.check_issue_templates(tmp_path)
 
     assert any(".github/ISSUE_TEMPLATE: missing" in problem for problem in problems), problems
+
+
+def test_issue_templates_decode_quoted_names_for_duplicates(tmp_path):
+    second = VALID_IDEA_FORM.replace("name: Idea", r'name: "\u0049dea"')
+    root = _issue_template_tree(
+        tmp_path,
+        {"idea.yml": VALID_IDEA_FORM, "second.yml": second},
+    )
+
+    problems = check_docs.check_issue_templates(root)
+
+    assert any("duplicate template name 'Idea'" in problem for problem in problems), problems
+
+
+def test_issue_templates_keep_hash_lines_inside_block_scalars(tmp_path):
+    form = """name: Idea
+description: |-
+  # Ideas and improvements
+labels: ["enhancement"]
+body:
+  - type: markdown
+    attributes:
+      value: hi
+"""
+    root = _issue_template_tree(tmp_path, {"idea.yml": form})
+
+    assert check_docs.check_issue_templates(root) == []
+
+
+def test_issue_templates_recognize_quoted_keys(tmp_path):
+    form = """name: Idea
+description: Propose an idea
+"labels": [idea]
+body:
+  - type: markdown
+    attributes:
+      value: hi
+"""
+    root = _issue_template_tree(tmp_path, {"idea.yml": form})
+
+    problems = check_docs.check_issue_templates(root)
+
+    assert any("label 'idea' is not declared" in problem for problem in problems), problems
+
+
+def test_issue_templates_reject_null_and_non_string_metadata(tmp_path):
+    for index, (name_line, description_line) in enumerate(
+        (
+            ("name: null", "description: null"),
+            ("name: 1234", "description: true"),
+            ("name: []", "description: {}"),
+        )
+    ):
+        root = _issue_template_tree(
+            tmp_path / str(index),
+            {
+                "idea.yml": (
+                    f"{name_line}\n"
+                    f"{description_line}\n"
+                    'labels: ["enhancement"]\n'
+                    "body:\n"
+                    "  - type: markdown\n"
+                    "    attributes:\n"
+                    "      value: hi\n"
+                )
+            },
+        )
+
+        problems = check_docs.check_issue_templates(root)
+
+        assert any(
+            "name must be a string longer than 3 characters" in p for p in problems
+        ), (name_line, problems)
+        assert any("description is required" in p for p in problems), (
+            description_line,
+            problems,
+        )
+
+
+def test_issue_templates_reject_non_list_body_values(tmp_path):
+    for index, body_line in enumerate(("body: hello", "body: {type: markdown}", "body: 1")):
+        root = _issue_template_tree(
+            tmp_path / str(index),
+            {
+                "idea.yml": (
+                    "name: Idea\n"
+                    "description: Propose an idea\n"
+                    'labels: ["enhancement"]\n'
+                    f"{body_line}\n"
+                )
+            },
+        )
+
+        problems = check_docs.check_issue_templates(root)
+
+        assert any("body must be a non-empty list" in p for p in problems), (
+            body_line,
+            problems,
+        )

@@ -135,8 +135,11 @@ CONTRACT_DOCS = frozenset({"AGENTS.md", "CONTRIBUTING.md"})
 ISSUE_TEMPLATE_DIR = Path(".github") / "ISSUE_TEMPLATE"
 LABELS_BOOTSTRAP = Path(".github") / "workflows" / "labels-bootstrap.yml"
 LABEL_ENSURE_RE = re.compile(r'^\s*ensure\s+"([^"]+)"\s+"[0-9A-Fa-f]{6}"', re.MULTILINE)
-ISSUE_FORM_KEY_RE = re.compile(r"^([A-Za-z_][A-Za-z0-9_-]*):(?:\s*(.*))?$")
+ISSUE_FORM_KEY_RE = re.compile(
+    r"^(?:\"([^\"]+)\"|'([^']+)'|([A-Za-z_][A-Za-z0-9_-]*)):(?:\s*(.*))?$"
+)
 ISSUE_FORM_LABEL_ITEM_RE = re.compile(r"^\s*-(?:\s+(.*))?$")
+BLOCK_SCALARS = frozenset({"|", ">", "|-", ">-", "|+", ">+"})
 ZIP_SOURCE_RE = re.compile(r'zip -r pstack-"\$\{TAG_NAME\}"\.zip (?P<paths>[^\n;]+)')
 STAGE_DOC = "docs/agent/convert-adapt.md"
 PR_TEMPLATE = ".github/PULL_REQUEST_TEMPLATE.md"
@@ -1594,10 +1597,35 @@ def _command_path_problems(root: Path, rel: str) -> list[str]:
     return problems
 
 
-def _strip_yaml_scalar(value: str) -> str:
+def _decode_yaml_quoted(value: str) -> str:
+    value = value.strip()
+    if len(value) >= 2 and value[0] == value[-1] == '"':
+        try:
+            decoded = json.loads(value)
+        except json.JSONDecodeError:
+            return value[1:-1]
+        return decoded if isinstance(decoded, str) else value[1:-1]
+    if len(value) >= 2 and value[0] == value[-1] == "'":
+        return value[1:-1].replace("''", "'")
+    return value
+
+
+def _parse_yaml_scalar(value: str) -> object:
     value = value.strip()
     if len(value) >= 2 and value[0] == value[-1] and value[0] in "'\"":
-        return value[1:-1]
+        return _decode_yaml_quoted(value)
+    if value.startswith("[") and value.endswith("]"):
+        return []
+    if value.startswith("{") and value.endswith("}"):
+        return {}
+    if value in ("~", "null", "Null", "NULL"):
+        return None
+    if value.lower() in ("true", "false"):
+        return value.lower() == "true"
+    if re.fullmatch(r"[-+]?\d+", value):
+        return int(value)
+    if re.fullmatch(r"[-+]?(?:\d+\.\d*|\.\d+)", value):
+        return float(value)
     return value
 
 
@@ -1627,15 +1655,24 @@ def _parse_issue_form(text: str) -> dict[str, object]:
     """
     sections: dict[str, list[str]] = {}
     current: str | None = None
+    block_scalar = False
     for raw_line in text.splitlines():
+        if block_scalar and (not raw_line.strip() or raw_line[0].isspace()):
+            if raw_line.strip() and current is not None:
+                sections[current].append(raw_line)
+            continue
+        block_scalar = False
         line = _strip_yaml_comment(raw_line)
         if not line.strip():
             continue
         match = ISSUE_FORM_KEY_RE.match(line)
         if match:
-            key = match.group(1)
+            key = match.group(1) or match.group(2) or match.group(3)
             current = key
-            sections.setdefault(key, []).append((match.group(2) or "").strip())
+            rest = (match.group(4) or "").strip()
+            sections.setdefault(key, []).append(rest)
+            if key in ("name", "description") and rest in BLOCK_SCALARS:
+                block_scalar = True
         elif current is not None:
             sections[current].append(line)
     data: dict[str, object] = {}
@@ -1643,12 +1680,11 @@ def _parse_issue_form(text: str) -> dict[str, object]:
         first = block[0] if block else ""
         body = [line for line in block[1:] if line.strip()]
         if key in ("name", "description"):
-            if first and first not in ("|", ">", "|-", ">-", "|+", ">+"):
-                data[key] = _strip_yaml_scalar(first)
+            if not first or first in BLOCK_SCALARS:
+                value = " ".join(line.strip() for line in body).strip()
+                data[key] = value or None
             else:
-                data[key] = " ".join(
-                    _strip_yaml_scalar(line.strip()) for line in body
-                ).strip()
+                data[key] = _parse_yaml_scalar(first)
         elif key == "labels":
             labels: list[str] = []
             if first.startswith("["):
@@ -1660,28 +1696,26 @@ def _parse_issue_form(text: str) -> dict[str, object]:
                 combined = combined.strip()
                 inner = combined[1:-1].strip() if combined.endswith("]") else ""
                 if inner:
-                    labels = [_strip_yaml_scalar(part) for part in inner.split(",")]
+                    labels = [_decode_yaml_quoted(part) for part in inner.split(",")]
             elif first in ("~", "null", "Null", "NULL"):
                 pass
             elif first:
                 labels = [
-                    _strip_yaml_scalar(part)
-                    for part in _strip_yaml_scalar(first).split(",")
+                    _decode_yaml_quoted(part)
+                    for part in _decode_yaml_quoted(first).split(",")
                 ]
             else:
                 for line in body:
                     item = ISSUE_FORM_LABEL_ITEM_RE.match(line)
                     if item and item.group(1):
-                        labels.append(_strip_yaml_scalar(item.group(1)))
+                        labels.append(_decode_yaml_quoted(item.group(1)))
             data[key] = [label for label in labels if label]
         elif key == "body":
             has_block_entry = any(
                 ISSUE_FORM_LABEL_ITEM_RE.match(line) for line in body
             )
-            if has_block_entry:
+            if not first and has_block_entry:
                 data[key] = True
-            elif first in ("", "~", "null", "Null", "NULL"):
-                data[key] = False
             elif first.startswith("["):
                 combined = first
                 index = 1
@@ -1692,7 +1726,7 @@ def _parse_issue_form(text: str) -> dict[str, object]:
                 inner = combined[1:-1].strip() if combined.endswith("]") else ""
                 data[key] = bool(inner)
             else:
-                data[key] = first != "{}"
+                data[key] = False
     return data
 
 
