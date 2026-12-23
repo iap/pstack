@@ -2,6 +2,28 @@
 
 All notable changes to the pstack-hermes port tooling will be documented in this file.
 
+## [1.12.0] - 2026-12-23
+
+### Changed
+- Feature and Architect handoff now reuses discovery: Feature passes the current
+  revision SHA, scope, affected files, assumptions and traced `how` findings to
+  Architect, which returns its chosen sketch, rejected shape and open decisions
+  to one implementation owner and refreshes discovery only when the revision, a
+  dependency or an assumption changed. Worker briefs now state their authorized
+  actions; read-only investigations return cited findings with no repository
+  edits or forge actions, and local-only work stops before forge actions (#545,
+  part of #539).
+
+### Fixed
+- Record the post-1.11.0 fixes merged in #565 (#562): Python tooling now scrubs
+  command-scoped git config (`GIT_CONFIG_COUNT`, `GIT_CONFIG_PARAMETERS`,
+  `GIT_CONFIG_KEY_*`, `GIT_CONFIG_VALUE_*`) in the scanner, validator and
+  dependabot batch; `tools/validate.py` raises on real git lookup failures
+  instead of widening the scan (only an exported non-repository tree returns no
+  file list); the Windows installer probe reads process existence from the
+  tasklist CSV pid column and never signals an unidentified process by image
+  name.
+
 ## [1.11.0] - 2026-12-23
 
 ### Changed
