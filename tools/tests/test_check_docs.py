@@ -2108,12 +2108,39 @@ def test_issue_templates_flag_an_undeclared_comma_delimited_label(tmp_path):
     assert any("label 'idea' is not declared" in problem for problem in problems), problems
 
 
-def test_issue_templates_flag_invalid_yaml(tmp_path):
+def test_issue_templates_flag_a_form_without_required_fields(tmp_path):
     root = _issue_template_tree(tmp_path, {"idea.yml": "name: [unclosed\n"})
 
     problems = check_docs.check_issue_templates(root)
 
-    assert any("invalid YAML" in problem for problem in problems), problems
+    assert any("description is required" in problem for problem in problems), problems
+
+
+def test_issue_templates_accept_block_labels_and_quoted_values(tmp_path):
+    form = """name: "Idea"
+description: >
+  Propose an idea or improvement
+labels:
+  - bug
+  - enhancement
+body:
+  - type: markdown
+    attributes:
+      value: hi
+"""
+    root = _issue_template_tree(tmp_path, {"idea.yml": form})
+
+    assert check_docs.check_issue_templates(root) == []
+
+
+def test_issue_templates_flag_an_empty_form(tmp_path):
+    root = _issue_template_tree(tmp_path, {"idea.yml": ""})
+
+    problems = check_docs.check_issue_templates(root)
+
+    assert any("name must be a string longer than 3 characters" in p for p in problems), problems
+    assert any("description is required" in p for p in problems), problems
+    assert any("body must be a non-empty list" in p for p in problems), problems
 
 
 def test_issue_templates_flag_a_missing_directory(tmp_path):

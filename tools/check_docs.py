@@ -61,8 +61,6 @@ import sys
 from pathlib import Path
 from urllib.parse import urlparse
 
-import yaml
-
 ROOT = Path(__file__).resolve().parents[1]
 
 ROUTER_DOCS = ("AGENTS.md", "docs/agent/README.md")
@@ -137,6 +135,8 @@ CONTRACT_DOCS = frozenset({"AGENTS.md", "CONTRIBUTING.md"})
 ISSUE_TEMPLATE_DIR = Path(".github") / "ISSUE_TEMPLATE"
 LABELS_BOOTSTRAP = Path(".github") / "workflows" / "labels-bootstrap.yml"
 LABEL_ENSURE_RE = re.compile(r'^\s*ensure\s+"([^"]+)"\s+"[0-9A-Fa-f]{6}"', re.MULTILINE)
+ISSUE_FORM_KEY_RE = re.compile(r"^([A-Za-z_][A-Za-z0-9_-]*):(?:\s*(.*))?$")
+ISSUE_FORM_LABEL_ITEM_RE = re.compile(r"^\s+-\s*(.+?)\s*$")
 ZIP_SOURCE_RE = re.compile(r'zip -r pstack-"\$\{TAG_NAME\}"\.zip (?P<paths>[^\n;]+)')
 STAGE_DOC = "docs/agent/convert-adapt.md"
 PR_TEMPLATE = ".github/PULL_REQUEST_TEMPLATE.md"
@@ -1594,6 +1594,67 @@ def _command_path_problems(root: Path, rel: str) -> list[str]:
     return problems
 
 
+def _strip_yaml_scalar(value: str) -> str:
+    value = value.strip()
+    if len(value) >= 2 and value[0] == value[-1] and value[0] in "'\"":
+        return value[1:-1]
+    return value
+
+
+def _parse_issue_form(text: str) -> dict[str, object]:
+    """Read top-level issue-form metadata without PyYAML.
+
+    validate.py already parses every .github YAML file for syntax; check_docs.py
+    stays stdlib-only because its startup is tested under `python -S`.
+    """
+    sections: dict[str, list[str]] = {}
+    current: str | None = None
+    for line in text.splitlines():
+        if line.strip().startswith("#"):
+            continue
+        match = ISSUE_FORM_KEY_RE.match(line)
+        if match:
+            key = match.group(1)
+            current = key
+            sections.setdefault(key, []).append((match.group(2) or "").strip())
+        elif current is not None:
+            sections[current].append(line)
+    data: dict[str, object] = {}
+    for key, block in sections.items():
+        first = block[0] if block else ""
+        body = [
+            line for line in block[1:]
+            if line.strip() and not line.strip().startswith("#")
+        ]
+        if key in ("name", "description"):
+            if first and first not in ("|", ">", "|-", ">-"):
+                data[key] = _strip_yaml_scalar(first)
+            else:
+                data[key] = " ".join(
+                    _strip_yaml_scalar(line.strip()) for line in body
+                ).strip()
+        elif key == "labels":
+            labels: list[str] = []
+            if first.startswith("[") and first.endswith("]"):
+                inner = first[1:-1].strip()
+                if inner:
+                    labels = [_strip_yaml_scalar(part) for part in inner.split(",")]
+            elif first:
+                labels = [
+                    _strip_yaml_scalar(part)
+                    for part in _strip_yaml_scalar(first).split(",")
+                ]
+            else:
+                for line in body:
+                    item = ISSUE_FORM_LABEL_ITEM_RE.match(line)
+                    if item:
+                        labels.append(_strip_yaml_scalar(item.group(1)))
+            data[key] = [label for label in labels if label]
+        elif key == "body":
+            data[key] = bool(first not in ("", "[]")) or bool(body)
+    return data
+
+
 def check_issue_templates(root: Path = ROOT) -> list[str]:
     """Issue forms must be well-formed, uniquely named and use declared labels.
 
@@ -1611,43 +1672,26 @@ def check_issue_templates(root: Path = ROOT) -> list[str]:
     names: dict[str, str] = {}
     for path in sorted(template_dir.glob("*.yml")):
         rel = path.relative_to(root).as_posix()
-        try:
-            data = yaml.safe_load(_read(path))
-        except Exception as exc:  # invalid YAML is reported, not raised
-            problems.append(f"{rel}: invalid YAML: {exc}")
-            continue
-        if not isinstance(data, dict):
-            problems.append(f"{rel}: must be a YAML mapping")
-            continue
+        data = _parse_issue_form(_read(path))
         if path.name == "config.yml":
             continue
         name = data.get("name")
-        if not isinstance(name, str) or len(name.strip()) <= 3:
+        if not isinstance(name, str) or len(name) <= 3:
             problems.append(f"{rel}: name must be a string longer than 3 characters")
+        elif name in names:
+            problems.append(
+                f"{rel}: duplicate template name {name!r} (also in {names[name]})"
+            )
         else:
-            name = name.strip()
-            if name in names:
-                problems.append(
-                    f"{rel}: duplicate template name {name!r} (also in {names[name]})"
-                )
-            else:
-                names[name] = rel
+            names[name] = rel
         description = data.get("description")
-        if not isinstance(description, str) or not description.strip():
+        if not isinstance(description, str) or not description:
             problems.append(f"{rel}: description is required")
-        body = data.get("body")
-        if not isinstance(body, list) or not body:
+        if data.get("body") is not True:
             problems.append(f"{rel}: body must be a non-empty list")
         labels = data.get("labels", [])
-        if isinstance(labels, str):
-            labels = [part.strip() for part in labels.split(",")]
-        if not isinstance(labels, list):
-            problems.append(f"{rel}: labels must be a list or comma-delimited string")
-            continue
+        assert isinstance(labels, list)
         for label in labels:
-            if not isinstance(label, str):
-                problems.append(f"{rel}: labels must be strings")
-                continue
             if label not in declared:
                 problems.append(
                     f"{rel}: label {label!r} is not declared in {LABELS_BOOTSTRAP.as_posix()}"
