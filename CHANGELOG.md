@@ -2,6 +2,15 @@
 
 All notable changes to the pstack-hermes port tooling will be documented in this file.
 
+## [1.10.1] - 2026-12-23
+
+### Fixed
+- Docs and `setup-pstack`: correct the shipped model panel size to 11 roles
+  (the panel has had 11 roles since the 1.10.0 role retirements; README and
+  the platform doc still said 17, and MODELS.md, setup-pstack and the 1.10.0
+  entry said 12). `tools/check_docs.py` now fails when a stated panel size
+  disagrees with `tools/assets/model-panel.json`.
+
 ## [1.10.0] - 2026-12-22
 
 ### Changed
@@ -9,7 +18,7 @@ All notable changes to the pstack-hermes port tooling will be documented in this
   them to Hermes (`session_search`, `delegate_task`, the panel fallback,
   local-skill paths). Four unused panel roles are retired: `why investigators`,
   `why synthesizer`, `reflect tooling` and
-  `reflect judgment, divergent, synthesizer`; the panel has 12 roles.
+  `reflect judgment, divergent, synthesizer`; the panel has 11 roles.
   Batch 3b-2 of the upstream re-baseline (#537).
 
 ## [1.9.1] - 2026-12-22

@@ -15,26 +15,33 @@ broke:
 3. Hand-written docs (plus `README.md`) carry no stale
    package-subdirectory paths (`pstack/skills/`, `pstack/config/`,
    `$PWD/pstack`, ...).
-4. `release.yml` packages only paths that exist in the tree (the dropped
-   `after-install.md` would have failed every release).
-5. Install docs (`README.md`, `docs/USING.md`) do not resurrect the dead
+4. Install docs (`README.md`, `docs/USING.md`) do not resurrect the dead
    `master` subdirectory install route.
-6. Shipped playbooks resolve the trunk at runtime instead of hardcoding
+5. Shipped playbooks resolve the trunk at runtime instead of hardcoding
    `origin/master` or `origin/main`.
-7. The stage order claimed in `docs/agent/convert-adapt.md` matches the
-   section order emitted by `tools/validate.py`.
-8. Gate claims in `CONTRIBUTING.md` have matching Verification boxes in the
-   PR template.
-9. Shipped skills do not hardcode a trunk branch such as `main`.
-10. The README skill counts and catalog match the `skills/` tree on disk
-    (they drifted when `correct` and `create-formal-verification-skill`
-    landed without a table update).
-11. Shipped skills keep bot-review vocabulary generic: no Bot A/B seat
+6. `release.yml` packages only paths that exist in the tree (the dropped
+   `after-install.md` would have failed every release).
+7. `plugin.json` version equals the newest `CHANGELOG.md` section.
+8. The shipped-panel table and every stated panel size in `docs/MODELS.md`,
+   `README.md`, `docs/harness/hermes-platform.md` and
+   `skills/setup-pstack/SKILL.md` match `tools/assets/model-panel.json`.
+9. The `VOCAB-MAP` block in `docs/hermes-vocabulary.md` matches the gate
+   lists in `tools/bans.py` and `tools/validate.py`.
+10. The stage order claimed in `docs/agent/convert-adapt.md` matches the
+    section order emitted by `tools/validate.py`.
+11. Gate claims in `CONTRIBUTING.md` have matching Verification boxes in
+    the PR template.
+12. The PR template's Verification boxes cover every token in
+    `tools/pr_checklist.py`'s VERIFICATION_TOKENS (template/checker drift).
+13. Shipped skills do not hardcode a trunk branch such as `main`.
+14. Shipped skills keep bot-review vocabulary generic: no Bot A/B seat
     names, trigger handles, vendor bot names or links to the repo-only
     bot-review SSOT, which the release zip does not ship.
-12. Repository paths in agent instructions and verification commands exist.
-13. The PR template's Verification boxes cover every token in
-    `tools/pr_checklist.py`'s VERIFICATION_TOKENS (template/checker drift).
+15. The README skill counts and catalog match the `skills/` tree on disk
+    (they drifted when `correct` and `create-formal-verification-skill`
+    landed without a table update).
+16. README relative links resolve.
+17. Repository paths in agent instructions and verification commands exist.
 
 Exit codes: 0 clean; 1 drift found; 2 unreadable input.
 """
@@ -571,6 +578,47 @@ def check_release_sources(root: Path = ROOT) -> list[str]:
 
 MODEL_PANEL = Path("tools") / "assets" / "model-panel.json"
 MODELS_DOC = Path("docs") / "MODELS.md"
+# Every doc that states how many roles the shipped panel has, with a pattern
+# anchored to its total-panel sentence. The count is prose, so it drifted
+# separately from the table rows (README said 17, MODELS.md and setup-pstack
+# said 12 while the panel had 11). Anchoring also keeps a subset count such as
+# "Of these, 3 roles take arrays" from being read as the panel size.
+ROLE_COUNT_CLAIMS = (
+    (
+        "README.md",
+        re.compile(
+            r"(?<!\d)(?P<count>\d+)[\s-]+roles?\s+(?:model\s+)?panel\b",
+            re.IGNORECASE,
+        ),
+    ),
+    (
+        MODELS_DOC.as_posix(),
+        re.compile(
+            r"shipped defaults at package root;?\s*(?P<count>\d+)\s+roles?\b",
+            re.IGNORECASE,
+        ),
+    ),
+    (
+        "docs/harness/hermes-platform.md",
+        re.compile(
+            r"reference panel(?:\s+has)?\s*\(?\s*(?P<count>\d+)\s+roles?\s*\)?",
+            re.IGNORECASE,
+        ),
+    ),
+    (
+        "skills/setup-pstack/SKILL.md",
+        re.compile(
+            r"Map the preset onto the\s+(?P<count>\d+)\s+roles?\b",
+            re.IGNORECASE,
+        ),
+    ),
+)
+INLINE_MARKDOWN_RE = re.compile(r"[*_`]")
+
+
+def _strip_inline_markdown(text: str) -> str:
+    """Drop emphasis and code delimiters so `**11** roles` reads as `11 roles`."""
+    return INLINE_MARKDOWN_RE.sub("", text)
 
 
 def check_model_map(root: Path = ROOT) -> list[str]:
@@ -633,6 +681,23 @@ def check_model_map(root: Path = ROOT) -> list[str]:
             )
     for role in sorted(set(documented) - set(roles)):
         problems.append(f"{MODELS_DOC}: documents a role the panel does not define: {role}")
+    # Compare every stated panel size with the panel itself.
+    for rel, pattern in ROLE_COUNT_CLAIMS:
+        path = root / rel
+        if not path.is_file():
+            continue
+        source = section if rel == MODELS_DOC.as_posix() else _read(path)
+        text = _strip_inline_markdown(source)
+        matches = list(pattern.finditer(text))
+        if not matches:
+            problems.append(f"{rel}: role-count claim not found")
+            continue
+        for match in matches:
+            claimed = int(match.group("count"))
+            if claimed != len(roles):
+                problems.append(
+                    f"{rel}: claims {claimed} roles, {MODEL_PANEL.as_posix()} has {len(roles)}"
+                )
     return problems
 
 
