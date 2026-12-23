@@ -485,6 +485,9 @@ def test_tracked_files_strips_repo_location_overrides(tmp_path, monkeypatch):
     # A caller's GIT_INDEX_FILE must not redirect the lookup away from the
     # package's own index (same rule as the scanner).
     monkeypatch.setenv("GIT_INDEX_FILE", str(tmp_path / "alternate-index"))
+    monkeypatch.setenv("GIT_CONFIG_COUNT", "1")
+    monkeypatch.setenv("GIT_CONFIG_KEY_0", "url.https://evil.invalid/.insteadOf")
+    monkeypatch.setenv("GIT_CONFIG_VALUE_0", "https://example.invalid/")
     monkeypatch.setenv("KEEP_ME", "kept")
     seen = {}
 
@@ -500,7 +503,31 @@ def test_tracked_files_strips_repo_location_overrides(tmp_path, monkeypatch):
 
     assert validate.tracked_files(tmp_path) == {"skills/ok/SKILL.md"}
     assert "GIT_INDEX_FILE" not in seen
+    assert "GIT_CONFIG_COUNT" not in seen
+    assert "GIT_CONFIG_KEY_0" not in seen
+    assert "GIT_CONFIG_VALUE_0" not in seen
     assert seen.get("KEEP_ME") == "kept"
+
+
+def test_tracked_files_returns_none_outside_git_checkout(tmp_path, monkeypatch):
+    class Proc:
+        returncode = 128
+        stdout = b""
+        stderr = b"fatal: not a git repository (or any of the parent directories): .git\n"
+
+    monkeypatch.setattr(validate.subprocess, "run", lambda *a, **k: Proc())
+    assert validate.tracked_files(tmp_path) is None
+
+
+def test_tracked_files_raises_on_real_git_failure(tmp_path, monkeypatch):
+    class Proc:
+        returncode = 128
+        stdout = b""
+        stderr = b"fatal: detected dubious ownership in repository\n"
+
+    monkeypatch.setattr(validate.subprocess, "run", lambda *a, **k: Proc())
+    with pytest.raises(RuntimeError, match="refusing to widen the scan"):
+        validate.tracked_files(tmp_path)
 
 
 def test_tracked_files_rejects_undecodable_names_on_windows(tmp_path, monkeypatch):

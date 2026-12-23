@@ -161,15 +161,11 @@ type Probe = "match" | "mismatch" | "unknown";
 function probeInstaller(pid: number): Probe {
   try {
     if (process.platform === "win32") {
-      const result = Bun.spawnSync(
-        ["tasklist", "/FI", `PID eq ${pid}`, "/FO", "CSV", "/NH"],
-        { timeout: 10_000 }
-      );
-      if (result.exitCode !== 0) return "unknown";
-      const output = result.stdout.toString().trim();
-      if (!output || output.startsWith("INFO:")) return "mismatch"; // no such process
-      const image = output.match(/^"([^"]+)"/)?.[1] ?? "";
-      return image.toLowerCase().startsWith("bun") ? "match" : "mismatch";
+      // tasklist reports only the image name on this path, not the command
+      // line, so it cannot prove the recorded pid is still the installer.
+      // After PID reuse an image-name match could signal an unrelated Bun
+      // process; defer instead ("unknown" is never permission to kill).
+      return "unknown";
     }
     const result = Bun.spawnSync(["ps", "-p", String(pid), "-o", "command="], {
       timeout: 10_000,

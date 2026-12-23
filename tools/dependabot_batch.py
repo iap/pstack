@@ -42,7 +42,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-from bans import _GIT_ENV_OVERRIDES  # noqa: E402
+from bans import is_git_env_override  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -281,14 +281,16 @@ Superseded updates:
 def _subprocess_env() -> dict[str, str]:
     """Bind `gh` to github.com, matching the only origin URL this tool accepts.
 
-    Inherited repo-local Git overrides (bans._GIT_ENV_OVERRIDES) are
-    cleared so `--root` cannot be overridden by the caller's environment.
+    Inherited repo-local Git overrides, including command-scoped config
+    (bans.is_git_env_override), are cleared so `--root` cannot be overridden
+    by the caller's environment.
     Terminal/color forcing vars are stripped and NO_COLOR set so captured
     `gh` JSON stays parseable; the pager is disabled for the same reason.
     """
-    env = {**os.environ, "GH_HOST": "github.com"}
-    for var in _GIT_ENV_OVERRIDES:
-        env.pop(var, None)
+    env = {
+        k: v for k, v in os.environ.items() if not is_git_env_override(k)
+    }
+    env["GH_HOST"] = "github.com"
     for var in ("GH_FORCE_TTY", "CLICOLOR_FORCE", "FORCE_COLOR", "CLICOLOR", "GH_ACCESSIBLE_COLORS"):
         env.pop(var, None)
     env["NO_COLOR"] = "1"

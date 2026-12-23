@@ -43,6 +43,7 @@ sys.path.insert(0, str(SCRIPT_DIR))
 from bans import (  # noqa: E402
     find_violations,
     is_generated_dependency_path,
+    is_git_env_override,
     is_ignored_name,
     is_package_path,
     iter_text_files,
@@ -179,7 +180,7 @@ def tracked_files(root: Path) -> set[str] | None:
     Repo-location overrides (GIT_INDEX_FILE and friends) are stripped so the
     lookup always reads the package's own index, matching bans.py.
     """
-    env = {k: v for k, v in os.environ.items() if k not in GIT_ENV_OVERRIDES}
+    env = {k: v for k, v in os.environ.items() if not is_git_env_override(k)}
     try:
         proc = subprocess.run(
             ["git", "-C", str(root), "ls-files", "-z"],
@@ -187,10 +188,22 @@ def tracked_files(root: Path) -> set[str] | None:
             timeout=30,
             env=env,
         )
-    except (OSError, subprocess.SubprocessError):
-        return None
+    except (OSError, subprocess.SubprocessError) as exc:
+        raise RuntimeError(
+            f"tracked-file lookup unavailable ({exc}); refusing to widen the scan"
+        ) from exc
     if proc.returncode != 0:
-        return None
+        stderr_text = proc.stderr.decode("utf-8", "replace")
+        if any(
+            line.startswith("fatal: not a git repository")
+            for line in stderr_text.splitlines()
+        ):
+            return None
+        detail = stderr_text.strip().splitlines()
+        first = detail[0] if detail else "git ls-files failed"
+        raise RuntimeError(
+            f"tracked-file lookup unavailable ({first}); refusing to widen the scan"
+        )
     try:
         if sys.platform == "win32":
             parts = [part.decode("utf-8") for part in proc.stdout.split(b"\0") if part]
