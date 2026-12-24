@@ -24,9 +24,9 @@ permissions:
   contents: read
 
 env:
-  # hermes-agent tag v0.22.6 (annotated tag -> commit). Bump deliberately, and
+  # hermes-agent tag v1.1.0 (annotated tag -> commit). Bump deliberately, and
   # treat a bump like an upstream re-pin: the loader contract is what this pins.
-  HERMES_PIN: f0d94882e89ab8d4098b5bb2f166adfb9ee0a0ab
+  HERMES_PIN: 064c0c9df2d1df27a813b5978bcd11fd757dcb2d
 
 concurrency:
   group: validate-gold-${{ github.ref }}-${{ github.event_name == 'pull_request' && github.head_ref || github.run_id }}

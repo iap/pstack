@@ -56,7 +56,7 @@ evidence.
   pass a raw panel slug as a route argument without verifying the selected
   backend's task schema.
 - On the default backend (verified on Hermes 0.23.2 by source audit and a
-  live probe, and at the pinned v0.22.6 by source audit), children route on
+  live probe, and at v0.22.6 by source audit), children route on
   the profile's `delegation.model` / `delegation.provider` (global, in
   `config.yaml`); when the route supplies no model - even behind a custom
   endpoint - the child inherits the parent model ID, so set
