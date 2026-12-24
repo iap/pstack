@@ -6,9 +6,9 @@
     "test": "node --disable-warning=ExperimentalWarning --test test/*.test.ts"
   },
   "devDependencies": {
-    "fast-check": "4.11.0",
+    "fast-check": "4.11.1",
     "pele": "1.13.0",
     "mermaid": "12.4.1",
-    "jsdom": "31.1.0"
+    "jsdom": "31.3.0"
   }
 }
