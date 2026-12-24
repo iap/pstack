@@ -42,6 +42,8 @@ The scripts some skills instruct the agent to run need extra tools:
 | `bash` | `skills/show-me-your-work/scripts/log.sh`, `skills/poteto-mode/scripts/worktree-audit.sh` | standard on macOS/Linux |
 | `git` | branch, worktree and merge operations in the workflow skills | any modern git |
 | `gh` | PR create/edit/view/watch/merge in the workflow skills | GitHub CLI |
+| `jq` | PR state lookup in `skills/poteto-mode/scripts/worktree-audit.sh` | JSON parsing; required for the PR column |
+| `rg` (ripgrep) | transcript recency scan in `skills/poteto-mode/scripts/worktree-audit.sh` | literal path matching (`rg -F`) |
 
 Developing this repository additionally needs Python >= 3.11 and `uv`; the dev
 dependencies (pytest, ruff, pyyaml, actionlint-py, shellcheck-py) are locked in
