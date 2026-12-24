@@ -1,12 +1,13 @@
 #!/usr/bin/env python3
 """Maintainer-run batch for Dependabot PRs under the no-waiver policy.
 
-Dependabot PRs cannot satisfy this repository's merge gate: their
-``pull_request`` runs startup-fail under the Actions policy (issue #271) and
-CodeRabbit has no review seat for bot-authored PRs, so its check stays
-``skipping``. The documented remedy (docs/agent/bot-reviews.md) is to land the
-identical bumps in an ordinary human-authored PR and close the bot PRs as
-superseded. This tool automates that remedy on the maintainer's machine.
+Dependabot PRs can fail to satisfy this repository's merge gate: their
+``pull_request`` runs startup-fail when the repository Actions actor policy
+does not allow ``dependabot[bot]``, and CodeRabbit has no review seat for
+bot-authored PRs, so its check stays ``skipping``. The documented remedy
+(docs/agent/bot-reviews.md) is to land the identical bumps in an ordinary
+human-authored PR and close the bot PRs as superseded. This tool automates
+that remedy on the maintainer's machine.
 
 It is deliberately not a GitHub Actions workflow: a PR opened with
 ``GITHUB_TOKEN`` is authored by ``github-actions[bot]``, which CodeRabbit skips
@@ -250,11 +251,11 @@ def batch_body(
 
 ## What and why
 Weekly Dependabot batch: lands {len(prs)} grouped update(s) in one human-authored PR so the full
-CI + bot-review gate runs. Dependabot PRs startup-fail under the Actions policy (#271) and
-CodeRabbit has no bot seat, so they are superseded here.
+CI + bot-review gate runs. Dependabot PRs have no CodeRabbit bot seat, and their runs are blocked
+when the repository Actions actor policy excludes dependabot[bot]; they are superseded here.
 
 ## Tracking
-Supersedes {numbers}. Refs #271.
+Supersedes {numbers}.
 
 ## Affected surface
 - [{'x' if tooling_touched else ' '}] tooling (`tools/`, CI, docs, scripts)

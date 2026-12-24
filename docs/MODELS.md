@@ -115,8 +115,8 @@ Budgets are `large` (xhigh), `medium` (high), and `small` (medium), matching
 upstream. The retired `unlimited` label reads as `large` and is rewritten on
 save: no role runs above xhigh. An unsuffixed ID (no effort token) cannot be
 lowered by rewriting - it is kept and shown as budget-unenforced. Per-task
-routing verified on Hermes 0.23.2 (source audit + live probe) and at the
-pinned v0.22.6 (source audit): the stock `delegate_task` schema has no
+routing verified on Hermes 0.23.2 (source audit + live probe) and at
+v0.22.6 (source audit): the stock `delegate_task` schema has no
 per-task `model` field, and the only bundled delegation backend (`default`)
 routes every child from the `delegation` config section - a live probe
 requesting `subq-savant-latest` per task still ran the child on the

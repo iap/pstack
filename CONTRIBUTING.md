@@ -105,11 +105,13 @@ one has already caught (or would have caught) a real defect here.
 - **Every action is pinned to a full commit SHA** with a trailing `# vN`
   comment. `dependabot.yml` keeps them current: the weekly `github-actions`
   group PR updates both the SHA and the comment. Review SHA bumps like any
-  dependency change - but Dependabot PRs may not trigger workflows at all
-  (issue #271), so run the gates locally when they do not. Local results
-  supplement, never replace, the required hosted checks: if they cannot be
-  restored on the bot PR, land the bumps through the human-authored batch
-  procedure (step 7 under Pull requests). The root entry does
+  dependency change - but Dependabot PRs run as `dependabot[bot]`, which only
+  triggers workflows while the repository Actions actor policy allows it
+  (Settings -> Actions -> Policies; Bot id 49699333). A startup failure
+  reading "Actor is not allowed to trigger Actions workflows" means that
+  policy excludes the bot: restore the actor permission or land the bumps
+  through the human-authored batch procedure (step 7 under Pull requests).
+  Local results supplement, never replace, the required hosted checks. The root entry does
   **not** cover `.github/actions/*/action.yml`, so each composite action with
   its own `uses:` needs a directory-scoped entry there.
 - **The repository Actions allowlist is narrow, but not closed.** Settings ->
