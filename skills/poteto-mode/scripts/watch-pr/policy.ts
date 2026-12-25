@@ -1,7 +1,13 @@
 import { WatcherQueryError, resolveChecks } from "./github.ts";
 import { latestRun } from "./checks-order.ts";
 import type * as T from "./types.ts";
-import { nonEmpty } from "./types.ts";
+import {
+  CODERABBIT_APP_SLUG,
+  GREPTILE_APP_SLUG,
+  coderabbitAppBucket,
+  isCoderabbitIdentity,
+  nonEmpty,
+} from "./types.ts";
 export function assessGitHubMerge(args: {
   readonly mergeStateStatus: T.MergeStateStatus;
   readonly headRollupState: T.RollupState;
@@ -58,30 +64,23 @@ const AUTOMATION_TOKENS = [
 ] as const;
 const isReviewBotCheck = (check: T.Check): boolean =>
   AUTOMATION_TOKENS.some((token) => check.name.toLowerCase().includes(token));
-// GitHub's app slug for Greptile, parity with GREPTILE_APP in
-// tools/pr_merge_gate.py: a matching check name alone is not provenance.
-export const GREPTILE_APP_SLUG = "greptile-apps";
+// GREPTILE_APP_SLUG lives in types.ts (shared with github.ts; policy.ts
+// already imports from github.ts, so the reverse would be circular).
 // A Greptile pass clears a skipped run only with verified provenance. The
 // `gh pr checks` fast path carries no app field, so absent data never clears
 // (fail-safe: the watcher blocks instead of reporting READY on a lookalike).
 const clearsGreptileSkip = (check: T.Check): boolean =>
   !check.name.toLowerCase().includes("greptile") ||
   check.appSlug === GREPTILE_APP_SLUG;
-// GitHub's app slug for CodeRabbit, parity with CODERABBIT_APP in
-// tools/pr_merge_gate.py. A matching check name alone is not provenance.
-export const CODERABBIT_APP_SLUG = "coderabbitai";
+// The slugs, isCoderabbitIdentity and coderabbitAppBucket live in types.ts
+// (shared with github.ts; policy.ts already imports from github.ts).
 // Keep in sync with CODERABBIT_NOOP_RE in tools/pr_merge_gate.py: a
 // SUCCESS summary saying one of these reviewed nothing is a no-op.
 export const CODERABBIT_NOOP_RE =
   /\breview (?:was )?skipped\b|\breview failed\b|\bpublication error\b|\bsummary could not be published\b|no (?:reviewable )?files|rate.?limit/i;
 const isExactCoderabbit = (check: T.Check): boolean =>
   check.name.trim().toLowerCase() === "coderabbit";
-// CodeRabbit identity: the name claims it, or the app provenance proves
-// it. A lookalike name (CodeRabbitAI, coderabbit-fake) from the wrong
-// app is still claiming the identity - and is a forgery.
-const isCoderabbitIdentity = (check: T.Check): boolean =>
-  check.name.toLowerCase().includes("coderabbit") ||
-  check.appSlug === CODERABBIT_APP_SLUG;
+// isCoderabbitIdentity is imported from types.ts (shared with github.ts).
 // Identity + a present app slug that is not CodeRabbit's: forged, so a
 // forged pass counts as skipped and can never use the optional
 // exemption. Absent appSlug (the fast path carries no app field, and no
@@ -91,15 +90,7 @@ const isCoderabbitForgery = (check: T.Check): boolean =>
   isCoderabbitIdentity(check) &&
   check.appSlug !== undefined &&
   check.appSlug !== CODERABBIT_APP_SLUG;
-// App bucket for identity grouping: verified coderabbitai, a forgery's
-// present-but-wrong slug, or no slug at all.
-type CoderabbitAppBucket = "verified" | "present-other" | "absent";
-const coderabbitAppBucket = (check: T.Check): CoderabbitAppBucket =>
-  check.appSlug === CODERABBIT_APP_SLUG
-    ? "verified"
-    : check.appSlug === undefined
-      ? "absent"
-      : "present-other";
+// coderabbitAppBucket is imported from types.ts (shared with github.ts).
 // Augmentation was attempted (GraphQL read succeeded, empty included)
 // yet provenance is not coderabbitai - unmatched GraphQL nodes and
 // app-less legacy StatusContexts are all unverified here. A thrown

@@ -96,6 +96,28 @@ export type Check =
     });
 export type FailedCheck = Extract<Check, { readonly kind: "failed" }>;
 export type PendingCheck = Extract<Check, { readonly kind: "pending" }>;
+
+// GitHub app slugs for the review bots, parity with GREPTILE_APP /
+// CODERABBIT_APP in tools/pr_merge_gate.py. A matching check name alone is
+// not provenance. Kept here (not policy.ts or github.ts) because both of
+// those modules use them and policy.ts already imports from github.ts.
+export const GREPTILE_APP_SLUG = "greptile-apps";
+export const CODERABBIT_APP_SLUG = "coderabbitai";
+
+// CodeRabbit identity: the name claims it, or the app provenance proves it.
+export const isCoderabbitIdentity = (check: Check): boolean =>
+  check.name.toLowerCase().includes("coderabbit") ||
+  check.appSlug === CODERABBIT_APP_SLUG;
+
+// App bucket for identity grouping: verified coderabbitai, a forgery's
+// present-but-wrong slug, or no slug at all.
+export type CoderabbitAppBucket = "verified" | "present-other" | "absent";
+export const coderabbitAppBucket = (check: Check): CoderabbitAppBucket =>
+  check.appSlug === CODERABBIT_APP_SLUG
+    ? "verified"
+    : check.appSlug === undefined
+      ? "absent"
+      : "present-other";;
 export interface CheckRead {
   readonly source: "gh-pr-checks" | "graphql-rollup";
   readonly checks: NonEmpty<Check>;
