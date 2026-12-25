@@ -20,7 +20,7 @@ import pr_checklist  # noqa: E402
 
 OID_267 = "a" * 40
 OID_269 = "b" * 40
-REPO = "iap/pstack-hermes"
+REPO = "iap/pstack"
 ORIGINAL = "dependabot/uv/master/uv-minor-patch-def"
 
 RAW = [
@@ -204,7 +204,7 @@ def test_parse_prs_keeps_only_genuine_origin_dependabot_prs():
 
 
 def test_parse_prs_repo_match_is_case_insensitive():
-    out = dependabot_batch.parse_prs(json.dumps(RAW), "IAP/PStack-Hermes")
+    out = dependabot_batch.parse_prs(json.dumps(RAW), "IAP/PStack")
     assert [pr["number"] for pr in out] == [267, 269]
 
 

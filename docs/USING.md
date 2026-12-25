@@ -119,12 +119,12 @@ Pick by what you want to change — one of three durable routes:
 <!-- coderabbit-ai-generated-section:v1:f7796bf073b3cb892a03dc1f85eddabec8170321dfd83d08586e78647488dcb1 -->
 | Tweak a line or two (temporary) | Edit installed `SKILL.md` in place, restart gateway | Back up edits outside the plugin first. Git updates re-apply local edits (conflicts stay in `git stash`); reinstalls replace shipped skills, so in-place edits are not durable. |
 <!-- /coderabbit-ai-generated:v1 -->
-| Own several changed skills, versioned | **Fork** this repo, install from your fork | `hermes plugins install <you>/pstack-hermes --enable --yes-deps`. Root layout: the package lives at the repository root (not a `pstack/` subdirectory). |
+| Own several changed skills, versioned | **Fork** this repo, install from your fork | `hermes plugins install <you>/pstack --enable --yes-deps`. Root layout: the package lives at the repository root (not a `pstack/` subdirectory). |
 | New skills beside stock pstack | **Skill tap** or local `~/.hermes/skills/` | `hermes skills tap add <you>/skills-repo`, then install; or `skill_manage` / `/learn` into **local** skills / your tap. Stock pstack stays stock. |
 
 Structural changes that must survive plugin updates (new adaptations,
 model-panel defaults, exclusions) belong in a fork of the development repo
-(`pstack-hermes`) — see its CONTRIBUTING.md. Broadly useful fixes are
+(`pstack`) — see its CONTRIBUTING.md. Broadly useful fixes are
 welcome as PRs there.
 
 > [!WARNING]

@@ -218,8 +218,8 @@ the plugin is the source of truth.
   it still does (scanner, loader, manifest, scheduler, gateway, CLI handling
   of valid plugin input), it belongs upstream (`NousResearch/hermes-agent`)
   even though it surfaced only while this plugin was installed. If it does
-  not, file it here (`iap/pstack-hermes`).
+  not, file it here (`iap/pstack`).
 - If a diagnosis identifies a pstack-side defect (banned construct, missing
-  skill, panel mismatch), file it here (`iap/pstack-hermes`) — not upstream.
+  skill, panel mismatch), file it here (`iap/pstack`) — not upstream.
   Hermes host defects that reproduce with pstack disabled belong to
   `NousResearch/hermes-agent`.

@@ -2,6 +2,15 @@
 
 All notable changes to the pstack-hermes port tooling will be documented in this file.
 
+## [1.12.2] - 2026-12-25
+
+### Changed
+- Repository renamed from `iap/pstack-hermes` to `iap/pstack`, superseding
+  the #100 no-rename rule (`AGENTS.md`, `docs/standalone-decisions.md`).
+  `plugin.json` homepage/repository, install identifiers in README, skills
+  and docs, and tooling defaults now use `iap/pstack`; GitHub redirects the
+  old name and it stays vacant. Python package name remains `pstack-hermes`.
+
 ## [1.12.1] - 2026-12-23
 
 ### Fixed

@@ -291,7 +291,7 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     )
     ap.add_argument("--hermes", default="hermes", help="hermes executable (default: hermes)")
     ap.add_argument(
-        "--identifier", default="iap/pstack-hermes", help="install target: owner/repo or Git URL"
+        "--identifier", default="iap/pstack", help="install target: owner/repo or Git URL"
     )
     ap.add_argument("--ref", default="", help="pin every install to one 40-character commit SHA")
     ap.add_argument(

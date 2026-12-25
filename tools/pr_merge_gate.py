@@ -27,7 +27,7 @@ counted when GitHub reports the check run's app as ``coderabbitai``.
 Usage::
 
     python tools/pr_merge_gate.py 203
-    python tools/pr_merge_gate.py 203 --repo iap/pstack-hermes
+    python tools/pr_merge_gate.py 203 --repo iap/pstack
     python tools/pr_merge_gate.py 203 --json check-runs.json --body-file body.md
     python tools/pr_merge_gate.py 203 --json check-runs.json --body-file body.md --allow-incomplete
     python tools/pr_merge_gate.py 203 --preview
@@ -1628,7 +1628,7 @@ def main(argv: list[str] | None = None) -> int:
         description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
     )
     ap.add_argument("pr", type=int, help="pull request number")
-    ap.add_argument("--repo", default="iap/pstack-hermes", help="owner/name (default: this project)")
+    ap.add_argument("--repo", default="iap/pstack", help="owner/name (default: this project)")
     ap.add_argument("--json", dest="runs_file", default="", help="read check runs from a file")
     ap.add_argument(
         "--check-runs-line",

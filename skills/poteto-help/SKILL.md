@@ -10,7 +10,7 @@ Answer the user's question about pstack, hand them a prompt they can send, and l
 
 A message that asks for work, such as "use pstack to fix this bug", is not a help question. Read [`poteto-mode`](../poteto-mode/SKILL.md), do the work under it, and mention once that keeping it loaded keeps its style on.
 
-This file maps questions to the skills and guide pages that hold the answers. Those files own the details. Read the file you route to before you quote it, and trust it when it disagrees with this map. The links here point into the installed plugin, which the user may not be able to open, so give the user the file's public copy: `https://github.com/iap/pstack-hermes/blob/master/` followed by its path.
+This file maps questions to the skills and guide pages that hold the answers. Those files own the details. Read the file you route to before you quote it, and trust it when it disagrees with this map. The links here point into the installed plugin, which the user may not be able to open, so give the user the file's public copy: `https://github.com/iap/pstack/blob/master/` followed by its path.
 
 Skills are named as `/name` for brevity. On a default plugin install they load by registered id with `skill_view`: `pstack:<skill-name>` (older releases: `agent-plugin-pstack-<digest>:<skill-name>`). The `/name` slash form works only when this package's `skills` directory is in `skills.external_dirs`.
 

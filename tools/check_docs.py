@@ -121,7 +121,7 @@ GIT_COMMAND_TRUNK_RE = re.compile(
     r"|\bgit[ \t]+pull[ \t]+(?:[^\s`]+[ \t]+)?(?<![\w/$/-])(?:master|main)\b"
     r"|\bgit[ \t]+show[ \t]+[^`\n;&|:]*(?<![\w/$/-])(?:master|main)(?::|\b)"
 )
-LEGACY_REPO = "iap/pstack-hermes"
+LEGACY_REPO = "iap/pstack"
 LEGACY_PREFIX_TERMINATORS = " \t\r\n/`'\"(=:"
 LEGACY_TOKEN_BOUNDARIES = " \t\r\n`'\"(=<>[]{};,!#|*_~"
 LEGACY_NAME_CONTINUATIONS = frozenset(

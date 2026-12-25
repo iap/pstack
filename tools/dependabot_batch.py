@@ -1563,7 +1563,7 @@ def main(argv: list[str] | None = None) -> int:
     except (ValueError, OSError):
         pass  # not main thread / unsupported: Ctrl-C then has default behavior
     common = argparse.ArgumentParser(add_help=False)
-    common.add_argument("--repo", default="iap/pstack-hermes", help="owner/name")
+    common.add_argument("--repo", default="iap/pstack", help="owner/name")
     common.add_argument("--root", type=Path, default=ROOT, help="repository root")
 
     ap = argparse.ArgumentParser(

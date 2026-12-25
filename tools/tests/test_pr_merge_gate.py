@@ -184,9 +184,9 @@ def test_coderabbit_premerge_success_does_not_clear_review_failure():
 
 
 def test_check_runs_query_requests_full_history():
-    url = gate._check_runs_url("iap/pstack-hermes", "a" * 40)
+    url = gate._check_runs_url("iap/pstack", "a" * 40)
     assert "filter=all" in url
-    assert url.startswith("repos/iap/pstack-hermes/commits/")
+    assert url.startswith("repos/iap/pstack/commits/")
 
 
 def test_pr_association_distinguishes_mismatch_from_unknown():
@@ -277,14 +277,14 @@ def test_foreign_reviewed_head_link_is_non_certifying():
         "<h3>Code Review by Qodo</h3>\n"
         f'Review updated until commit <a href="https://github.com/other/repo/commit/{a}">{a[:7]}</a>\n'
     )
-    assert gate._reviewed_head_of(body, "iap/pstack-hermes") is None
+    assert gate._reviewed_head_of(body, "iap/pstack") is None
     # The fallback never promotes an earlier local mention over a foreign footer.
     fallback = (
         "<h3>Code Review by Qodo</h3>\n"
-        f"mention https://github.com/iap/pstack-hermes/commit/{a}\n"
+        f"mention https://github.com/iap/pstack/commit/{a}\n"
         f"footer https://github.com/other/repo/commit/{b}\n"
     )
-    assert gate._reviewed_head_of(fallback, "iap/pstack-hermes") is None
+    assert gate._reviewed_head_of(fallback, "iap/pstack") is None
 
 
 def test_bot_section_takes_the_last_complete_heading():
@@ -550,11 +550,11 @@ def test_qodo_commit_link_is_repo_scoped():
         "id": 1, "user": {"login": "qodo-code-review[bot]"}, "created_at": "2026-01-01",
         "body": "<h3>Code Review by Qodo</h3> https://github.com/other/repo/commit/" + head,
     }
-    assert gate._latest_qodo_commit([other], "iap/pstack-hermes") is None
+    assert gate._latest_qodo_commit([other], "iap/pstack") is None
     own = other | {
-        "body": "<h3>Code Review by Qodo</h3> https://github.com/iap/pstack-hermes/commit/" + head,
+        "body": "<h3>Code Review by Qodo</h3> https://github.com/iap/pstack/commit/" + head,
     }
-    assert gate._latest_qodo_commit([own], "iap/pstack-hermes") == head
+    assert gate._latest_qodo_commit([own], "iap/pstack") == head
 
 def test_late_completion_does_not_supersede_newer_started_run():
     old = CR_CLEAN | {
@@ -634,10 +634,10 @@ def test_ledger_head_reads_only_the_generated_block_of_first_marked_comment():
 
 
 def test_ledger_applies_only_to_same_repo_prs():
-    assert gate._ledger_applies("iap/pstack-hermes", "iap/pstack-hermes")
-    assert gate._ledger_applies("IAP/Pstack-Hermes", "iap/pstack-hermes")
-    assert not gate._ledger_applies("fork/pstack-hermes", "iap/pstack-hermes")
-    assert not gate._ledger_applies(None, "iap/pstack-hermes")
+    assert gate._ledger_applies("iap/pstack", "iap/pstack")
+    assert gate._ledger_applies("IAP/Pstack", "iap/pstack")
+    assert not gate._ledger_applies("fork/pstack", "iap/pstack")
+    assert not gate._ledger_applies(None, "iap/pstack")
 
 
 def test_offline_mode_fails_closed_unless_allowed(tmp_path, capsys):
@@ -881,7 +881,7 @@ def test_ledger_evaluator_accepts_matching_details_url(tmp_path):
     matched = _cr_run(
         "CodeRabbit",
         "success",
-        details_url="https://github.com/iap/pstack-hermes/pull/7/checks",
+        details_url="https://github.com/iap/pstack/pull/7/checks",
     )
     assert _eval_ledger(tmp_path, _page(matched), pr=7) == "pass"
 

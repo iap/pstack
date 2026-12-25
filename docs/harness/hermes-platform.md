@@ -98,7 +98,7 @@ evidence.
 
 ## Paths
 
-- **Plugin install**: `hermes plugins install iap/pstack-hermes --enable --yes-deps`
+- **Plugin install**: `hermes plugins install iap/pstack --enable --yes-deps`
   installs under `$HERMES_HOME/plugins/<name>` (default profile:
   `~/.hermes/plugins/pstack`). Updates replace the tree - never store user
   state inside it.
@@ -130,7 +130,7 @@ evidence.
 - **Profile targeting**: `default` configures the confirmed current profile
   (applies immediately); the sticky profile from bare `hermes profile` is
   never inferred to be the session's profile - confirm via `clarify`.
-- **Lean poteto profile** ([#326](https://github.com/iap/pstack-hermes/issues/326), shipped in #347):
+- **Lean poteto profile** ([#326](https://github.com/iap/pstack/issues/326), shipped in #347):
   `hermes profile create poteto --no-skills` skips nonessential bundled
   skills (essentials such as the host `hermes-agent` skill still seed) and
   leaves messaging channels behind. Credential mirroring is **on by

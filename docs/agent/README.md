@@ -17,5 +17,5 @@ Start with [AGENTS.md](../../AGENTS.md). Use the guides that apply to the task.
 
 Give each new procedure a focused guide and link it from both indexes.
 Track adaptation work in GitHub issues; the current upstream re-baseline
-is [#537](https://github.com/iap/pstack-hermes/issues/537) — see
+is [#537](https://github.com/iap/pstack/issues/537) — see
 [Adaptation](convert-adapt.md#adapt-upstream-content) for the procedure.

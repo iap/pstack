@@ -39,7 +39,7 @@ distribution of this package.
 
 ## This port: pstack-hermes
 
-- Repository: https://github.com/iap/pstack-hermes
+- Repository: https://github.com/iap/pstack
 - Package identity: pstack (plugin.json, agent-plugins-v1 manifest)
 - Hand-written tooling and docs in this repository (tools/,
   tools/assets/, docs/, AGENTS.md, CONTRIBUTING.md, SECURITY.md,
