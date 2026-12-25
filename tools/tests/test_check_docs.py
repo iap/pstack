@@ -297,6 +297,33 @@ def test_legacy_subdirectory_install_command_fails(tmp_path):
     assert any("subdirectory-install route" in item for item in problems)
 
 
+def test_former_name_subdirectory_install_command_fails(tmp_path):
+    _write(
+        tmp_path / "README.md",
+        "hermes plugins install iap/pstack-hermes/pstack --enable\n",
+    )
+    problems = check_docs.check_stale_install_route(tmp_path)
+    assert any("subdirectory-install route" in item for item in problems)
+
+
+def test_former_name_git_url_subdirectory_install_fails(tmp_path):
+    _write(
+        tmp_path / "README.md",
+        "hermes plugins install https://github.com/iap/pstack-hermes.git/pstack --enable\n",
+    )
+    problems = check_docs.check_stale_install_route(tmp_path)
+    assert any("subdirectory-install route" in item for item in problems)
+
+
+def test_former_and_current_root_installs_not_flagged(tmp_path):
+    _write(
+        tmp_path / "README.md",
+        "hermes plugins install iap/pstack-hermes --enable\n"
+        "hermes plugins install iap/pstack --enable\n",
+    )
+    assert check_docs.check_stale_install_route(tmp_path) == []
+
+
 def test_legacy_subdirectory_install_command_with_trailing_slash_fails(tmp_path):
     _write(
         tmp_path / "README.md",

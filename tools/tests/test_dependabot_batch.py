@@ -208,6 +208,11 @@ def test_parse_prs_repo_match_is_case_insensitive():
     assert [pr["number"] for pr in out] == [267, 269]
 
 
+def test_parse_prs_accepts_former_repo_name():
+    out = dependabot_batch.parse_prs(json.dumps(RAW), "iap/pstack-hermes")
+    assert [pr["number"] for pr in out] == [267, 269]
+
+
 def test_fetch_open_prs_parses_paginated_ndjson():
     ndjson = "\n".join(json.dumps(row) for row in RAW)
     runner = FakeRunner([("gh api --paginate", _proc(0, ndjson, ""))])
@@ -793,6 +798,20 @@ def test_origin_accepts_repeated_matching_urls():
                     f"git@github.com:{REPO}.git\n",
                     "",
                 ),
+            ),
+        ]
+    )
+    dependabot_batch._require_origin_repo(Path("."), REPO, runner)  # no raise
+
+
+def test_origin_accepts_former_repo_name_remote():
+    # Pre-rename clones keep origin=iap/pstack-hermes until migrated; the
+    # alias must satisfy _require_origin_repo against the iap/pstack default.
+    runner = FakeRunner(
+        [
+            (
+                "git remote get-url",
+                _proc(0, "https://github.com/iap/pstack-hermes.git\n", ""),
             ),
         ]
     )

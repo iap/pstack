@@ -51,6 +51,15 @@ ROOT = Path(__file__).resolve().parents[1]
 SUPERSEDES_RE = re.compile(r"<!--\s*supersedes:\s*([^>]*)-->")
 DEPENDABOT_PREFIX = "dependabot/"
 DEPENDABOT_AUTHORS = frozenset({"dependabot[bot]", "dependabot"})
+# Renamed 2026-12-25: clones whose origin still uses the former slug (quite
+# common until every clone runs `git remote set-url`) name the same repo.
+_REPO_NAME_ALIASES = frozenset({"iap/pstack", "iap/pstack-hermes"})
+
+
+def _same_repo(a: str, b: str) -> bool:
+    """Case-insensitive repo equality, aliasing the pre-rename slug."""
+    af, bf = a.casefold(), b.casefold()
+    return af == bf or (af in _REPO_NAME_ALIASES and bf in _REPO_NAME_ALIASES)
 POTETO_DIR = "skills/poteto-mode/scripts"
 # Custom ref recording the tip this tool last generated on a batch branch.
 OWNED_REF = "refs/dependabot-batch/"
@@ -145,7 +154,7 @@ def parse_prs(payload: str | list, base_repo: str = "") -> list[dict]:
         if base_repo:
             if str(pr.get("author") or "").casefold() not in DEPENDABOT_AUTHORS:
                 continue
-            if str(pr.get("headRepo") or "").casefold() != base_repo.casefold():
+            if not _same_repo(str(pr.get("headRepo") or ""), base_repo):
                 continue
         parts = head.split("/")
         out.append(
@@ -610,7 +619,7 @@ def _require_origin_repo(root: Path, repo: str, runner) -> None:
         # first URL would pass a multi-URL origin whose first URL matches
         # --repo while a later fetch/push URL points elsewhere.
         for repo_name in repos:
-            if repo_name.casefold() != expected:
+            if not _same_repo(repo_name, repo):
                 return repo_name
         return expected
 

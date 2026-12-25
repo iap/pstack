@@ -555,6 +555,10 @@ def test_qodo_commit_link_is_repo_scoped():
         "body": "<h3>Code Review by Qodo</h3> https://github.com/iap/pstack/commit/" + head,
     }
     assert gate._latest_qodo_commit([own], "iap/pstack") == head
+    former = other | {
+        "body": "<h3>Code Review by Qodo</h3> https://github.com/iap/pstack-hermes/commit/" + head,
+    }
+    assert gate._latest_qodo_commit([former], "iap/pstack") == head
 
 def test_late_completion_does_not_supersede_newer_started_run():
     old = CR_CLEAN | {
@@ -636,6 +640,7 @@ def test_ledger_head_reads_only_the_generated_block_of_first_marked_comment():
 def test_ledger_applies_only_to_same_repo_prs():
     assert gate._ledger_applies("iap/pstack", "iap/pstack")
     assert gate._ledger_applies("IAP/Pstack", "iap/pstack")
+    assert gate._ledger_applies("iap/pstack-hermes", "iap/pstack")
     assert not gate._ledger_applies("fork/pstack", "iap/pstack")
     assert not gate._ledger_applies(None, "iap/pstack")
 
