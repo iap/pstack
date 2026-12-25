@@ -508,21 +508,27 @@ def test_unreadable_transcript_timestamp_voids_recency(tmp_path):
         tmp_path,
         "stat",
         '#!/bin/bash\n'
-        'for a in "$@"; do case "$a" in *chatstore*) exit 1;; esac; done\n'
+        'for a in "$@"; do case "$a" in *chatstore*) touch "$STAT_MARKER"; exit 1;; esac; done\n'
         f'exec {real_stat} "$@"\n',
     )
+    # PR lookup must succeed so ONLY the timestamp failure can void recency.
+    _fake_bin(tmp_path, "gh", "#!/bin/bash\necho '[]'\n")
+    marker = tmp_path / "stat-called"
 
     result = subprocess.run(
         ["bash", str(AUDIT), str(repo), "--transcripts-dir", str(store)],
         capture_output=True,
         text=True,
         check=False,
-        env=_env_with_bin(bindir),
+        env=_env_with_bin(bindir, STAT_MARKER=str(marker)),
     )
 
     # A matched transcript whose mtime cannot be read must void recency:
     # never "safe" from an unverified scan (the failure used to die in a
-    # pipeline subshell).
+    # pipeline subshell). Assert the shim actually ran, the warning fired,
+    # and only then the review bucket.
+    assert marker.exists()
+    assert "transcript timestamp lookup failed" in result.stderr
     assert _row_for(result, wt)[-2] == "review"
 
 
@@ -561,3 +567,36 @@ def test_failed_transcript_search_cleans_temp_files(tmp_path):
 
     assert "rg scan failed" in result.stderr
     assert list(audittmp.iterdir()) == []
+
+
+def test_relative_transcripts_dir_resolves_from_caller_cwd(tmp_path):
+    repo, wt = _discoverable_tree(tmp_path, "master")
+    caller = tmp_path / "caller"
+    relstore = caller / "relstore"
+    relstore.mkdir(parents=True)
+    (relstore / "chat.jsonl").write_text(f"{wt}/\n", encoding="utf-8")
+
+    result = subprocess.run(
+        ["bash", str(AUDIT), str(repo), "--transcripts-dir", "relstore"],
+        capture_output=True,
+        text=True,
+        check=False,
+        cwd=str(caller),
+    )
+
+    # The relative store resolves against the caller's cwd (before the
+    # script cd's to the repo), so the chat is found.
+    assert result.returncode == 0, result.stderr
+    assert "rg scan failed" not in result.stderr
+    assert _row_for(result, wt)[6] != "-"
+
+
+def test_nonexistent_transcripts_dir_is_argument_error(tmp_path):
+    result = subprocess.run(
+        ["bash", str(AUDIT), "--transcripts-dir", str(tmp_path / "missing")],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert result.returncode == 2
+    assert "is not a directory" in result.stderr

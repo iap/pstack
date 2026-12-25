@@ -51,6 +51,13 @@ while [ $# -gt 0 ]; do
 			repo="$1"; shift ;;
 	esac
 done
+if [ -n "$transcripts" ]; then
+	case "$transcripts" in
+	/*) ;;
+	*) transcripts="$PWD/$transcripts" ;;
+	esac
+	[ -d "$transcripts" ] || { echo "error: --transcripts-dir is not a directory: $transcripts" >&2; exit 2; }
+fi
 [ -z "$repo" ] && repo=$(git rev-parse --show-toplevel 2>/dev/null || true)
 [ -z "$repo" ] && { echo "not in a git repo; pass a repo path" >&2; exit 1; }
 cd "$repo" || exit 1
@@ -234,7 +241,10 @@ $cache_key"
 		    best_ts=0
 		    while IFS= read -r tfile; do
 			mt=$(stat_mtime "$tfile")
-			if [ -z "$mt" ]; then recency_available=no; break; fi
+			if [ -z "$mt" ]; then
+				echo "warn: transcript timestamp lookup failed for $wt; recency unavailable" >&2
+				recency_available=no; break
+			fi
 			[ "$mt" -gt "$best_ts" ] && best_ts=$mt
 		    done < "$matches"
 		    if [ "$recency_available" = yes ] && [ "$best_ts" -gt 0 ]; then
