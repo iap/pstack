@@ -267,11 +267,11 @@ jobs:
             echo "## Verified package"
             echo "Source commit: $SOURCE_SHA"
             echo '```sh'
-            echo "hermes plugins install ${GITHUB_REPOSITORY} --ref $SOURCE_SHA --enable"
+            echo "hermes plugins install ${GITHUB_REPOSITORY} --ref $SOURCE_SHA --enable --yes-deps"
             echo '```'
             echo "To move an existing pinned install to this release:"
             echo '```sh'
-            echo "hermes plugins install ${GITHUB_REPOSITORY} --ref $SOURCE_SHA --force --enable"
+            echo "hermes plugins install ${GITHUB_REPOSITORY} --ref $SOURCE_SHA --force --enable --yes-deps"
             echo '```'
             echo "Unpinned installs: hermes plugins update pstack"
             echo "Verify the ZIP with: sha256sum --check SHA256SUMS"

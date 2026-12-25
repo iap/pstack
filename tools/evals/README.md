@@ -19,10 +19,20 @@ plugin install never carries a corpus of deliberately hostile strings.
 ## Run
 
 ```sh
-python3 tools/evals/install_smoke.py                # full lifecycle: install, remove, reinstall, update
-python3 tools/evals/install_smoke.py --timeout 1800 # per-step timeout (default 1800 s, must be > 0)
-python3 tools/evals/install_smoke.py --no-lifecycle # install + doctor only
-python3 tools/evals/install_smoke.py --ref <sha>    # pin every install (needed when the tree is not a git checkout)
-python3 tools/evals/install_smoke.py --validate tools/validate.py --keep
+uv run --frozen python tools/evals/install_smoke.py                # full lifecycle: install, remove, reinstall, update
+uv run --frozen python tools/evals/install_smoke.py --timeout 1800 # per-step timeout (default 1800 s, must be > 0)
+uv run --frozen python tools/evals/install_smoke.py --no-lifecycle # install + doctor only
+uv run --frozen python tools/evals/install_smoke.py --ref <sha>    # pin every install (needed when the tree is not a git checkout)
+uv run --frozen python tools/evals/install_smoke.py --validate tools/validate.py --keep
 uv run --frozen pytest -q tools/tests/test_install_smoke.py
 ```
+
+The default install target is `iap/pstack` (`--identifier` override). On
+Windows, point `TEMP`/`TMP` at a short directory first: the throwaway home
+lives under `%TEMP%`, and deep paths can exceed the Windows limit during
+admission sync, leaving the plugin installed but disabled (the smoke now
+fails on that state instead of passing silently). The `--validate` step is
+the one boundary exception: `validate.py` discovers its loader (and the
+`hermes` binary for its read-only doctor stage) under the caller's
+`HERMES_HOME`, the staged package copy it checks lives in a temp dir, and
+the install lifecycle steps themselves stay in the throwaway home.
