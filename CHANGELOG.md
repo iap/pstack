@@ -2,6 +2,24 @@
 
 All notable changes to the pstack-hermes port tooling will be documented in this file.
 
+## [1.12.4] - 2026-12-25
+
+### Fixed
+- `skills/poteto-mode/scripts/worktree-audit.sh`: never bucket a worktree
+  `safe` when PR state or transcript recency cannot be verified. `gh pr list`
+  and `jq` failures are reported instead of silently producing an empty PR
+  list (fail-open to `safe` closed); transcript paths are matched literally
+  (`rg -F`) so regex metacharacters in a worktree path no longer cause false
+  matches or misses; the Cursor transcript probe is optional
+  (`--transcripts-dir`) and reports recency-unavailable instead of silently
+  skipping, so on Hermes the recent-chat guard no longer evaluates to a
+  permanently-off no-op. Any missing verification input now lands the row in
+  `review` instead of `safe`. Bot-review follow-ups: `rg` exit 1 (no
+  matches) is a successful empty scan, transcript timestamp failures
+  propagate out of the scan instead of being lost in a subshell, `--help`
+  and argument errors are usage-clean, and the match temp file is removed
+  on every path.
+
 ## [1.12.3] - 2026-12-25
 
 ### Fixed

@@ -1,10 +1,12 @@
 #!/usr/bin/env bash
-# Read-only worktree prune audit. Classifies every git worktree by size, merge
+# Worktree prune audit. Classifies every git worktree by size, merge
 # state, uncommitted work, remote/PR state, and the most recent chat that
 # operated in it. Emits a table sorted by size with a suggested bucket. Never
-# deletes anything; deletion stays a human-gated step in the playbook.
+# deletes anything; deletion stays a human-gated step in the playbook. The
+# audit fetches shared remote-tracking refs (it is not read-only), so skip it
+# for foreign linked worktrees unless the user asks.
 #
-# Usage: worktree-audit.sh [repo-path]   (defaults to the current repo)
+# Usage: worktree-audit.sh [repo-path] [--transcripts-dir <dir>]
 set -u
 unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_OBJECT_DIRECTORY GIT_ALTERNATE_OBJECT_DIRECTORIES GIT_COMMON_DIR GIT_NAMESPACE GH_REPO
 # Command-scoped Git config can rewrite URLs (url.*.insteadOf) too.
@@ -30,7 +32,37 @@ else
 	date_epoch() { date -r "$1" '+%Y-%m-%d' 2>/dev/null; }
 fi
 
-repo="${1:-$(git rev-parse --show-toplevel 2>/dev/null)}"
+repo=""
+transcripts=""
+transcripts_explicit=no
+while [ $# -gt 0 ]; do
+	case "$1" in
+		-h|--help)
+			echo "Usage: worktree-audit.sh [repo-path] [--transcripts-dir <dir>]"
+			exit 0
+			;;
+		--transcripts-dir)
+			[ $# -ge 2 ] || { echo "error: --transcripts-dir requires a directory argument" >&2; exit 2; }
+			transcripts="$2"; transcripts_explicit=yes; shift 2 ;;
+		--transcripts-dir=*)
+			transcripts="${1#--transcripts-dir=}"; transcripts_explicit=yes; shift ;;
+		-*)
+			echo "unknown option: $1" >&2; exit 2 ;;
+		*)
+			repo="$1"; shift ;;
+	esac
+done
+if [ "$transcripts_explicit" = yes ] && [ -z "$transcripts" ]; then
+	echo "error: --transcripts-dir requires a non-empty directory argument" >&2; exit 2
+fi
+if [ -n "$transcripts" ]; then
+	case "$transcripts" in
+	/*) ;;
+	*) transcripts="$PWD/$transcripts" ;;
+	esac
+	[ -d "$transcripts" ] || { echo "error: --transcripts-dir is not a directory: $transcripts" >&2; exit 2; }
+fi
+[ -z "$repo" ] && repo=$(git rev-parse --show-toplevel 2>/dev/null || true)
 [ -z "$repo" ] && { echo "not in a git repo; pass a repo path" >&2; exit 1; }
 cd "$repo" || exit 1
 
@@ -95,14 +127,26 @@ else
 	fi
 fi
 
-# PR state by branch, fetched once. Empty if gh is unavailable.
+# PR state by branch, fetched once. pr_fetch_failed=yes when gh is unavailable
+# or returns unusable data; the bucket logic then never emits "safe".
 prs=$(mktemp)
-gh pr list --author "@me" --state all --limit 1000 \
-	--json number,state,headRefName 2>/dev/null > "$prs" || echo "[]" > "$prs"
+pr_fetch_failed=no
+if ! gh pr list --author "@me" --state all --limit 1000 \
+        --json number,state,headRefName 2>/dev/null > "$prs"; then
+    echo "warn: gh pr list unavailable; PR column will report pr-unknown" >&2
+    echo "[]" > "$prs"
+    pr_fetch_failed=yes
+fi
 
-# Transcripts dir: ~/.cursor/projects/<slugified-repo-path>/agent-transcripts (Cursor-specific; on hermes, sessions live in SQLite and this check skips gracefully).
-slug=$(printf '%s' "$main_wt" | sed 's#^/##; s#/#-#g')
-transcripts="$HOME/.cursor/projects/$slug/agent-transcripts"
+# Transcripts dir: ~/.cursor/projects/<slugified-repo-path>/agent-transcripts by
+# default (Cursor-specific; on Hermes, sessions live in SQLite). Override with
+# --transcripts-dir. When the store is absent or rg is missing, recency is
+# reported unavailable instead of silently skipped, so the recent-chat guard
+# cannot evaluate to a permanently-off no-op.
+if [ -z "$transcripts" ]; then
+	slug=$(printf '%s' "$main_wt" | sed 's#^/##; s#/#-#g')
+	transcripts="$HOME/.cursor/projects/$slug/agent-transcripts"
+fi
 now=$(date +%s)
 
 printf "SIZE\tAGE\tMERGED\tDIRTY\tREMOTE\tPR\tLAST_CHAT\tBUCKET\tWORKTREE\n"
@@ -161,25 +205,90 @@ $cache_key"
 			|| remote="ahead$(git -C "$wt" rev-list --count "refs/remotes/$compare_ref..HEAD" 2>/dev/null)"
 	else remote=no-remote; fi
 
-	pr=$([ -n "$branch" ] && jq -r --arg b "$branch" \
-		'.[] | select(.headRefName==$b) | "#\(.number)/\(.state)"' "$prs" 2>/dev/null | head -1)
-	[ -z "$pr" ] && pr="-"
+	pr="-"
+	pr_lookup_failed=no
+	if [ -n "$branch" ]; then
+		jq_out=$(mktemp)
+		if ! jq -r --arg b "$branch" \
+			'.[] | select(.headRefName==$b) | "#\(.number)/\(.state)"' "$prs" > "$jq_out" 2>/dev/null; then
+			echo "warn: jq unavailable or failed; PR lookup unreliable" >&2
+			pr_lookup_failed=yes
+		fi
+		pr=$(head -1 "$jq_out")
+		rm -f "$jq_out"
+		[ -z "$pr" ] && pr="-"
+		if [ "$pr_fetch_failed" = yes ] || [ "$pr_lookup_failed" = yes ]; then pr="pr-unknown"; fi
+	fi
 
 	# Most recent chat whose transcript operated in this worktree. Match path
 	# followed by "/" or a quote so glint-482 does not match glint-482-r37.
-	last="-"; last_ts=0
+	# Fixed-string matching: worktree paths are literal, not regexes, so
+	# metacharacters (., +, *, [, ]) cannot cause false matches or misses.
+	# rg exit 1 means "no matches" (a successful empty scan); anything above
+	# 1 is a scan error and makes recency unavailable. A matched transcript
+	# whose mtime cannot be read also makes recency unavailable: never mark
+	# a merged worktree safe from an incomplete scan.
+	last="-"; last_ts=0; recency_available=no; have_chat=no
 	if [ -d "$transcripts" ]; then
-		f=$(rg -l -e "${wt}/" -e "${wt}\"" "$transcripts" 2>/dev/null \
-			| while IFS= read -r tfile; do mt=$(stat_mtime "$tfile"); [ -n "$mt" ] && printf '%s %s\n' "$mt" "$tfile"; done | sort -rn | head -1)
-		if [ -n "$f" ]; then last_ts=$(echo "$f" | awk '{print $1}')
-			last=$(date_epoch "$last_ts"); fi
+	    if ! command -v rg >/dev/null 2>&1; then
+		echo "warn: rg not found; transcript recency unavailable for $wt" >&2
+	    else
+		scan_rc=0
+		matches=$(mktemp)
+		trap 'rm -f "$matches"' EXIT
+		trap 'rm -f "$matches"; exit 130' INT
+		trap 'rm -f "$matches"; exit 143' TERM
+		rg -F -l -e "${wt}/" -e "${wt}\"" "$transcripts" > "$matches" 2>/dev/null || scan_rc=$?
+		if [ "$scan_rc" -gt 1 ]; then
+		    echo "warn: rg scan failed for $transcripts; transcript recency unavailable" >&2
+		else
+		    # rg exit 0 (matches) or 1 (no matches) both mean the scan completed.
+		    recency_available=yes
+		    if [ -s "$matches" ]; then have_chat=yes; fi
+		    best_ts=0
+		    while IFS= read -r tfile; do
+			mt=$(stat_mtime "$tfile")
+			if [ -z "$mt" ]; then
+				echo "warn: transcript timestamp lookup failed for $wt; recency unavailable" >&2
+				recency_available=no; break
+			fi
+			[ "$mt" -gt "$best_ts" ] && best_ts=$mt
+		    done < "$matches"
+		    if [ "$recency_available" = yes ] && [ "$best_ts" -gt 0 ]; then
+			last_ts=$best_ts
+			last=$(date_epoch "$last_ts")
+		    fi
+		fi
+		rm -f "$matches"
+	    fi
+	else
+	    echo "warn: transcript store not found: $transcripts; recency unavailable" >&2
 	fi
 	recent=$([ "$last_ts" -gt 0 ] 2>/dev/null && [ $(( (now - last_ts) / 86400 )) -le 4 ] && echo yes || echo no)
 
 	case "$dirty" in wip:*) bucket=hold-wip ;; *)
 		case "$pr" in *OPEN*) bucket=hold-open-pr ;; *)
+			# Fail safe: never emit "safe" when PR state or transcript
+			# recency could not be verified. On Hermes there is no Cursor
+			# transcript store, so recency is unavailable and rows land in
+			# "review" unless a human cross-checks session history.
 			if [ "$recent" = yes ]; then bucket=verify-recent-chat
-			elif [ "$merged" = YES ] || [ "$pr" != "-" ]; then bucket=safe
+			elif [ "$pr_fetch_failed" = yes ] || [ "$pr_lookup_failed" = yes ] \
+				    || [ "$recency_available" = no ]; then
+				    bucket=review
+			elif [ "$merged" = YES ]; then
+				    # Qodo finding 1: a merged worktree without any chat
+				    # evidence must not become "safe" — recency was never
+				    # verified. Human look in "review" instead. An
+				    # alternate --transcripts-dir store is only partial
+				    # evidence (it may lag the live store), so its chats
+				    # route to verify-recent-chat, never safe.
+				    if [ "$have_chat" = yes ] && [ "$transcripts_explicit" = no ]; then bucket=safe
+				    elif [ "$have_chat" = yes ]; then bucket=verify-recent-chat
+				    else bucket=review; fi
+			elif [ "$pr" != "-" ]; then
+				    if [ "$transcripts_explicit" = yes ]; then bucket=verify-recent-chat
+				    else bucket=safe; fi
 			else bucket=review; fi ;;
 		esac ;;
 	esac

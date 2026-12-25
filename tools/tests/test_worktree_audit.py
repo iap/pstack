@@ -1,3 +1,5 @@
+import os
+import shutil
 import subprocess
 import sys
 from pathlib import Path
@@ -442,3 +444,254 @@ def test_audit_fetches_without_pruning(tmp_path):
     refs = subprocess.check_output(["git", "-C", str(repo), "show-ref"], text=True)
     assert "refs/remotes/origin/stale" in refs
     assert "refs/tags/local-only" in refs
+
+
+def _fake_bin(tmp_path, name, body):
+    bindir = tmp_path / "fakebin"
+    bindir.mkdir(exist_ok=True)
+    script = bindir / name
+    script.write_text(body, encoding="utf-8")
+    script.chmod(0o755)
+    return bindir
+
+
+def _fake_rg(tmp_path):
+    """Deterministic rg stand-in (grep-backed): CI runners may lack rg or
+    apply ignore rules the local dev machine does not, either of which
+    silently turns these transcript tests into rg-missing cases."""
+    return _fake_bin(
+        tmp_path,
+        "rg",
+        "#!/bin/bash\n"
+        "pats=(); dir=''\n"
+        "while [ $# -gt 0 ]; do\n"
+        '  case "$1" in\n'
+        "    -F|-l) shift ;;\n"
+        '    -e) pats+=("$2"); shift 2 ;;\n'
+        '    *) dir="$1"; shift ;;\n'
+        "  esac\n"
+        "done\n"
+        "args=(-rlF)\n"
+        'for p in "${pats[@]}"; do args+=(-e "$p"); done\n'
+        'exec grep "${args[@]}" "$dir"\n',
+    )
+
+
+def _env_with_bin(bindir, **extra):
+    env = dict(os.environ)
+    env["PATH"] = f"{bindir}:{env['PATH']}"
+    env.update(extra)
+    return env
+
+
+def _row_for(result, wt):
+    rows = [line for line in result.stdout.splitlines() if str(wt) in line]
+    assert rows, result.stdout
+    return rows[0].split("\t")
+
+
+def test_transcripts_dir_without_argument_is_usage_error(tmp_path):
+    result = subprocess.run(
+        ["bash", str(AUDIT), "--transcripts-dir"],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert result.returncode == 2
+    assert "requires a directory argument" in result.stderr
+    assert "unbound variable" not in result.stderr
+
+
+def test_empty_transcript_search_is_not_a_scan_failure(tmp_path):
+    repo, wt = _discoverable_tree(tmp_path, "master")
+    empty = tmp_path / "empty-transcripts"
+    empty.mkdir()
+    marker = tmp_path / "rg-called"
+    bindir = _fake_bin(
+        tmp_path, "rg", f'#!/bin/bash\ntouch "{marker}"\nexit 1\n'
+    )
+
+    result = subprocess.run(
+        ["bash", str(AUDIT), str(repo), "--transcripts-dir", str(empty)],
+        capture_output=True,
+        text=True,
+        check=False,
+        env=_env_with_bin(bindir),
+    )
+
+    # rg exit 1 (no matches) is a successful empty scan, not a failure; the
+    # merged worktree still lands in review via the have_chat rule. The
+    # marker proves the search actually invoked rg on this lane.
+    assert marker.exists()
+    assert "rg not found" not in result.stderr
+    assert "rg scan failed" not in result.stderr
+    assert _row_for(result, wt)[-2] == "review"
+
+
+def test_unreadable_transcript_timestamp_voids_recency(tmp_path):
+    repo, wt = _discoverable_tree(tmp_path, "master")
+    store = tmp_path / "chatstore"
+    store.mkdir()
+    (store / "chat.jsonl").write_text(f"{wt}/\n", encoding="utf-8")
+    real_stat = shutil.which("stat")
+    bindir = _fake_bin(
+        tmp_path,
+        "stat",
+        '#!/bin/bash\n'
+        'for a in "$@"; do case "$a" in *chatstore*) touch "$STAT_MARKER"; exit 1;; esac; done\n'
+        f'exec {real_stat} "$@"\n',
+    )
+    # PR lookup must succeed so ONLY the timestamp failure can void recency.
+    _fake_bin(tmp_path, "gh", "#!/bin/bash\necho '[]'\n")
+    bindir = _fake_rg(tmp_path)
+    marker = tmp_path / "stat-called"
+
+    result = subprocess.run(
+        ["bash", str(AUDIT), str(repo), "--transcripts-dir", str(store)],
+        capture_output=True,
+        text=True,
+        check=False,
+        env=_env_with_bin(bindir, STAT_MARKER=str(marker)),
+    )
+
+    # A matched transcript whose mtime cannot be read must void recency:
+    # never "safe" from an unverified scan (the failure used to die in a
+    # pipeline subshell). Assert the shim actually ran, the warning fired,
+    # and only then the review bucket.
+    assert marker.exists()
+    assert "transcript timestamp lookup failed" in result.stderr
+    assert _row_for(result, wt)[-2] == "review"
+
+
+def test_gh_failure_reports_pr_unknown(tmp_path):
+    repo, wt = _discoverable_tree(tmp_path, "master")
+    bindir = _fake_bin(tmp_path, "gh", "#!/bin/bash\nexit 1\n")
+
+    result = subprocess.run(
+        ["bash", str(AUDIT), str(repo)],
+        capture_output=True,
+        text=True,
+        check=False,
+        env=_env_with_bin(bindir),
+    )
+
+    cols = _row_for(result, wt)
+    assert cols[5] == "pr-unknown"  # PR column
+    assert cols[-2] == "review"
+
+
+def test_failed_transcript_search_cleans_temp_files(tmp_path):
+    repo, wt = _discoverable_tree(tmp_path, "master")
+    store = tmp_path / "chatstore"
+    store.mkdir()
+    bindir = _fake_bin(tmp_path, "rg", "#!/bin/bash\nexit 2\n")
+    audittmp = tmp_path / "audittmp"
+    audittmp.mkdir()
+
+    result = subprocess.run(
+        ["bash", str(AUDIT), str(repo), "--transcripts-dir", str(store)],
+        capture_output=True,
+        text=True,
+        check=False,
+        env=_env_with_bin(bindir, TMPDIR=str(audittmp)),
+    )
+
+    assert "rg scan failed" in result.stderr
+    assert list(audittmp.iterdir()) == []
+
+
+def test_relative_transcripts_dir_resolves_from_caller_cwd(tmp_path):
+    repo, wt = _discoverable_tree(tmp_path, "master")
+    caller = tmp_path / "caller"
+    relstore = caller / "relstore"
+    relstore.mkdir(parents=True)
+    (relstore / "chat.jsonl").write_text(f"{wt}/\n", encoding="utf-8")
+    bindir = _fake_rg(tmp_path)
+
+    result = subprocess.run(
+        ["bash", str(AUDIT), str(repo), "--transcripts-dir", "relstore"],
+        capture_output=True,
+        text=True,
+        check=False,
+        cwd=str(caller),
+        env=_env_with_bin(bindir),
+    )
+
+    # The relative store resolves against the caller's cwd (before the
+    # script cd's to the repo), so the chat is found.
+    assert result.returncode == 0, result.stderr
+    assert "rg scan failed" not in result.stderr
+    assert _row_for(result, wt)[6] != "-"
+
+
+def test_nonexistent_transcripts_dir_is_argument_error(tmp_path):
+    result = subprocess.run(
+        ["bash", str(AUDIT), "--transcripts-dir", str(tmp_path / "missing")],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert result.returncode == 2
+    assert "is not a directory" in result.stderr
+
+
+def test_empty_explicit_transcripts_dir_rejected(tmp_path):
+    for argv in (["--transcripts-dir", ""], ["--transcripts-dir="]):
+        result = subprocess.run(
+            ["bash", str(AUDIT), *argv],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        assert result.returncode == 2, argv
+        assert "non-empty" in result.stderr, argv
+
+
+def test_recent_chat_signal_survives_gh_failure(tmp_path):
+    repo, wt = _discoverable_tree(tmp_path, "master")
+    store = tmp_path / "chatstore"
+    store.mkdir()
+    (store / "chat.jsonl").write_text(f"{wt}/\n", encoding="utf-8")
+    bindir = _fake_bin(tmp_path, "gh", "#!/bin/bash\nexit 1\n")
+    _fake_rg(tmp_path)
+
+    result = subprocess.run(
+        ["bash", str(AUDIT), str(repo), "--transcripts-dir", str(store)],
+        capture_output=True,
+        text=True,
+        check=False,
+        env=_env_with_bin(bindir),
+    )
+
+    # Known recent chat keeps its explicit verify-recent-chat signal even
+    # when PR lookup fails (never safe, but the playbook trigger survives).
+    cols = _row_for(result, wt)
+    assert cols[5] == "pr-unknown"
+    assert cols[6] != "-"
+    assert cols[-2] == "verify-recent-chat"
+
+
+def test_alternate_store_old_chat_is_not_safe(tmp_path):
+    repo, wt = _discoverable_tree(tmp_path, "master")
+    store = tmp_path / "chatstore"
+    store.mkdir()
+    chat = store / "chat.jsonl"
+    chat.write_text(f"{wt}/\n", encoding="utf-8")
+    old = chat.stat().st_mtime - 10 * 86400
+    os.utime(chat, (old, old))
+    bindir = _fake_bin(tmp_path, "gh", "#!/bin/bash\necho '[]'\n")
+    _fake_rg(tmp_path)
+
+    result = subprocess.run(
+        ["bash", str(AUDIT), str(repo), "--transcripts-dir", str(store)],
+        capture_output=True,
+        text=True,
+        check=False,
+        env=_env_with_bin(bindir),
+    )
+
+    # An alternate store's old chat is partial evidence: merged + chat from
+    # an explicit store routes to verify-recent-chat, never safe.
+    cols = _row_for(result, wt)
+    assert cols[2] == "YES"
+    assert cols[-2] == "verify-recent-chat"
