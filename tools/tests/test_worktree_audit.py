@@ -1,3 +1,5 @@
+import os
+import shutil
 import subprocess
 import sys
 from pathlib import Path
@@ -442,3 +444,120 @@ def test_audit_fetches_without_pruning(tmp_path):
     refs = subprocess.check_output(["git", "-C", str(repo), "show-ref"], text=True)
     assert "refs/remotes/origin/stale" in refs
     assert "refs/tags/local-only" in refs
+
+
+def _fake_bin(tmp_path, name, body):
+    bindir = tmp_path / "fakebin"
+    bindir.mkdir(exist_ok=True)
+    script = bindir / name
+    script.write_text(body, encoding="utf-8")
+    script.chmod(0o755)
+    return bindir
+
+
+def _env_with_bin(bindir, **extra):
+    env = dict(os.environ)
+    env["PATH"] = f"{bindir}:{env['PATH']}"
+    env.update(extra)
+    return env
+
+
+def _row_for(result, wt):
+    rows = [line for line in result.stdout.splitlines() if str(wt) in line]
+    assert rows, result.stdout
+    return rows[0].split("\t")
+
+
+def test_transcripts_dir_without_argument_is_usage_error(tmp_path):
+    result = subprocess.run(
+        ["bash", str(AUDIT), "--transcripts-dir"],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert result.returncode == 2
+    assert "requires a directory argument" in result.stderr
+    assert "unbound variable" not in result.stderr
+
+
+def test_empty_transcript_search_is_not_a_scan_failure(tmp_path):
+    repo, wt = _discoverable_tree(tmp_path, "master")
+    empty = tmp_path / "empty-transcripts"
+    empty.mkdir()
+
+    result = subprocess.run(
+        ["bash", str(AUDIT), str(repo), "--transcripts-dir", str(empty)],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+
+    # rg exit 1 (no matches) is a successful empty scan, not a failure; the
+    # merged worktree still lands in review via the have_chat rule.
+    assert "rg scan failed" not in result.stderr
+    assert _row_for(result, wt)[-2] == "review"
+
+
+def test_unreadable_transcript_timestamp_voids_recency(tmp_path):
+    repo, wt = _discoverable_tree(tmp_path, "master")
+    store = tmp_path / "chatstore"
+    store.mkdir()
+    (store / "chat.jsonl").write_text(f"{wt}/\n", encoding="utf-8")
+    real_stat = shutil.which("stat")
+    bindir = _fake_bin(
+        tmp_path,
+        "stat",
+        '#!/bin/bash\n'
+        'for a in "$@"; do case "$a" in *chatstore*) exit 1;; esac; done\n'
+        f'exec {real_stat} "$@"\n',
+    )
+
+    result = subprocess.run(
+        ["bash", str(AUDIT), str(repo), "--transcripts-dir", str(store)],
+        capture_output=True,
+        text=True,
+        check=False,
+        env=_env_with_bin(bindir),
+    )
+
+    # A matched transcript whose mtime cannot be read must void recency:
+    # never "safe" from an unverified scan (the failure used to die in a
+    # pipeline subshell).
+    assert _row_for(result, wt)[-2] == "review"
+
+
+def test_gh_failure_reports_pr_unknown(tmp_path):
+    repo, wt = _discoverable_tree(tmp_path, "master")
+    bindir = _fake_bin(tmp_path, "gh", "#!/bin/bash\nexit 1\n")
+
+    result = subprocess.run(
+        ["bash", str(AUDIT), str(repo)],
+        capture_output=True,
+        text=True,
+        check=False,
+        env=_env_with_bin(bindir),
+    )
+
+    cols = _row_for(result, wt)
+    assert cols[5] == "pr-unknown"  # PR column
+    assert cols[-2] == "review"
+
+
+def test_failed_transcript_search_cleans_temp_files(tmp_path):
+    repo, wt = _discoverable_tree(tmp_path, "master")
+    store = tmp_path / "chatstore"
+    store.mkdir()
+    bindir = _fake_bin(tmp_path, "rg", "#!/bin/bash\nexit 2\n")
+    audittmp = tmp_path / "audittmp"
+    audittmp.mkdir()
+
+    result = subprocess.run(
+        ["bash", str(AUDIT), str(repo), "--transcripts-dir", str(store)],
+        capture_output=True,
+        text=True,
+        check=False,
+        env=_env_with_bin(bindir, TMPDIR=str(audittmp)),
+    )
+
+    assert "rg scan failed" in result.stderr
+    assert list(audittmp.iterdir()) == []

@@ -41,6 +41,7 @@ while [ $# -gt 0 ]; do
 			exit 0
 			;;
 		--transcripts-dir)
+			[ $# -ge 2 ] || { echo "error: --transcripts-dir requires a directory argument" >&2; exit 2; }
 			transcripts="$2"; shift 2 ;;
 		--transcripts-dir=*)
 			transcripts="${1#--transcripts-dir=}"; shift ;;
@@ -205,6 +206,7 @@ $cache_key"
 		pr=$(head -1 "$jq_out")
 		rm -f "$jq_out"
 		[ -z "$pr" ] && pr="-"
+		if [ "$pr_fetch_failed" = yes ] || [ "$pr_lookup_failed" = yes ]; then pr="pr-unknown"; fi
 	fi
 
 	# Most recent chat whose transcript operated in this worktree. Match path
@@ -220,28 +222,27 @@ $cache_key"
 	    if ! command -v rg >/dev/null 2>&1; then
 		echo "warn: rg not found; transcript recency unavailable for $wt" >&2
 	    else
-		scan_failed=no
+		scan_rc=0
 		matches=$(mktemp)
-		rg -F -l -e "${wt}/" -e "${wt}\"" "$transcripts" > "$matches" 2>/dev/null || scan_failed=yes
-		if [ "$scan_failed" = yes ]; then
+		rg -F -l -e "${wt}/" -e "${wt}\"" "$transcripts" > "$matches" 2>/dev/null || scan_rc=$?
+		if [ "$scan_rc" -gt 1 ]; then
 		    echo "warn: rg scan failed for $transcripts; transcript recency unavailable" >&2
 		else
+		    # rg exit 0 (matches) or 1 (no matches) both mean the scan completed.
 		    recency_available=yes
 		    if [ -s "$matches" ]; then have_chat=yes; fi
-		    f=$(while IFS= read -r tfile; do
+		    best_ts=0
+		    while IFS= read -r tfile; do
 			mt=$(stat_mtime "$tfile")
-			[ -n "$mt" ] || { scan_failed=yes; continue; }
-			printf '%s %s\n' "$mt" "$tfile"
-		    done < "$matches" | sort -rn | head -1)
-		    rm -f "$matches"
-		    if [ "$scan_failed" = yes ]; then
-			echo "warn: transcript timestamp lookup failed for $wt; recency unavailable" >&2
-			recency_available=no
-		    elif [ -n "$f" ]; then
-			last_ts=$(echo "$f" | awk '{print $1}')
+			if [ -z "$mt" ]; then recency_available=no; break; fi
+			[ "$mt" -gt "$best_ts" ] && best_ts=$mt
+		    done < "$matches"
+		    if [ "$recency_available" = yes ] && [ "$best_ts" -gt 0 ]; then
+			last_ts=$best_ts
 			last=$(date_epoch "$last_ts")
 		    fi
 		fi
+		rm -f "$matches"
 	    fi
 	fi
 	recent=$([ "$last_ts" -gt 0 ] 2>/dev/null && [ $(( (now - last_ts) / 86400 )) -le 4 ] && echo yes || echo no)
