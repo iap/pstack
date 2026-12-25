@@ -135,7 +135,7 @@ def test_agents_command_paths_must_exist(tmp_path):
     _write(
         tmp_path / "AGENTS.md",
         "Run `uv run --frozen python tools/gone.py <n>` and read `docs/live.md`.\n"
-        "Also `iap/pstack-hermes`, `https://example.com/x`, and `$HERMES_HOME/x`.\n"
+        "Also `iap/pstack`, `https://example.com/x`, and `$HERMES_HOME/x`.\n"
         "Normalized `./tools/also-gone.py` and dot dirs `.github/gone.yml`.\n",
     )
     _write(tmp_path / "docs" / "live.md", "# live\n")
@@ -291,22 +291,22 @@ def test_stale_subdirectory_install_route_in_using_fails(tmp_path):
 def test_legacy_subdirectory_install_command_fails(tmp_path):
     _write(
         tmp_path / "README.md",
+        "hermes plugins install iap/pstack/pstack --enable\n",
+    )
+    problems = check_docs.check_stale_install_route(tmp_path)
+    assert any("subdirectory-install route" in item for item in problems)
+
+
+def test_former_name_subdirectory_install_command_fails(tmp_path):
+    _write(
+        tmp_path / "README.md",
         "hermes plugins install iap/pstack-hermes/pstack --enable\n",
     )
     problems = check_docs.check_stale_install_route(tmp_path)
     assert any("subdirectory-install route" in item for item in problems)
 
 
-def test_legacy_subdirectory_install_command_with_trailing_slash_fails(tmp_path):
-    _write(
-        tmp_path / "README.md",
-        "hermes plugins install iap/pstack-hermes/pstack/ --enable\n",
-    )
-    problems = check_docs.check_stale_install_route(tmp_path)
-    assert any("subdirectory-install route" in item for item in problems)
-
-
-def test_legacy_git_url_install_command_fails(tmp_path):
+def test_former_name_git_url_subdirectory_install_fails(tmp_path):
     _write(
         tmp_path / "README.md",
         "hermes plugins install https://github.com/iap/pstack-hermes.git/pstack --enable\n",
@@ -315,10 +315,37 @@ def test_legacy_git_url_install_command_fails(tmp_path):
     assert any("subdirectory-install route" in item for item in problems)
 
 
+def test_former_and_current_root_installs_not_flagged(tmp_path):
+    _write(
+        tmp_path / "README.md",
+        "hermes plugins install iap/pstack-hermes --enable\n"
+        "hermes plugins install iap/pstack --enable\n",
+    )
+    assert check_docs.check_stale_install_route(tmp_path) == []
+
+
+def test_legacy_subdirectory_install_command_with_trailing_slash_fails(tmp_path):
+    _write(
+        tmp_path / "README.md",
+        "hermes plugins install iap/pstack/pstack/ --enable\n",
+    )
+    problems = check_docs.check_stale_install_route(tmp_path)
+    assert any("subdirectory-install route" in item for item in problems)
+
+
+def test_legacy_git_url_install_command_fails(tmp_path):
+    _write(
+        tmp_path / "README.md",
+        "hermes plugins install https://github.com/iap/pstack.git/pstack --enable\n",
+    )
+    problems = check_docs.check_stale_install_route(tmp_path)
+    assert any("subdirectory-install route" in item for item in problems)
+
+
 def test_legacy_ssh_url_install_command_fails(tmp_path):
     _write(
         tmp_path / "README.md",
-        "hermes plugins install git@github.com:iap/pstack-hermes/pstack --enable\n",
+        "hermes plugins install git@github.com:iap/pstack/pstack --enable\n",
     )
     problems = check_docs.check_stale_install_route(tmp_path)
     assert any("subdirectory-install route" in item for item in problems)
@@ -327,7 +354,7 @@ def test_legacy_ssh_url_install_command_fails(tmp_path):
 def test_legacy_userless_scp_install_command_fails(tmp_path):
     _write(
         tmp_path / "README.md",
-        "hermes plugins install github.com:iap/pstack-hermes/pstack --enable\n",
+        "hermes plugins install github.com:iap/pstack/pstack --enable\n",
     )
     problems = check_docs.check_stale_install_route(tmp_path)
     assert any("subdirectory-install route" in item for item in problems)
@@ -336,7 +363,7 @@ def test_legacy_userless_scp_install_command_fails(tmp_path):
 def test_unrelated_scp_install_command_is_not_flagged(tmp_path):
     _write(
         tmp_path / "README.md",
-        "hermes plugins install example.com:iap/pstack-hermes/pstack --enable\n",
+        "hermes plugins install example.com:iap/pstack/pstack --enable\n",
     )
     assert check_docs.check_stale_install_route(tmp_path) == []
 
@@ -344,7 +371,7 @@ def test_unrelated_scp_install_command_is_not_flagged(tmp_path):
 def test_legacy_markdown_link_text_fails(tmp_path):
     _write(
         tmp_path / "README.md",
-        "[https://github.com/iap/pstack-hermes/pstack](https://example.com)\n",
+        "[https://github.com/iap/pstack/pstack](https://example.com)\n",
     )
     problems = check_docs.check_stale_install_route(tmp_path)
     assert any("subdirectory-install route" in item for item in problems)
@@ -353,7 +380,7 @@ def test_legacy_markdown_link_text_fails(tmp_path):
 def test_legacy_markdown_emphasis_fails(tmp_path):
     _write(
         tmp_path / "README.md",
-        "See *https://github.com/iap/pstack-hermes/tree/master/pstack*.\n",
+        "See *https://github.com/iap/pstack/tree/master/pstack*.\n",
     )
     problems = check_docs.check_stale_install_route(tmp_path)
     assert any("subdirectory-install route" in item for item in problems)
@@ -362,7 +389,7 @@ def test_legacy_markdown_emphasis_fails(tmp_path):
 def test_legacy_hash_subdir_install_command_fails(tmp_path):
     _write(
         tmp_path / "README.md",
-        "hermes plugins install iap/pstack-hermes#pstack --enable\n",
+        "hermes plugins install iap/pstack#pstack --enable\n",
     )
     problems = check_docs.check_stale_install_route(tmp_path)
     assert any("subdirectory-install route" in item for item in problems)
@@ -371,7 +398,7 @@ def test_legacy_hash_subdir_install_command_fails(tmp_path):
 def test_legacy_install_option_before_identifier_fails(tmp_path):
     _write(
         tmp_path / "README.md",
-        "hermes plugins install --enable iap/pstack-hermes/pstack\n",
+        "hermes plugins install --enable iap/pstack/pstack\n",
     )
     problems = check_docs.check_stale_install_route(tmp_path)
     assert any("subdirectory-install route" in item for item in problems)
@@ -380,7 +407,7 @@ def test_legacy_install_option_before_identifier_fails(tmp_path):
 def test_legacy_install_option_with_value_before_identifier_fails(tmp_path):
     _write(
         tmp_path / "README.md",
-        "hermes plugins install --force --ref abc123 iap/pstack-hermes/pstack\n",
+        "hermes plugins install --force --ref abc123 iap/pstack/pstack\n",
     )
     problems = check_docs.check_stale_install_route(tmp_path)
     assert any("subdirectory-install route" in item for item in problems)
@@ -389,7 +416,7 @@ def test_legacy_install_option_with_value_before_identifier_fails(tmp_path):
 def test_other_owner_prefix_is_not_flagged(tmp_path):
     _write(
         tmp_path / "README.md",
-        "hermes plugins install acme-iap/pstack-hermes/pstack --enable\n",
+        "hermes plugins install acme-iap/pstack/pstack --enable\n",
     )
     assert check_docs.check_stale_install_route(tmp_path) == []
 
@@ -397,7 +424,7 @@ def test_other_owner_prefix_is_not_flagged(tmp_path):
 def test_nested_path_is_not_flagged(tmp_path):
     _write(
         tmp_path / "README.md",
-        "hermes plugins install acme/iap/pstack-hermes/pstack --enable\n",
+        "hermes plugins install acme/iap/pstack/pstack --enable\n",
     )
     assert check_docs.check_stale_install_route(tmp_path) == []
 
@@ -405,7 +432,7 @@ def test_nested_path_is_not_flagged(tmp_path):
 def test_nested_url_path_is_not_flagged(tmp_path):
     _write(
         tmp_path / "README.md",
-        "hermes plugins install https://github.com/acme/iap/pstack-hermes/pstack --enable\n",
+        "hermes plugins install https://github.com/acme/iap/pstack/pstack --enable\n",
     )
     assert check_docs.check_stale_install_route(tmp_path) == []
 
@@ -413,7 +440,7 @@ def test_nested_url_path_is_not_flagged(tmp_path):
 def test_legacy_install_other_option_before_identifier_fails(tmp_path):
     _write(
         tmp_path / "README.md",
-        "hermes plugins install --allow-removed iap/pstack-hermes/pstack\n",
+        "hermes plugins install --allow-removed iap/pstack/pstack\n",
     )
     problems = check_docs.check_stale_install_route(tmp_path)
     assert any("subdirectory-install route" in item for item in problems)
@@ -422,7 +449,7 @@ def test_legacy_install_other_option_before_identifier_fails(tmp_path):
 def test_legacy_install_continuation_before_identifier_fails(tmp_path):
     _write(
         tmp_path / "README.md",
-        "hermes plugins install \\\n  iap/pstack-hermes/pstack --enable\n",
+        "hermes plugins install \\\n  iap/pstack/pstack --enable\n",
     )
     problems = check_docs.check_stale_install_route(tmp_path)
     assert any("subdirectory-install route" in item for item in problems)
@@ -431,7 +458,7 @@ def test_legacy_install_continuation_before_identifier_fails(tmp_path):
 def test_legacy_install_quoted_ref_separated_fails(tmp_path):
     _write(
         tmp_path / "README.md",
-        "hermes plugins install --ref \"$SHA\" iap/pstack-hermes/pstack\n",
+        "hermes plugins install --ref \"$SHA\" iap/pstack/pstack\n",
     )
     problems = check_docs.check_stale_install_route(tmp_path)
     assert any("subdirectory-install route" in item for item in problems)
@@ -440,7 +467,7 @@ def test_legacy_install_quoted_ref_separated_fails(tmp_path):
 def test_legacy_install_quoted_ref_equals_fails(tmp_path):
     _write(
         tmp_path / "README.md",
-        "hermes plugins install --ref=\"$SHA\" iap/pstack-hermes/pstack\n",
+        "hermes plugins install --ref=\"$SHA\" iap/pstack/pstack\n",
     )
     problems = check_docs.check_stale_install_route(tmp_path)
     assert any("subdirectory-install route" in item for item in problems)
@@ -449,7 +476,7 @@ def test_legacy_install_quoted_ref_equals_fails(tmp_path):
 def test_legacy_install_newline_inside_inline_code_fails(tmp_path):
     _write(
         tmp_path / "README.md",
-        "Run `hermes plugins install\niap/pstack-hermes/pstack --enable`.\n",
+        "Run `hermes plugins install\niap/pstack/pstack --enable`.\n",
     )
     problems = check_docs.check_stale_install_route(tmp_path)
     assert any("subdirectory-install route" in item for item in problems)
@@ -458,7 +485,7 @@ def test_legacy_install_newline_inside_inline_code_fails(tmp_path):
 def test_legacy_schemeless_github_install_fails(tmp_path):
     _write(
         tmp_path / "README.md",
-        "hermes plugins install github.com/iap/pstack-hermes/pstack --enable\n",
+        "hermes plugins install github.com/iap/pstack/pstack --enable\n",
     )
     problems = check_docs.check_stale_install_route(tmp_path)
     assert any("subdirectory-install route" in item for item in problems)
@@ -467,7 +494,7 @@ def test_legacy_schemeless_github_install_fails(tmp_path):
 def test_root_install_without_subdir_is_not_flagged(tmp_path):
     _write(
         tmp_path / "README.md",
-        "hermes plugins install iap/pstack-hermes --enable\n",
+        "hermes plugins install iap/pstack --enable\n",
     )
     assert check_docs.check_stale_install_route(tmp_path) == []
 
@@ -475,7 +502,7 @@ def test_root_install_without_subdir_is_not_flagged(tmp_path):
 def test_legacy_tree_url_install_fails(tmp_path):
     _write(
         tmp_path / "README.md",
-        "hermes plugins install https://github.com/iap/pstack-hermes/tree/master/pstack --enable\n",
+        "hermes plugins install https://github.com/iap/pstack/tree/master/pstack --enable\n",
     )
     problems = check_docs.check_stale_install_route(tmp_path)
     assert any("subdirectory-install route" in item for item in problems)
@@ -484,7 +511,7 @@ def test_legacy_tree_url_install_fails(tmp_path):
 def test_legacy_tree_url_with_query_fails(tmp_path):
     _write(
         tmp_path / "README.md",
-        "hermes plugins install https://github.com/iap/pstack-hermes/tree/master/pstack?plain=1\n",
+        "hermes plugins install https://github.com/iap/pstack/tree/master/pstack?plain=1\n",
     )
     problems = check_docs.check_stale_install_route(tmp_path)
     assert any("subdirectory-install route" in item for item in problems)
@@ -493,7 +520,7 @@ def test_legacy_tree_url_with_query_fails(tmp_path):
 def test_legacy_tree_url_with_sentence_period_fails(tmp_path):
     _write(
         tmp_path / "README.md",
-        "See https://github.com/iap/pstack-hermes/tree/master/pstack.\n",
+        "See https://github.com/iap/pstack/tree/master/pstack.\n",
     )
     problems = check_docs.check_stale_install_route(tmp_path)
     assert any("subdirectory-install route" in item for item in problems)
@@ -502,7 +529,7 @@ def test_legacy_tree_url_with_sentence_period_fails(tmp_path):
 def test_dot_named_subdirectory_is_not_flagged(tmp_path):
     _write(
         tmp_path / "README.md",
-        "hermes plugins install iap/pstack-hermes/pstack.tools --enable\n",
+        "hermes plugins install iap/pstack/pstack.tools --enable\n",
     )
     assert check_docs.check_stale_install_route(tmp_path) == []
 
@@ -510,7 +537,7 @@ def test_dot_named_subdirectory_is_not_flagged(tmp_path):
 def test_legacy_install_command_with_semicolon_fails(tmp_path):
     _write(
         tmp_path / "README.md",
-        "hermes plugins install iap/pstack-hermes/pstack; echo done\n",
+        "hermes plugins install iap/pstack/pstack; echo done\n",
     )
     problems = check_docs.check_stale_install_route(tmp_path)
     assert any("subdirectory-install route" in item for item in problems)
@@ -519,7 +546,7 @@ def test_legacy_install_command_with_semicolon_fails(tmp_path):
 def test_similarly_named_subdirectory_is_not_flagged(tmp_path):
     _write(
         tmp_path / "README.md",
-        "hermes plugins install iap/pstack-hermes/pstack-tools --enable\n",
+        "hermes plugins install iap/pstack/pstack-tools --enable\n",
     )
     assert check_docs.check_stale_install_route(tmp_path) == []
 
@@ -527,7 +554,7 @@ def test_similarly_named_subdirectory_is_not_flagged(tmp_path):
 def test_root_git_url_install_is_not_flagged(tmp_path):
     _write(
         tmp_path / "README.md",
-        "hermes plugins install https://github.com/iap/pstack-hermes.git --enable\n",
+        "hermes plugins install https://github.com/iap/pstack.git --enable\n",
     )
     assert check_docs.check_stale_install_route(tmp_path) == []
 
@@ -537,7 +564,7 @@ def test_migration_note_is_not_flagged(tmp_path):
         tmp_path / "README.md",
         "Installs created before the root-layout migration (the old\n"
         "source-subdirectory route) cannot update in place. Remove it,\n"
-        "then run `hermes plugins install iap/pstack-hermes --enable`.\n",
+        "then run `hermes plugins install iap/pstack --enable`.\n",
     )
     assert check_docs.check_stale_install_route(tmp_path) == []
 
@@ -1931,7 +1958,7 @@ def test_shipped_bot_visible_vendor_name_still_fails(tmp_path):
 def test_shipped_bot_absolute_link_to_ssot_fails(tmp_path):
     _write(
         tmp_path / "skills" / "demo" / "SKILL.md",
-        "[policy](https://github.com/iap/pstack-hermes/blob/master/docs/agent/bot-reviews.md)\n",
+        "[policy](https://github.com/iap/pstack/blob/master/docs/agent/bot-reviews.md)\n",
     )
     problems = check_docs.check_shipped_bot_vocabulary(tmp_path)
     assert len(problems) == 1, problems

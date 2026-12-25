@@ -160,7 +160,7 @@ def test_assert_absent_fails_on_a_copy_outside_the_generation_cache(tmp_path):
 
 PINNED_REFUSAL_GIT = (
     "Plugin 'pstack' is pinned to 08db89f384c8fbf63ece78e6ec8d116dfd7b0aec. "
-    "To move it, run `hermes plugins install iap/pstack-hermes --force "
+    "To move it, run `hermes plugins install iap/pstack --force "
     "--ref <40-character commit SHA>`."
 )
 PINNED_REFUSAL_TRANSACTION = (
@@ -184,6 +184,23 @@ def test_unrelated_update_failure_is_not_a_pinned_refusal():
 def test_listing_contains_ignores_unrelated_shapes():
     assert not smoke.listing_contains("not-a-listing", "pstack")
     assert not smoke.listing_contains([], "pstack")
+
+
+def test_listing_status_reads_status_and_enabled_fields():
+    assert smoke.listing_status([{"name": "pstack", "status": "enabled"}], "pstack") is True
+    assert smoke.listing_status([{"name": "pstack", "status": "disabled"}], "pstack") is False
+    assert smoke.listing_status({"pstack": {"enabled": False}}, "pstack") is False
+    assert smoke.listing_status([{"name": "pstack"}], "pstack") is None
+    assert smoke.listing_status([{"name": "other", "status": "disabled"}], "pstack") is None
+
+
+def test_listed_rejects_present_but_disabled(monkeypatch):
+    monkeypatch.setattr(
+        smoke, "run", lambda *a, **k: (0, '[{"name": "pstack", "status": "disabled"}]')
+    )
+    # Distinct from absent (False): the post-remove check requires exactly
+    # False, so a disabled leftover entry must not pass as removed.
+    assert smoke.listed("hermes", {}, timeout=5) == "disabled"
 
 
 def test_parse_args_default_timeout():
@@ -214,7 +231,7 @@ def test_install_forwards_timeout(monkeypatch):
         return 0, ""
 
     monkeypatch.setattr(smoke, "run", fake_run)
-    smoke.install("hermes", {}, "iap/pstack-hermes", "abc123", timeout=1234)
+    smoke.install("hermes", {}, "iap/pstack", "abc123", timeout=1234)
     assert captured["timeout"] == 1234
     assert captured["cmd"][-2:] == ["--ref", "abc123"]
 
@@ -260,15 +277,17 @@ def test_listed_requires_a_successful_parse(monkeypatch):
     )
     assert smoke.listed("hermes", {}, timeout=5) is None
 
+    # Present but with no status field: enablement is unverified, never a
+    # pass - presence alone is not affirmative evidence of activation.
     monkeypatch.setattr(
         smoke, "run", lambda *a, **k: (0, '[{"name": "pstack"}]\nwarning: catalog unreachable')
     )
-    assert smoke.listed("hermes", {}, timeout=5) is True
+    assert smoke.listed("hermes", {}, timeout=5) == "unverified"
 
     monkeypatch.setattr(
         smoke, "run", lambda *a, **k: (0, '{"plugins": [{"name": "pstack"}]}\nwarning: x')
     )
-    assert smoke.listed("hermes", {}, timeout=5) is True
+    assert smoke.listed("hermes", {}, timeout=5) == "unverified"
 
     monkeypatch.setattr(
         smoke, "run", lambda *a, **k: (0, "[]\nwarning: pstack was removed")

@@ -4,7 +4,7 @@
 Why this exists
 ---------------
 The package contract is LF-only (see ``tools/validate.py::check_encoding``), and
-the repository root is what ``hermes plugins install iap/pstack-hermes`` actually
+the repository root is what ``hermes plugins install iap/pstack`` actually
 clones. The
 ``build`` CI job validates the *source* package at the repo root, where files are LF
 because they are hand-written LF source. That job is structurally

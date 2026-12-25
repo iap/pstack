@@ -22,9 +22,12 @@ Decisions locked before the standalone refactor touches code. Each entry states 
 Rationale: renaming the package now would churn every install and doc reference for zero user benefit. Revisit only if the project later wants to field its own brand — at that point `plugin.json` moves.
 
 **Manifest URLs.** `plugin.json` `homepage` and `repository` point at
-`https://github.com/iap/pstack-hermes`. The earlier decision kept them on
+`https://github.com/iap/pstack`. The earlier decision kept them on
 `cursor/plugins` as upstream attribution until a brand change; that change has
-landed, and upstream attribution now lives in `NOTICE.md`, not the manifest URL.
+landed, and upstream attribution now lives in `NOTICE.md`, not the manifest
+URL. The repository was renamed from `iap/pstack-hermes` to `iap/pstack` on
+2026-12-25 (supersedes #100); GitHub redirects the old name, and it stays
+vacant — never recreate it.
 
 ## 2. `plugin.json` version — locally owned
 

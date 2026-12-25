@@ -85,7 +85,7 @@ Never commit interpreter or dependency drift.
   work is © the pstack-hermes-port contributors.
 - Historical hermes-fork patches were retired with the standalone refactor;
   the drafted upstream PR text is
-  [historical proposal](https://github.com/iap/pstack-hermes/issues/95).
+  [historical proposal](https://github.com/iap/pstack/issues/95).
 
 ## GitHub Actions & workflow policy
 

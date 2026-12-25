@@ -2,7 +2,7 @@
 
 All notable changes to the pstack-hermes port tooling will be documented in this file.
 
-## [1.12.2] - 2026-12-25
+## [1.12.4] - 2026-12-25
 
 ### Fixed
 - `skills/poteto-mode/scripts/worktree-audit.sh`: never bucket a worktree
@@ -14,7 +14,34 @@ All notable changes to the pstack-hermes port tooling will be documented in this
   (`--transcripts-dir`) and reports recency-unavailable instead of silently
   skipping, so on Hermes the recent-chat guard no longer evaluates to a
   permanently-off no-op. Any missing verification input now lands the row in
-  `review` instead of `safe`.
+  `review` instead of `safe`. Bot-review follow-ups: `rg` exit 1 (no
+  matches) is a successful empty scan, transcript timestamp failures
+  propagate out of the scan instead of being lost in a subshell, `--help`
+  and argument errors are usage-clean, and the match temp file is removed
+  on every path.
+
+## [1.12.3] - 2026-12-25
+
+### Fixed
+- Release-notes install commands now include `--yes-deps` (required for
+  non-interactive installs or the plugin stays disabled).
+- `tools/evals/install_smoke.py`: the post-install listing must show `pstack`
+  enabled, not merely present (a plugin left disabled after install now
+  fails the smoke); `--validate` runs `validate.py` against the caller's
+  Hermes home instead of the throwaway smoke home, which has no loader
+  checkout.
+- Windows: the bash-probe helpers in the worktree-audit and portability
+  test modules no longer launch subprocesses at collection time; the
+  documented Windows lane (`-m "not needs_bash"`) is unchanged.
+
+## [1.12.2] - 2026-12-25
+
+### Changed
+- Repository renamed from `iap/pstack-hermes` to `iap/pstack`, superseding
+  the #100 no-rename rule (`AGENTS.md`, `docs/standalone-decisions.md`).
+  `plugin.json` homepage/repository, install identifiers in README, skills
+  and docs, and tooling defaults now use `iap/pstack`; GitHub redirects the
+  old name and it stays vacant. Python package name remains `pstack-hermes`.
 
 ## [1.12.1] - 2026-12-23
 

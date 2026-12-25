@@ -27,7 +27,7 @@ body:
     attributes:
       label: How is the plugin installed?
       options:
-        - hermes plugins install iap/pstack-hermes (root, default branch)
+        - hermes plugins install iap/pstack (root, default branch)
         - a pinned --ref install
         - pre-migration source subdirectory install
         - a fork of this repository

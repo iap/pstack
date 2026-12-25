@@ -20,7 +20,7 @@ import pr_checklist  # noqa: E402
 
 OID_267 = "a" * 40
 OID_269 = "b" * 40
-REPO = "iap/pstack-hermes"
+REPO = "iap/pstack"
 ORIGINAL = "dependabot/uv/master/uv-minor-patch-def"
 
 RAW = [
@@ -204,7 +204,12 @@ def test_parse_prs_keeps_only_genuine_origin_dependabot_prs():
 
 
 def test_parse_prs_repo_match_is_case_insensitive():
-    out = dependabot_batch.parse_prs(json.dumps(RAW), "IAP/PStack-Hermes")
+    out = dependabot_batch.parse_prs(json.dumps(RAW), "IAP/PStack")
+    assert [pr["number"] for pr in out] == [267, 269]
+
+
+def test_parse_prs_accepts_former_repo_name():
+    out = dependabot_batch.parse_prs(json.dumps(RAW), "iap/pstack-hermes")
     assert [pr["number"] for pr in out] == [267, 269]
 
 
@@ -710,6 +715,10 @@ def test_identity_accepts_rest_and_gh_bot_logins():
     assert dependabot_batch._identity_ok(_original(author="dependabot[bot]"), REPO)
     assert dependabot_batch._identity_ok(_original(author="app/dependabot"), REPO)
     assert not dependabot_batch._identity_ok(_original(author="app/human"), REPO)
+    # Cleanup alias: former-name metadata/argument names the same repo.
+    assert dependabot_batch._identity_ok(_original(repo="iap/pstack-hermes"), REPO)
+    assert dependabot_batch._identity_ok(_original(), "iap/pstack-hermes")
+    assert not dependabot_batch._identity_ok(_original(repo="evil/fork"), REPO)
 
 
 def test_repo_from_remote_parses_github_urls():
@@ -793,6 +802,20 @@ def test_origin_accepts_repeated_matching_urls():
                     f"git@github.com:{REPO}.git\n",
                     "",
                 ),
+            ),
+        ]
+    )
+    dependabot_batch._require_origin_repo(Path("."), REPO, runner)  # no raise
+
+
+def test_origin_accepts_former_repo_name_remote():
+    # Pre-rename clones keep origin=iap/pstack-hermes until migrated; the
+    # alias must satisfy _require_origin_repo against the iap/pstack default.
+    runner = FakeRunner(
+        [
+            (
+                "git remote get-url",
+                _proc(0, "https://github.com/iap/pstack-hermes.git\n", ""),
             ),
         ]
     )

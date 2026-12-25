@@ -164,7 +164,7 @@ jobs:
                 | ( [ $c.body | match("github\\.com/(?<o>[^/\\s]+)/(?<r>[^/\\s]+)/commit/(?<sha>[0-9a-f]{40})"; "gi") | .captures | map({(.name): .string}) | add ] | last ) as $footer
                 | ($header // $footer) as $link
                 | select($link != null)
-                | select(($link.o | ascii_downcase) == ($owner | ascii_downcase) and ($link.r | ascii_downcase) == ($repo | ascii_downcase))
+                | select((($link.o | ascii_downcase) + "/" + ($link.r | ascii_downcase)) as $got | (($owner | ascii_downcase) + "/" + ($repo | ascii_downcase)) as $want | $got == $want or ([$got, $want] | sort) == ["iap/pstack", "iap/pstack-hermes"])
                 | {key: [$c.created_at, $c.id], sha: $link.sha} ]
             | sort_by(.key) | last | .sha // empty
           ' <<<"$comments_json")"
