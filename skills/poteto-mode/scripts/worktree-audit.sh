@@ -34,6 +34,7 @@ fi
 
 repo=""
 transcripts=""
+transcripts_explicit=no
 while [ $# -gt 0 ]; do
 	case "$1" in
 		-h|--help)
@@ -42,15 +43,18 @@ while [ $# -gt 0 ]; do
 			;;
 		--transcripts-dir)
 			[ $# -ge 2 ] || { echo "error: --transcripts-dir requires a directory argument" >&2; exit 2; }
-			transcripts="$2"; shift 2 ;;
+			transcripts="$2"; transcripts_explicit=yes; shift 2 ;;
 		--transcripts-dir=*)
-			transcripts="${1#--transcripts-dir=}"; shift ;;
+			transcripts="${1#--transcripts-dir=}"; transcripts_explicit=yes; shift ;;
 		-*)
 			echo "unknown option: $1" >&2; exit 2 ;;
 		*)
 			repo="$1"; shift ;;
 	esac
 done
+if [ "$transcripts_explicit" = yes ] && [ -z "$transcripts" ]; then
+	echo "error: --transcripts-dir requires a non-empty directory argument" >&2; exit 2
+fi
 if [ -n "$transcripts" ]; then
 	case "$transcripts" in
 	/*) ;;
@@ -231,6 +235,9 @@ $cache_key"
 	    else
 		scan_rc=0
 		matches=$(mktemp)
+		trap 'rm -f "$matches"' EXIT
+		trap 'rm -f "$matches"; exit 130' INT
+		trap 'rm -f "$matches"; exit 143' TERM
 		rg -F -l -e "${wt}/" -e "${wt}\"" "$transcripts" > "$matches" 2>/dev/null || scan_rc=$?
 		if [ "$scan_rc" -gt 1 ]; then
 		    echo "warn: rg scan failed for $transcripts; transcript recency unavailable" >&2
@@ -254,6 +261,8 @@ $cache_key"
 		fi
 		rm -f "$matches"
 	    fi
+	else
+	    echo "warn: transcript store not found: $transcripts; recency unavailable" >&2
 	fi
 	recent=$([ "$last_ts" -gt 0 ] 2>/dev/null && [ $(( (now - last_ts) / 86400 )) -le 4 ] && echo yes || echo no)
 
@@ -263,17 +272,23 @@ $cache_key"
 			# recency could not be verified. On Hermes there is no Cursor
 			# transcript store, so recency is unavailable and rows land in
 			# "review" unless a human cross-checks session history.
-			if [ "$pr_fetch_failed" = yes ] || [ "$pr_lookup_failed" = yes ] \
-			    || [ "$recency_available" = no ]; then
-			    bucket=review
-			elif [ "$recent" = yes ]; then bucket=verify-recent-chat
+			if [ "$recent" = yes ]; then bucket=verify-recent-chat
+			elif [ "$pr_fetch_failed" = yes ] || [ "$pr_lookup_failed" = yes ] \
+				    || [ "$recency_available" = no ]; then
+				    bucket=review
 			elif [ "$merged" = YES ]; then
-			    # Qodo finding 1: a merged worktree without any chat
-			    # evidence must not become "safe" — recency was never
-			    # verified. Human look in "review" instead.
-			    if [ "$have_chat" = yes ]; then bucket=safe
-			    else bucket=review; fi
-			elif [ "$pr" != "-" ]; then bucket=safe
+				    # Qodo finding 1: a merged worktree without any chat
+				    # evidence must not become "safe" — recency was never
+				    # verified. Human look in "review" instead. An
+				    # alternate --transcripts-dir store is only partial
+				    # evidence (it may lag the live store), so its chats
+				    # route to verify-recent-chat, never safe.
+				    if [ "$have_chat" = yes ] && [ "$transcripts_explicit" = no ]; then bucket=safe
+				    elif [ "$have_chat" = yes ]; then bucket=verify-recent-chat
+				    else bucket=review; fi
+			elif [ "$pr" != "-" ]; then
+				    if [ "$transcripts_explicit" = yes ]; then bucket=verify-recent-chat
+				    else bucket=safe; fi
 			else bucket=review; fi ;;
 		esac ;;
 	esac

@@ -506,16 +506,24 @@ def test_empty_transcript_search_is_not_a_scan_failure(tmp_path):
     repo, wt = _discoverable_tree(tmp_path, "master")
     empty = tmp_path / "empty-transcripts"
     empty.mkdir()
+    marker = tmp_path / "rg-called"
+    bindir = _fake_bin(
+        tmp_path, "rg", f'#!/bin/bash\ntouch "{marker}"\nexit 1\n'
+    )
 
     result = subprocess.run(
         ["bash", str(AUDIT), str(repo), "--transcripts-dir", str(empty)],
         capture_output=True,
         text=True,
         check=False,
+        env=_env_with_bin(bindir),
     )
 
     # rg exit 1 (no matches) is a successful empty scan, not a failure; the
-    # merged worktree still lands in review via the have_chat rule.
+    # merged worktree still lands in review via the have_chat rule. The
+    # marker proves the search actually invoked rg on this lane.
+    assert marker.exists()
+    assert "rg not found" not in result.stderr
     assert "rg scan failed" not in result.stderr
     assert _row_for(result, wt)[-2] == "review"
 
@@ -625,3 +633,63 @@ def test_nonexistent_transcripts_dir_is_argument_error(tmp_path):
     )
     assert result.returncode == 2
     assert "is not a directory" in result.stderr
+
+
+def test_empty_explicit_transcripts_dir_rejected(tmp_path):
+    for argv in (["--transcripts-dir", ""], ["--transcripts-dir="]):
+        result = subprocess.run(
+            ["bash", str(AUDIT), *argv],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        assert result.returncode == 2, argv
+        assert "non-empty" in result.stderr, argv
+
+
+def test_recent_chat_signal_survives_gh_failure(tmp_path):
+    repo, wt = _discoverable_tree(tmp_path, "master")
+    store = tmp_path / "chatstore"
+    store.mkdir()
+    (store / "chat.jsonl").write_text(f"{wt}/\n", encoding="utf-8")
+    bindir = _fake_bin(tmp_path, "gh", "#!/bin/bash\nexit 1\n")
+
+    result = subprocess.run(
+        ["bash", str(AUDIT), str(repo), "--transcripts-dir", str(store)],
+        capture_output=True,
+        text=True,
+        check=False,
+        env=_env_with_bin(bindir),
+    )
+
+    # Known recent chat keeps its explicit verify-recent-chat signal even
+    # when PR lookup fails (never safe, but the playbook trigger survives).
+    cols = _row_for(result, wt)
+    assert cols[5] == "pr-unknown"
+    assert cols[6] != "-"
+    assert cols[-2] == "verify-recent-chat"
+
+
+def test_alternate_store_old_chat_is_not_safe(tmp_path):
+    repo, wt = _discoverable_tree(tmp_path, "master")
+    store = tmp_path / "chatstore"
+    store.mkdir()
+    chat = store / "chat.jsonl"
+    chat.write_text(f"{wt}/\n", encoding="utf-8")
+    old = chat.stat().st_mtime - 10 * 86400
+    os.utime(chat, (old, old))
+    bindir = _fake_bin(tmp_path, "gh", "#!/bin/bash\necho '[]'\n")
+
+    result = subprocess.run(
+        ["bash", str(AUDIT), str(repo), "--transcripts-dir", str(store)],
+        capture_output=True,
+        text=True,
+        check=False,
+        env=_env_with_bin(bindir),
+    )
+
+    # An alternate store's old chat is partial evidence: merged + chat from
+    # an explicit store routes to verify-recent-chat, never safe.
+    cols = _row_for(result, wt)
+    assert cols[2] == "YES"
+    assert cols[-2] == "verify-recent-chat"
