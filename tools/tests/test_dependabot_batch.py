@@ -715,6 +715,10 @@ def test_identity_accepts_rest_and_gh_bot_logins():
     assert dependabot_batch._identity_ok(_original(author="dependabot[bot]"), REPO)
     assert dependabot_batch._identity_ok(_original(author="app/dependabot"), REPO)
     assert not dependabot_batch._identity_ok(_original(author="app/human"), REPO)
+    # Cleanup alias: former-name metadata/argument names the same repo.
+    assert dependabot_batch._identity_ok(_original(repo="iap/pstack-hermes"), REPO)
+    assert dependabot_batch._identity_ok(_original(), "iap/pstack-hermes")
+    assert not dependabot_batch._identity_ok(_original(repo="evil/fork"), REPO)
 
 
 def test_repo_from_remote_parses_github_urls():

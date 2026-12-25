@@ -1296,7 +1296,7 @@ def _identity_ok(data: dict, repo: str) -> bool:
     # REST discovery path uses `dependabot[bot]`. Normalize the gh prefix.
     author = str((data.get("author") or {}).get("login") or "").removeprefix("app/")
     head_repo = str((data.get("headRepository") or {}).get("nameWithOwner") or "")
-    return author.casefold() in DEPENDABOT_AUTHORS and head_repo.casefold() == repo.casefold()
+    return author.casefold() in DEPENDABOT_AUTHORS and _same_repo(head_repo, repo)
 
 
 def cmd_close(args, runner=run) -> int:
