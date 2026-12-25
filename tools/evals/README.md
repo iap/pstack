@@ -13,7 +13,7 @@ as a pass) - re-asserting the tree after each stop. It catches the class behind
 network access for the clone; no provider credentials.
 
 The behavioral eval harness and its packs live in
-[iap/pstack-hermes-eval](https://github.com/iap/pstack-hermes-eval), so a
+[iap/pstack-eval](https://github.com/iap/pstack-eval), so a
 plugin install never carries a corpus of deliberately hostile strings.
 
 ## Run
