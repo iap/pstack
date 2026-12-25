@@ -215,7 +215,7 @@ $cache_key"
 	# 1 is a scan error and makes recency unavailable. A matched transcript
 	# whose mtime cannot be read also makes recency unavailable: never mark
 	# a merged worktree safe from an incomplete scan.
-	last="-"; last_ts=0; recency_available=no
+	last="-"; last_ts=0; recency_available=no; have_chat=no
 	if [ -d "$transcripts" ]; then
 	    if ! command -v rg >/dev/null 2>&1; then
 		echo "warn: rg not found; transcript recency unavailable for $wt" >&2
@@ -227,6 +227,7 @@ $cache_key"
 		    echo "warn: rg scan failed for $transcripts; transcript recency unavailable" >&2
 		else
 		    recency_available=yes
+		    if [ -s "$matches" ]; then have_chat=yes; fi
 		    f=$(while IFS= read -r tfile; do
 			mt=$(stat_mtime "$tfile")
 			[ -n "$mt" ] || { scan_failed=yes; continue; }
@@ -255,7 +256,13 @@ $cache_key"
 			    || [ "$recency_available" = no ]; then
 			    bucket=review
 			elif [ "$recent" = yes ]; then bucket=verify-recent-chat
-			elif [ "$merged" = YES ] || [ "$pr" != "-" ]; then bucket=safe
+			elif [ "$merged" = YES ]; then
+			    # Qodo finding 1: a merged worktree without any chat
+			    # evidence must not become "safe" — recency was never
+			    # verified. Human look in "review" instead.
+			    if [ "$have_chat" = yes ]; then bucket=safe
+			    else bucket=review; fi
+			elif [ "$pr" != "-" ]; then bucket=safe
 			else bucket=review; fi ;;
 		esac ;;
 	esac
