@@ -2,7 +2,14 @@ import { spawn } from "node:child_process";
 import { hostEnv } from "../host-env.ts";
 import { isLaterRun } from "./checks-order.ts";
 import type * as T from "./types.ts";
-import { nonEmpty, parsePrNumber } from "./types.ts";
+import {
+  CODERABBIT_APP_SLUG,
+  GREPTILE_APP_SLUG,
+  coderabbitAppBucket,
+  isCoderabbitIdentity,
+  nonEmpty,
+  parsePrNumber,
+} from "./types.ts";
 export const REVIEW_THREADS_QUERY =
   "\nquery ReviewThreads($owner: String!, $repo: String!, $pr: Int!, $after: String) {\n  repository(owner: $owner, name: $repo) {\n    pullRequest(number: $pr) {\n      reviewThreads(first: 100, after: $after) {\n        nodes {\n          id\n          isResolved\n          comments(first: 10) {\n            nodes {\n              body\n              createdAt\n              path\n              line\n              author { login }\n            }\n          }\n        }\n        pageInfo {\n          hasNextPage\n          endCursor\n        }\n      }\n    }\n  }\n}\n";
 export const PR_COMMIT_STATUS_QUERY =
@@ -863,14 +870,9 @@ async function fetchRollupChecks(
   } while (after !== null);
   return checks;
 }
-// Keep in sync with CODERABBIT_APP_SLUG in policy.ts.
-const CODERABBIT_APP_SLUG = "coderabbitai";
-// CodeRabbit identity: the name claims it, or the app provenance proves
-// it. Mirrors policy.ts so a slug-only identity also triggers (and is
-// replaced by) the authoritative GraphQL runs.
-const isCoderabbitIdentity = (check: T.Check): boolean =>
-  check.name.toLowerCase().includes("coderabbit") ||
-  check.appSlug === CODERABBIT_APP_SLUG;
+// CODERABBIT_APP_SLUG, isCoderabbitIdentity and coderabbitAppBucket are
+// imported from types.ts (shared with policy.ts, which already imports
+// from here, so the reverse would be circular).
 // Augmentation was attempted for these checks: provenanceAttempted marks
 // that an absent/wrong appSlug is unverified, not the CLI-only
 // back-compat case where the attempt never happened.
@@ -883,14 +885,7 @@ const markProvenanceAttemptedAll = (
 ): readonly T.Check[] => checks.map(markProvenanceAttempted);
 const coderabbitNormName = (name: string): string =>
   name.trim().toLowerCase();
-// App bucket mirrors policy.ts coderabbitAppBucket (verified / absent /
-// present-other) so dedup identity matches policy's grouping exactly.
-const coderabbitAppBucket = (check: T.Check): string =>
-  check.appSlug === CODERABBIT_APP_SLUG
-    ? "verified"
-    : check.appSlug === undefined
-      ? "absent"
-      : "present-other";
+// coderabbitAppBucket is imported from types.ts (shared with policy.ts).
 // Latest GraphQL coderabbit run per identity (normalized name + app
 // bucket): databaseId desc, then startedAt desc, then rollup order.
 // Older superseded runs are dropped here so they never enter ci.all
@@ -967,8 +962,7 @@ function augmentCoderabbitChecks(
     (nonEmpty(markProvenanceAttemptedAll(fast)) ?? fast)
   );
 }
-// Keep in sync with GREPTILE_APP_SLUG in policy.ts.
-const GREPTILE_APP_SLUG = "greptile-apps";
+// GREPTILE_APP_SLUG is imported from types.ts (shared with policy.ts).
 // Greptile identity: the name claims it, or the app provenance proves it.
 const isGreptileIdentity = (check: T.Check): boolean =>
   check.name.toLowerCase().includes("greptile") ||
