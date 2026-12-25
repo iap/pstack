@@ -653,6 +653,7 @@ def test_recent_chat_signal_survives_gh_failure(tmp_path):
     store.mkdir()
     (store / "chat.jsonl").write_text(f"{wt}/\n", encoding="utf-8")
     bindir = _fake_bin(tmp_path, "gh", "#!/bin/bash\nexit 1\n")
+    _fake_rg(tmp_path)
 
     result = subprocess.run(
         ["bash", str(AUDIT), str(repo), "--transcripts-dir", str(store)],
@@ -679,6 +680,7 @@ def test_alternate_store_old_chat_is_not_safe(tmp_path):
     old = chat.stat().st_mtime - 10 * 86400
     os.utime(chat, (old, old))
     bindir = _fake_bin(tmp_path, "gh", "#!/bin/bash\necho '[]'\n")
+    _fake_rg(tmp_path)
 
     result = subprocess.run(
         ["bash", str(AUDIT), str(repo), "--transcripts-dir", str(store)],
