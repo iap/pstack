@@ -455,6 +455,28 @@ def _fake_bin(tmp_path, name, body):
     return bindir
 
 
+def _fake_rg(tmp_path):
+    """Deterministic rg stand-in (grep-backed): CI runners may lack rg or
+    apply ignore rules the local dev machine does not, either of which
+    silently turns these transcript tests into rg-missing cases."""
+    return _fake_bin(
+        tmp_path,
+        "rg",
+        "#!/bin/bash\n"
+        "pats=(); dir=''\n"
+        "while [ $# -gt 0 ]; do\n"
+        '  case "$1" in\n'
+        "    -F|-l) shift ;;\n"
+        '    -e) pats+=("$2"); shift 2 ;;\n'
+        '    *) dir="$1"; shift ;;\n'
+        "  esac\n"
+        "done\n"
+        "args=(-rlF)\n"
+        'for p in "${pats[@]}"; do args+=(-e "$p"); done\n'
+        'exec grep "${args[@]}" "$dir"\n',
+    )
+
+
 def _env_with_bin(bindir, **extra):
     env = dict(os.environ)
     env["PATH"] = f"{bindir}:{env['PATH']}"
@@ -513,6 +535,7 @@ def test_unreadable_transcript_timestamp_voids_recency(tmp_path):
     )
     # PR lookup must succeed so ONLY the timestamp failure can void recency.
     _fake_bin(tmp_path, "gh", "#!/bin/bash\necho '[]'\n")
+    bindir = _fake_rg(tmp_path)
     marker = tmp_path / "stat-called"
 
     result = subprocess.run(
@@ -575,6 +598,7 @@ def test_relative_transcripts_dir_resolves_from_caller_cwd(tmp_path):
     relstore = caller / "relstore"
     relstore.mkdir(parents=True)
     (relstore / "chat.jsonl").write_text(f"{wt}/\n", encoding="utf-8")
+    bindir = _fake_rg(tmp_path)
 
     result = subprocess.run(
         ["bash", str(AUDIT), str(repo), "--transcripts-dir", "relstore"],
@@ -582,6 +606,7 @@ def test_relative_transcripts_dir_resolves_from_caller_cwd(tmp_path):
         text=True,
         check=False,
         cwd=str(caller),
+        env=_env_with_bin(bindir),
     )
 
     # The relative store resolves against the caller's cwd (before the
