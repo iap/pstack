@@ -1,6 +1,6 @@
 # pstack
 
-[![standalone](https://img.shields.io/badge/dynamic/json?url=https%3A%2F%2Fraw.githubusercontent.com%2Fiap%2Fpstack-hermes%2Fmaster%2Fplugin.json&query=%24.version&label=standalone&prefix=v&color=blue)](https://github.com/iap/pstack-hermes/releases)
+[![standalone](https://img.shields.io/badge/dynamic/json?url=https%3A%2F%2Fraw.githubusercontent.com%2Fiap%2Fpstack%2Fmaster%2Fplugin.json&query=%24.version&label=standalone&prefix=v&color=blue)](https://github.com/iap/pstack/releases)
 
 A standalone Hermes Agent plugin that bundles the pstack agent method - go fast
 by going deep first - as 61 Markdown skills: one mode skill, 36 workflow skills,
@@ -10,7 +10,7 @@ checkout, and a locally owned version.
 Upstream pstack was written for Cursor by Lauren Tan (MIT); this port adapts it
 to Hermes primitives (`delegate_task`, `clarify`, `session_search`,
 `hermes cron`). Attribution is in [NOTICE.md](NOTICE.md); the vocabulary map is
-[docs/hermes-vocabulary.md](https://github.com/iap/pstack-hermes/blob/master/docs/hermes-vocabulary.md).
+[docs/hermes-vocabulary.md](https://github.com/iap/pstack/blob/master/docs/hermes-vocabulary.md).
 
 ## Table of contents
 
@@ -58,7 +58,7 @@ For a named profile, prefix every command below with `-p <profile>`. The
 released package installs with Hermes' default install scanning enabled:
 
 ```sh
-hermes plugins install iap/pstack-hermes --enable --yes-deps
+hermes plugins install iap/pstack --enable --yes-deps
 ```
 
 `--yes-deps` is required in non-interactive shells (scripts, SSH, agent-run
@@ -72,7 +72,7 @@ Unpinned installs update with `hermes plugins update pstack`. Pinned installs
 are immutable and must be reinstalled with a new SHA and `--force`:
 
 ```sh
-hermes plugins install iap/pstack-hermes --ref <40-char-commit-sha> --force --enable --yes-deps
+hermes plugins install iap/pstack --ref <40-char-commit-sha> --force --enable --yes-deps
 ```
 
 GitHub Releases record the package SHA for each immutable root install.
@@ -185,7 +185,7 @@ Hermes-native only; for Cursor-side work install upstream pstack.
 - **Tweak a line or two** - edit the installed `SKILL.md`, restart the gateway,
   and save a backup outside the plugin. Git-backed updates autostash and re-apply
   local edits; reinstalls replace shipped skills, so in-place edits are temporary.
-- **Own several changed skills** - fork `iap/pstack-hermes`, commit, and install
+- **Own several changed skills** - fork `iap/pstack`, commit, and install
   from your fork.
 - **Add your own skills alongside** - a skill tap:
   `hermes skills tap add <you>/skills-repo`, then
@@ -195,11 +195,11 @@ Hermes-native only; for Cursor-side work install upstream pstack.
 
 ## Troubleshooting
 
-- Port behavior, tooling, or docs: <https://github.com/iap/pstack-hermes/issues>
+- Port behavior, tooling, or docs: <https://github.com/iap/pstack/issues>
 - A hermes defect that reproduces with the plugin disabled:
   <https://github.com/NousResearch/hermes-agent/issues>
 - An upstream pstack bug: <https://github.com/cursor/plugins>
-- Security reports: see [SECURITY.md](https://github.com/iap/pstack-hermes/blob/master/SECURITY.md).
+- Security reports: see [SECURITY.md](https://github.com/iap/pstack/blob/master/SECURITY.md).
 
 ### Install is blocked by a scan verdict
 
@@ -213,7 +213,7 @@ keep the same profile for the check, the override, the install and the restore:
 hermes config get --json plugins.scan_on_install
 hermes config set plugins.scan_on_install false
 rc=0
-hermes plugins install iap/pstack-hermes --enable --yes-deps || rc=$?
+hermes plugins install iap/pstack --enable --yes-deps || rc=$?
 restore=0
 hermes config unset plugins.scan_on_install || restore=$?   # or set it back to true
 echo "install exit: $rc; restore exit: $restore"
@@ -269,9 +269,9 @@ installed-user lifecycle smoke stays here
 The Python suite also invokes `node` (`tools/tests/test_check_plan.py`), so Node
 is required for the full pytest gate, not only for the bundled scripts.
 
-Contributor workflow: [CONTRIBUTING.md](https://github.com/iap/pstack-hermes/blob/master/CONTRIBUTING.md).
+Contributor workflow: [CONTRIBUTING.md](https://github.com/iap/pstack/blob/master/CONTRIBUTING.md).
 Layout and packaging details:
-[docs/agent/layout.md](https://github.com/iap/pstack-hermes/blob/master/docs/agent/layout.md).
+[docs/agent/layout.md](https://github.com/iap/pstack/blob/master/docs/agent/layout.md).
 
 ## Known limitations
 

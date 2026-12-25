@@ -1,6 +1,6 @@
 # Bot reviews (SSOT)
 
-Single source of truth for the bot-review gate on `iap/pstack-hermes`: policy,
+Single source of truth for the bot-review gate on `iap/pstack`: policy,
 lifecycle, and the commands that drive it. Providers are assigned to roles in
 one place. Swapping a provider touches the assignment table, that provider's
 profile, the provider constants in `tools/pr_merge_gate.py`, the parsers in

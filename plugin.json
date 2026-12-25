@@ -1,13 +1,13 @@
 {
   "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
   "name": "pstack",
-  "version": "1.12.1",
+  "version": "1.12.2",
   "description": "if you want to go fast, go deep first. pstack helps you write less, but higher quality code. rigorous agent workflows you can parallelize with confidence.",
   "author": {
     "name": "Lauren Tan (@poteto) + Iko (@iap)"
   },
-  "homepage": "https://github.com/iap/pstack-hermes",
-  "repository": "https://github.com/iap/pstack-hermes",
+  "homepage": "https://github.com/iap/pstack",
+  "repository": "https://github.com/iap/pstack",
   "license": "MIT",
   "keywords": [
     "pstack",

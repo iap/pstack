@@ -160,7 +160,7 @@ def test_assert_absent_fails_on_a_copy_outside_the_generation_cache(tmp_path):
 
 PINNED_REFUSAL_GIT = (
     "Plugin 'pstack' is pinned to 08db89f384c8fbf63ece78e6ec8d116dfd7b0aec. "
-    "To move it, run `hermes plugins install iap/pstack-hermes --force "
+    "To move it, run `hermes plugins install iap/pstack --force "
     "--ref <40-character commit SHA>`."
 )
 PINNED_REFUSAL_TRANSACTION = (
@@ -214,7 +214,7 @@ def test_install_forwards_timeout(monkeypatch):
         return 0, ""
 
     monkeypatch.setattr(smoke, "run", fake_run)
-    smoke.install("hermes", {}, "iap/pstack-hermes", "abc123", timeout=1234)
+    smoke.install("hermes", {}, "iap/pstack", "abc123", timeout=1234)
     assert captured["timeout"] == 1234
     assert captured["cmd"][-2:] == ["--ref", "abc123"]
 

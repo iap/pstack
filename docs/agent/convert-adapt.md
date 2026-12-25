@@ -45,7 +45,7 @@ Then run `tools/validate.py` and confirm the R1 check passes.
 ## Adapt upstream content
 
 Ports from upstream are reviewed batches, tracked in GitHub issues
-(current re-baseline: [#537](https://github.com/iap/pstack-hermes/issues/537)):
+(current re-baseline: [#537](https://github.com/iap/pstack/issues/537)):
 
 1. Diff three ways, grouped by skill: the starting commit (below)
    against current upstream, and current upstream against the current

@@ -76,8 +76,10 @@ Keep each procedure in one guide. Link new topics here and in the
 
 ## Product policy
 
-- Keep the plugin name `pstack` and repository `iap/pstack-hermes`. Target
-  `master` here. Resolve the consumer's trunk at runtime in shipped code.
+- Keep the plugin name `pstack` and repository `iap/pstack` (renamed from
+  `iap/pstack-hermes` 2026-12-25; supersedes the #100 no-rename rule).
+  Target `master` here. Resolve the consumer's trunk at runtime in shipped
+  code.
 - Default to `github` with `gh`. Missing stack and saved `graphite` values
   resolve to `github`. Explicit `local` uses Git only. Never require `gt`
   or implement GitLab support. See [portable defaults](docs/agent/portable-defaults.md)

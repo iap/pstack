@@ -121,7 +121,11 @@ GIT_COMMAND_TRUNK_RE = re.compile(
     r"|\bgit[ \t]+pull[ \t]+(?:[^\s`]+[ \t]+)?(?<![\w/$/-])(?:master|main)\b"
     r"|\bgit[ \t]+show[ \t]+[^`\n;&|:]*(?<![\w/$/-])(?:master|main)(?::|\b)"
 )
-LEGACY_REPO = "iap/pstack-hermes"
+LEGACY_REPO = "iap/pstack"
+# Former name (renamed 2026-12-25): its pstack/ subdirectory routes are
+# equally stale, so the scanner checks both slugs. Root installs under the
+# former name stay valid (GitHub redirects) and are not flagged.
+LEGACY_ALIASES = ("iap/pstack-hermes",)
 LEGACY_PREFIX_TERMINATORS = " \t\r\n/`'\"(=:"
 LEGACY_TOKEN_BOUNDARIES = " \t\r\n`'\"(=<>[]{};,!#|*_~"
 LEGACY_NAME_CONTINUATIONS = frozenset(
@@ -219,7 +223,7 @@ def _subdir_token_ends(rest: str) -> bool:
     return len(rest) == 1 or rest[1] not in LEGACY_NAME_CONTINUATIONS
 
 
-def _legacy_target(text: str, pos: int) -> bool:
+def _legacy_target(text: str, pos: int, repo: str = LEGACY_REPO) -> bool:
     """True when the repo name at *pos* points at the removed `pstack/` subdir."""
     if pos > 0:
         separator = text[pos - 1]
@@ -227,7 +231,7 @@ def _legacy_target(text: str, pos: int) -> bool:
             return False
         if separator in "/:" and not _github_repo_prefix(text, pos):
             return False
-    tail = text[pos + len(LEGACY_REPO) :].lower()
+    tail = text[pos + len(repo) :].lower()
     if tail.startswith(".git"):
         tail = tail[4:]
     if tail.startswith("/tree/"):
@@ -421,21 +425,22 @@ def check_stale_install_route(root: Path = ROOT) -> list[str]:
                 f"{rel}:{lineno}: stale subdirectory-install route: {snippet}"
             )
         lower = text.lower()
-        start = 0
-        while True:
-            pos = lower.find(LEGACY_REPO, start)
-            if pos == -1:
-                break
-            if _legacy_target(text, pos):
-                lineno = text.count("\n", 0, pos) + 1
-                line_end = text.find("\n", pos)
-                snippet = " ".join(
-                    text[pos : line_end if line_end != -1 else len(text)].split()
-                )
-                problems.append(
-                    f"{rel}:{lineno}: stale subdirectory-install route: {snippet}"
-                )
-            start = pos + len(LEGACY_REPO)
+        for legacy_repo in (LEGACY_REPO, *LEGACY_ALIASES):
+            start = 0
+            while True:
+                pos = lower.find(legacy_repo, start)
+                if pos == -1:
+                    break
+                if _legacy_target(text, pos, legacy_repo):
+                    lineno = text.count("\n", 0, pos) + 1
+                    line_end = text.find("\n", pos)
+                    snippet = " ".join(
+                        text[pos : line_end if line_end != -1 else len(text)].split()
+                    )
+                    problems.append(
+                        f"{rel}:{lineno}: stale subdirectory-install route: {snippet}"
+                    )
+                start = pos + len(legacy_repo)
     return problems
 
 

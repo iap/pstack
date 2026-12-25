@@ -27,7 +27,7 @@ counted when GitHub reports the check run's app as ``coderabbitai``.
 Usage::
 
     python tools/pr_merge_gate.py 203
-    python tools/pr_merge_gate.py 203 --repo iap/pstack-hermes
+    python tools/pr_merge_gate.py 203 --repo iap/pstack
     python tools/pr_merge_gate.py 203 --json check-runs.json --body-file body.md
     python tools/pr_merge_gate.py 203 --json check-runs.json --body-file body.md --allow-incomplete
     python tools/pr_merge_gate.py 203 --preview
@@ -358,12 +358,28 @@ def _commit_links(text: str) -> list[tuple[str, str, str]]:
     ]
 
 
+_FORMER_REPO = "iap/pstack-hermes"  # renamed to iap/pstack 2026-12-25
+
+
+def _same_repo_name(got: str, want: str) -> bool:
+    """Case-insensitive repo equality, aliasing the pre-rename slug.
+
+    Pre-rename Qodo comments link commits under the former slug; they
+    certify the same repository and must keep counting. Other repos never
+    match through the alias.
+    """
+    g, w = got.casefold(), want.casefold()
+    if g == w:
+        return True
+    return {g, w} == {"iap/pstack", _FORMER_REPO}
+
+
 def _owned(link: tuple[str, str, str], repo: str | None) -> bool:
     """True when the link's repository is the PR's (or no repo is known)."""
     if not repo or "/" not in repo:
         return True
     owner, _, name = repo.partition("/")
-    return link[0].casefold() == owner.casefold() and link[1].casefold() == name.casefold()
+    return _same_repo_name(f"{link[0]}/{link[1]}", f"{owner}/{name}")
 
 
 def _reviewed_head_of(body: str, repo: str | None = None) -> str | None:
@@ -1417,7 +1433,7 @@ def _ledger_applies(head_repo: str | None, repo: str) -> bool:
 
     GitHub owner/repo names are case-insensitive, so compare casefolded.
     """
-    return head_repo is not None and head_repo.casefold() == repo.casefold()
+    return head_repo is not None and _same_repo_name(head_repo, repo)
 
 
 def _check_runs_url(repo: str, sha: str) -> str:
@@ -1628,7 +1644,7 @@ def main(argv: list[str] | None = None) -> int:
         description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
     )
     ap.add_argument("pr", type=int, help="pull request number")
-    ap.add_argument("--repo", default="iap/pstack-hermes", help="owner/name (default: this project)")
+    ap.add_argument("--repo", default="iap/pstack", help="owner/name (default: this project)")
     ap.add_argument("--json", dest="runs_file", default="", help="read check runs from a file")
     ap.add_argument(
         "--check-runs-line",
