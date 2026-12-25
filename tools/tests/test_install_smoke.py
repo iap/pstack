@@ -277,15 +277,17 @@ def test_listed_requires_a_successful_parse(monkeypatch):
     )
     assert smoke.listed("hermes", {}, timeout=5) is None
 
+    # Present but with no status field: enablement is unverified, never a
+    # pass - presence alone is not affirmative evidence of activation.
     monkeypatch.setattr(
         smoke, "run", lambda *a, **k: (0, '[{"name": "pstack"}]\nwarning: catalog unreachable')
     )
-    assert smoke.listed("hermes", {}, timeout=5) is True
+    assert smoke.listed("hermes", {}, timeout=5) == "unverified"
 
     monkeypatch.setattr(
         smoke, "run", lambda *a, **k: (0, '{"plugins": [{"name": "pstack"}]}\nwarning: x')
     )
-    assert smoke.listed("hermes", {}, timeout=5) is True
+    assert smoke.listed("hermes", {}, timeout=5) == "unverified"
 
     monkeypatch.setattr(
         smoke, "run", lambda *a, **k: (0, "[]\nwarning: pstack was removed")

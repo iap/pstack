@@ -207,8 +207,8 @@ def listing_status(entries: object, name: str) -> bool | None:
     """Enabled status of *name* in listing output; None when no shape carries one.
 
     `hermes plugins list --json` rows carry a `status` field; accept a
-    boolean `enabled` field too. Unknown shapes stay unknown (None) so the
-    tolerant membership test remains the fallback.
+    boolean `enabled` field too. Unknown shapes stay unknown (None); the
+    caller treats that as unverified enablement, never as a pass.
     """
     if isinstance(entries, dict):
         keyed = entries.get(name)
@@ -233,11 +233,13 @@ def listing_status(entries: object, name: str) -> bool | None:
 
 
 def listed(hermes: str, env: dict[str, str], timeout: int) -> bool | str | None:
-    """Listing state of the plugin: True (listed, not known-disabled), False
-    (absent), "disabled" (listed but disabled), or None (listing unusable).
+    """Listing state of the plugin: True (listed and affirmatively enabled),
+    False (absent), "disabled" (listed but disabled), "unverified" (listed
+    but the listing carries no status field), or None (listing unusable).
 
-    Absent and disabled stay distinct: the post-remove check requires
-    exactly False, so a disabled leftover entry cannot pass as removed."""
+    Absent, disabled, and unverified stay distinct: the post-remove check
+    requires exactly False, and only an affirmative status passes install,
+    so neither a disabled nor an unverifiable entry can pass either check."""
     rc, out = run(
         [hermes, "plugins", "list", "--json", "--user"],
         env=env,
@@ -260,10 +262,14 @@ def listed(hermes: str, env: dict[str, str], timeout: int) -> bool | str | None:
     if not listing_contains(parsed, PLUGIN_NAME):
         return False
     # Present but disabled (dependency consent skipped, Windows long-path
-    # admission failure) must not pass as installed; unknown shapes (no
-    # status field) keep the tolerant membership verdict.
-    if listing_status(parsed, PLUGIN_NAME) is False:
+    # admission failure) must not pass as installed, and neither may a
+    # listing whose shape carries no status field: presence alone is not
+    # affirmative evidence of enablement.
+    status = listing_status(parsed, PLUGIN_NAME)
+    if status is False:
         return "disabled"
+    if status is None:
+        return "unverified"
     return True
 
 
@@ -414,6 +420,8 @@ def main(argv: list[str] | None = None) -> int:
                 if listing is None
                 else "listed but disabled"
                 if listing == "disabled"
+                else "listed but enablement unverified (no status field)"
+                if listing == "unverified"
                 else "not listed"
             )
             raise StepFailed(f"plugin is {reason} after install")

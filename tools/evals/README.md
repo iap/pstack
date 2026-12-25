@@ -31,4 +31,8 @@ The default install target is `iap/pstack` (`--identifier` override). On
 Windows, point `TEMP`/`TMP` at a short directory first: the throwaway home
 lives under `%TEMP%`, and deep paths can exceed the Windows limit during
 admission sync, leaving the plugin installed but disabled (the smoke now
-fails on that state instead of passing silently).
+fails on that state instead of passing silently). The `--validate` step is
+the one boundary exception: `validate.py` discovers its loader (and the
+`hermes` binary for its read-only doctor stage) under the caller's
+`HERMES_HOME`, the staged package copy it checks lives in a temp dir, and
+the install lifecycle steps themselves stay in the throwaway home.
