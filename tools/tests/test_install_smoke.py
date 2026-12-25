@@ -186,6 +186,21 @@ def test_listing_contains_ignores_unrelated_shapes():
     assert not smoke.listing_contains([], "pstack")
 
 
+def test_listing_status_reads_status_and_enabled_fields():
+    assert smoke.listing_status([{"name": "pstack", "status": "enabled"}], "pstack") is True
+    assert smoke.listing_status([{"name": "pstack", "status": "disabled"}], "pstack") is False
+    assert smoke.listing_status({"pstack": {"enabled": False}}, "pstack") is False
+    assert smoke.listing_status([{"name": "pstack"}], "pstack") is None
+    assert smoke.listing_status([{"name": "other", "status": "disabled"}], "pstack") is None
+
+
+def test_listed_rejects_present_but_disabled(monkeypatch):
+    monkeypatch.setattr(
+        smoke, "run", lambda *a, **k: (0, '[{"name": "pstack", "status": "disabled"}]')
+    )
+    assert smoke.listed("hermes", {}, timeout=5) is False
+
+
 def test_parse_args_default_timeout():
     args = smoke.parse_args([])
     assert args.timeout == 1800

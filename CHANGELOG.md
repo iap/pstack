@@ -2,6 +2,22 @@
 
 All notable changes to the pstack-hermes port tooling will be documented in this file.
 
+## [1.12.3] - 2026-12-25
+
+### Fixed
+- Release-notes install commands now include `--yes-deps` (required for
+  non-interactive installs or the plugin stays disabled).
+- `tools/evals/install_smoke.py`: the post-install listing must show `pstack`
+  enabled, not merely present (a plugin left disabled after install now
+  fails the smoke); `--validate` runs `validate.py` against the caller's
+  Hermes home instead of the throwaway smoke home, which has no loader
+  checkout.
+- Windows: the bash-probe helpers in the worktree-audit and portability
+  test modules no longer launch subprocesses at collection time; the
+  documented Windows lane (`-m "not needs_bash"`) is unchanged.
+- README in-repo doc links are relative instead of absolute `blob/master`
+  URLs, so future repository renames cannot stale them.
+
 ## [1.12.2] - 2026-12-25
 
 ### Changed

@@ -10,7 +10,7 @@ checkout, and a locally owned version.
 Upstream pstack was written for Cursor by Lauren Tan (MIT); this port adapts it
 to Hermes primitives (`delegate_task`, `clarify`, `session_search`,
 `hermes cron`). Attribution is in [NOTICE.md](NOTICE.md); the vocabulary map is
-[docs/hermes-vocabulary.md](https://github.com/iap/pstack/blob/master/docs/hermes-vocabulary.md).
+[docs/hermes-vocabulary.md](docs/hermes-vocabulary.md).
 
 ## Table of contents
 
@@ -199,7 +199,7 @@ Hermes-native only; for Cursor-side work install upstream pstack.
 - A hermes defect that reproduces with the plugin disabled:
   <https://github.com/NousResearch/hermes-agent/issues>
 - An upstream pstack bug: <https://github.com/cursor/plugins>
-- Security reports: see [SECURITY.md](https://github.com/iap/pstack/blob/master/SECURITY.md).
+- Security reports: see [SECURITY.md](SECURITY.md).
 
 ### Install is blocked by a scan verdict
 
@@ -269,9 +269,9 @@ installed-user lifecycle smoke stays here
 The Python suite also invokes `node` (`tools/tests/test_check_plan.py`), so Node
 is required for the full pytest gate, not only for the bundled scripts.
 
-Contributor workflow: [CONTRIBUTING.md](https://github.com/iap/pstack/blob/master/CONTRIBUTING.md).
+Contributor workflow: [CONTRIBUTING.md](CONTRIBUTING.md).
 Layout and packaging details:
-[docs/agent/layout.md](https://github.com/iap/pstack/blob/master/docs/agent/layout.md).
+[docs/agent/layout.md](docs/agent/layout.md).
 
 ## Known limitations
 

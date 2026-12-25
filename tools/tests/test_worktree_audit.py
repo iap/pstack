@@ -1,4 +1,5 @@
 import subprocess
+import sys
 from pathlib import Path
 
 import pytest
@@ -17,6 +18,10 @@ def _bash_available() -> bool:
     `_audit` passes it: Git Bash/MSYS and native POSIX bash can, WSL cannot
     (those tests run on the POSIX CI lane; here they skip instead of failing).
     """
+    if sys.platform == "win32":
+        # The Windows lane deselects needs_bash (Git Bash can hang); never
+        # launch probe subprocesses at collection time on Windows.
+        return False
     try:
         proc = subprocess.run(
             ["bash", "-c", "exit 0"], capture_output=True, timeout=10

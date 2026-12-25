@@ -190,6 +190,48 @@ def listing_contains(entries: object, name: str) -> bool:
     return False
 
 
+def _entry_status(entry: dict, name: str) -> bool | None:
+    """Enabled status of one listing entry; None when the entry carries none."""
+    if entry.get("name") != name:
+        return None
+    status = entry.get("status")
+    if isinstance(status, str) and status.strip():
+        return status.strip().lower() == "enabled"
+    enabled = entry.get("enabled")
+    if isinstance(enabled, bool):
+        return enabled
+    return None
+
+
+def listing_status(entries: object, name: str) -> bool | None:
+    """Enabled status of *name* in listing output; None when no shape carries one.
+
+    `hermes plugins list --json` rows carry a `status` field; accept a
+    boolean `enabled` field too. Unknown shapes stay unknown (None) so the
+    tolerant membership test remains the fallback.
+    """
+    if isinstance(entries, dict):
+        keyed = entries.get(name)
+        if isinstance(keyed, dict):
+            result = _entry_status({**keyed, "name": name}, name)
+            if result is not None:
+                return result
+        result = _entry_status(entries, name)
+        if result is not None:
+            return result
+        for value in entries.values():
+            result = listing_status(value, name)
+            if result is not None:
+                return result
+        return None
+    if isinstance(entries, list):
+        for entry in entries:
+            result = listing_status(entry, name)
+            if result is not None:
+                return result
+    return None
+
+
 def listed(hermes: str, env: dict[str, str], timeout: int) -> bool | None:
     """Whether the plugin is listed; None when the listing is unusable."""
     rc, out = run(
@@ -211,7 +253,12 @@ def listed(hermes: str, env: dict[str, str], timeout: int) -> bool | None:
         # traceback mentioning the name must not satisfy the check, and a
         # broken command must not pass the post-remove check either.
         return None
-    return listing_contains(parsed, PLUGIN_NAME)
+    if not listing_contains(parsed, PLUGIN_NAME):
+        return False
+    # Present but disabled (dependency consent skipped, Windows long-path
+    # admission failure) must not pass as installed; unknown shapes (no
+    # status field) keep the tolerant membership verdict.
+    return listing_status(parsed, PLUGIN_NAME) is not False
 
 
 def assert_tree(installed: Path, expected_skills: int | None) -> dict[str, str]:
@@ -356,7 +403,7 @@ def main(argv: list[str] | None = None) -> int:
         facts.update(assert_tree(installed, expected_for_assert))
         listing = listed(hermes, env, args.timeout)
         if listing is not True:
-            reason = "listing unreadable" if listing is None else "not listed"
+            reason = "listing unreadable" if listing is None else "not listed/enabled"
             raise StepFailed(f"plugin is {reason} after install")
 
         print(f"[{next(step)}/{total}] hermes plugins doctor --ci")
@@ -414,6 +461,15 @@ def main(argv: list[str] | None = None) -> int:
 
         if args.validate:
             print(f"[{next(step)}/{total}] validate.py --require-gold against the installed tree")
+            # validate.py locates the hermes loader under HERMES_HOME/hermes-agent;
+            # the throwaway smoke home has no checkout, so restore the caller's
+            # home (or drop the override so its platform default applies).
+            validate_env = dict(env)
+            caller_home = os.environ.get("HERMES_HOME")
+            if caller_home:
+                validate_env["HERMES_HOME"] = caller_home
+            else:
+                validate_env.pop("HERMES_HOME", None)
             out = run(
                 [
                     sys.executable,
@@ -422,7 +478,7 @@ def main(argv: list[str] | None = None) -> int:
                     str(find_installed(home)),
                     "--require-gold",
                 ],
-                env=env,
+                env=validate_env,
                 timeout=args.timeout,
             )[1]
             facts["gold"] = next(
