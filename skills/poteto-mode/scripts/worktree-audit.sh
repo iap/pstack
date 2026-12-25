@@ -211,15 +211,37 @@ $cache_key"
 	# followed by "/" or a quote so glint-482 does not match glint-482-r37.
 	# Fixed-string matching: worktree paths are literal, not regexes, so
 	# metacharacters (., +, *, [, ]) cannot cause false matches or misses.
+	# rg exit 1 means "no matches" (a successful empty scan); anything above
+	# 1 is a scan error and makes recency unavailable. A matched transcript
+	# whose mtime cannot be read also makes recency unavailable: never mark
+	# a merged worktree safe from an incomplete scan.
 	last="-"; last_ts=0; recency_available=no
-	if command -v rg >/dev/null 2>&1 && [ -d "$transcripts" ]; then
-	    recency_available=yes
-	    f=$(rg -F -l -e "${wt}/" -e "${wt}\"" "$transcripts" 2>/dev/null \
-	        | while IFS= read -r tfile; do mt=$(stat_mtime "$tfile"); [ -n "$mt" ] && printf '%s %s\n' "$mt" "$tfile"; done | sort -rn | head -1)
-	    if [ -n "$f" ]; then last_ts=$(echo "$f" | awk '{print $1}')
-	    last=$(date_epoch "$last_ts"); fi
-	elif [ -d "$transcripts" ]; then
-	    echo "warn: rg not found; transcript recency unavailable for $wt" >&2
+	if [ -d "$transcripts" ]; then
+	    if ! command -v rg >/dev/null 2>&1; then
+		echo "warn: rg not found; transcript recency unavailable for $wt" >&2
+	    else
+		scan_failed=no
+		matches=$(mktemp)
+		rg -F -l -e "${wt}/" -e "${wt}\"" "$transcripts" > "$matches" 2>/dev/null || scan_failed=yes
+		if [ "$scan_failed" = yes ]; then
+		    echo "warn: rg scan failed for $transcripts; transcript recency unavailable" >&2
+		else
+		    recency_available=yes
+		    f=$(while IFS= read -r tfile; do
+			mt=$(stat_mtime "$tfile")
+			[ -n "$mt" ] || { scan_failed=yes; continue; }
+			printf '%s %s\n' "$mt" "$tfile"
+		    done < "$matches" | sort -rn | head -1)
+		    rm -f "$matches"
+		    if [ "$scan_failed" = yes ]; then
+			echo "warn: transcript timestamp lookup failed for $wt; recency unavailable" >&2
+			recency_available=no
+		    elif [ -n "$f" ]; then
+			last_ts=$(echo "$f" | awk '{print $1}')
+			last=$(date_epoch "$last_ts")
+		    fi
+		fi
+	    fi
 	fi
 	recent=$([ "$last_ts" -gt 0 ] 2>/dev/null && [ $(( (now - last_ts) / 86400 )) -le 4 ] && echo yes || echo no)
 
