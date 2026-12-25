@@ -15,8 +15,6 @@ All notable changes to the pstack-hermes port tooling will be documented in this
 - Windows: the bash-probe helpers in the worktree-audit and portability
   test modules no longer launch subprocesses at collection time; the
   documented Windows lane (`-m "not needs_bash"`) is unchanged.
-- README in-repo doc links are relative instead of absolute `blob/master`
-  URLs, so future repository renames cannot stale them.
 
 ## [1.12.2] - 2026-12-25
 

@@ -232,8 +232,12 @@ def listing_status(entries: object, name: str) -> bool | None:
     return None
 
 
-def listed(hermes: str, env: dict[str, str], timeout: int) -> bool | None:
-    """Whether the plugin is listed; None when the listing is unusable."""
+def listed(hermes: str, env: dict[str, str], timeout: int) -> bool | str | None:
+    """Listing state of the plugin: True (listed, not known-disabled), False
+    (absent), "disabled" (listed but disabled), or None (listing unusable).
+
+    Absent and disabled stay distinct: the post-remove check requires
+    exactly False, so a disabled leftover entry cannot pass as removed."""
     rc, out = run(
         [hermes, "plugins", "list", "--json", "--user"],
         env=env,
@@ -258,7 +262,9 @@ def listed(hermes: str, env: dict[str, str], timeout: int) -> bool | None:
     # Present but disabled (dependency consent skipped, Windows long-path
     # admission failure) must not pass as installed; unknown shapes (no
     # status field) keep the tolerant membership verdict.
-    return listing_status(parsed, PLUGIN_NAME) is not False
+    if listing_status(parsed, PLUGIN_NAME) is False:
+        return "disabled"
+    return True
 
 
 def assert_tree(installed: Path, expected_skills: int | None) -> dict[str, str]:
@@ -403,7 +409,13 @@ def main(argv: list[str] | None = None) -> int:
         facts.update(assert_tree(installed, expected_for_assert))
         listing = listed(hermes, env, args.timeout)
         if listing is not True:
-            reason = "listing unreadable" if listing is None else "not listed/enabled"
+            reason = (
+                "listing unreadable"
+                if listing is None
+                else "listed but disabled"
+                if listing == "disabled"
+                else "not listed"
+            )
             raise StepFailed(f"plugin is {reason} after install")
 
         print(f"[{next(step)}/{total}] hermes plugins doctor --ci")

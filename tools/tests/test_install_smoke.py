@@ -198,7 +198,9 @@ def test_listed_rejects_present_but_disabled(monkeypatch):
     monkeypatch.setattr(
         smoke, "run", lambda *a, **k: (0, '[{"name": "pstack", "status": "disabled"}]')
     )
-    assert smoke.listed("hermes", {}, timeout=5) is False
+    # Distinct from absent (False): the post-remove check requires exactly
+    # False, so a disabled leftover entry must not pass as removed.
+    assert smoke.listed("hermes", {}, timeout=5) == "disabled"
 
 
 def test_parse_args_default_timeout():
