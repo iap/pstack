@@ -129,7 +129,7 @@ selection exists via the official opt-in `advanced-delegation` plugin
 `profile_routes` selects a profile with `profile`; needs Hermes >=0.22.5,
 installed per profile) - not bundled or enabled by default, and never a
 raw slug. Guarded live by the `delegate_routing`
-smoke check in [iap/pstack-hermes-eval](https://github.com/iap/pstack-hermes-eval).
+smoke check in [iap/pstack-eval](https://github.com/iap/pstack-eval).
 
 ## Example `pstack-models.json`
 

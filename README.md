@@ -267,7 +267,7 @@ bun run typecheck
 ```
 
 Behavioral evals and the golden-task harness live in the companion repository
-[iap/pstack-hermes-eval](https://github.com/iap/pstack-hermes-eval). The
+[iap/pstack-eval](https://github.com/iap/pstack-eval). The
 installed-user lifecycle smoke stays here
 (`tools/evals/install_smoke.py`).
 
