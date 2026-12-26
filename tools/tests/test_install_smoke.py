@@ -139,6 +139,18 @@ def test_prepare_unpinned_source_clones_and_checks_out_ref(tmp_path, monkeypatch
     assert uri.startswith("file:///")
 
 
+def test_prepare_unpinned_source_passes_ssh_url_through(tmp_path, monkeypatch):
+    seen = []
+
+    def fake_run(cmd, **kwargs):
+        seen.append(cmd)
+        return subprocess.CompletedProcess(cmd, 0, "", "")
+
+    monkeypatch.setattr(smoke.subprocess, "run", fake_run)
+    smoke.prepare_unpinned_source("git@github.com:iap/pstack.git", "b" * 40, tmp_path / "src")
+    assert seen[0][3] == "git@github.com:iap/pstack.git"
+
+
 def test_assert_absent_passes_after_remove(tmp_path):
     tree = make_tree(tmp_path)
     shutil.rmtree(tree)

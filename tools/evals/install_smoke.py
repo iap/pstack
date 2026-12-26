@@ -366,8 +366,8 @@ def prepare_unpinned_source(identifier: str, ref: str, dest: Path, timeout: floa
     accepts a file:// URL and installs that clone's HEAD without pinning,
     which keeps the tested package identical across every step.
     """
-    if "://" in identifier:
-        url = identifier
+    if "://" in identifier or "@" in identifier or ":" in identifier:
+        url = identifier  # explicit URL or scp-style SSH target (git@host:owner/repo.git)
     else:
         parts = identifier.split("/")
         url = f"https://github.com/{identifier}.git" if len(parts) == 2 and all(parts) else identifier
