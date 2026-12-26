@@ -81,6 +81,47 @@ def test_install_commands_reject_contradictory_scan_advice(tmp_path):
     assert any("contradicts the fork/custom scan rule" in item for item in problems)
 
 
+def test_install_commands_catch_subcommand_continuation_and_comment_flag(tmp_path):
+    root = _install_tree(tmp_path, "`hermes plugins install iap/pstack --enable --yes-deps`\n")
+    _write(
+        root / "docs" / "USING.md",
+        "`hermes plugins  install iap/pstack --enable`\n"
+        "`hermes plugins install iap/pstack --enable # add --yes-deps`\n"
+        "`hermes plugins install iap/pstack --enable; echo --yes-deps`\n",
+    )
+    problems = check_docs.check_install_commands(root)
+    assert sum("omits --yes-deps" in item for item in problems) == 3
+
+
+def test_install_commands_accept_negated_scan_prohibition(tmp_path):
+    root = _install_tree(tmp_path, "`hermes plugins install iap/pstack --enable --yes-deps`\n")
+    readme = (root / "README.md").read_text(encoding="utf-8")
+    _write(root / "README.md", readme + "Never disable scanning for forks or custom sources.\n")
+    assert check_docs.check_install_commands(root) == []
+
+
+def test_install_commands_reject_config_set_scan_override_for_forks(tmp_path):
+    root = _install_tree(tmp_path, "`hermes plugins install iap/pstack --enable --yes-deps`\n")
+    readme = (root / "README.md").read_text(encoding="utf-8")
+    _write(
+        root / "README.md",
+        readme + "For forks, run `hermes config set plugins.scan_on_install false`.\n",
+    )
+    problems = check_docs.check_install_commands(root)
+    assert any("contradicts the fork/custom scan rule" in item for item in problems)
+
+
+def test_install_commands_report_physical_line_after_continuation(tmp_path):
+    root = _install_tree(tmp_path, "`hermes plugins install iap/pstack --enable --yes-deps`\n")
+    _write(
+        root / "docs" / "USING.md",
+        "`hermes plugins install iap/pstack \\\n  --enable --yes-deps`\n"
+        "`hermes plugins install iap/pstack --enable`\n",
+    )
+    problems = check_docs.check_install_commands(root)
+    assert any("docs/USING.md:3:" in item for item in problems)
+
+
 def test_install_commands_fail_without_scan_section(tmp_path):
     root = _install_tree(tmp_path, "`hermes plugins install iap/pstack --enable --yes-deps`\n")
     _write(root / "README.md", "`hermes plugins install iap/pstack --enable --yes-deps`\n")

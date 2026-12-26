@@ -1602,7 +1602,7 @@ INSTALL_COMMAND_FILES = (
     "skills/setup-pstack/SKILL.md",
     ".github/workflows/release.yml",
 )
-INSTALL_CMD_RE = re.compile(r"plugins install\b")
+INSTALL_CMD_RE = re.compile(r"plugins\s+install\b")
 # Advice that disables install scanning *for* fork/custom sources contradicts
 # the trusted-source-only override both surfaces state; phrase presence alone
 # would let it pass, so match the actionable instruction instead.
@@ -1610,7 +1610,21 @@ CONTRADICTORY_SCAN_RES = (
     re.compile(r"disable\s+(?:install\s+)?scanning[^.\n]{0,60}\bfor\b[^.\n]{0,30}\b(?:forks?|custom)\b", re.I),
     re.compile(r"scan_on_install\s*[:=]\s*false[^.\n]{0,60}\b(?:forks?|custom)\b", re.I),
     re.compile(r"\b(?:forks?|custom sources)\b[^.\n]{0,40}\b(?:may|can|should)\s+disable\b", re.I),
+    re.compile(r"\b(?:forks?|custom)\b[^.\n]{0,80}config\s+set\s+plugins\.scan_on_install\s+false\b", re.I),
+    re.compile(r"config\s+set\s+plugins\.scan_on_install\s+false\b[^.\n]{0,60}\b(?:forks?|custom)\b", re.I),
 )
+# A prohibition ("never disable scanning for forks") is the rule itself, not
+# contradictory advice: a match immediately governed by never/not/no is skipped.
+NEGATION_TAIL_RE = re.compile(r"\b(?:never|not|no)\s*$", re.I)
+
+
+def _has_unnegated_match(pattern: re.Pattern, text: str) -> bool:
+    for match in pattern.finditer(text):
+        prefix = text[max(0, match.start() - 40) : match.start()]
+        sentence = prefix.rsplit(".", 1)[-1]
+        if not NEGATION_TAIL_RE.search(sentence.rstrip()):
+            return True
+    return False
 
 
 def check_install_commands(root: Path = ROOT) -> list[str]:
@@ -1632,12 +1646,32 @@ def check_install_commands(root: Path = ROOT) -> list[str]:
             continue
         text = _read(path)
         texts[rel] = text
-        # Join shell line continuations so a wrapped command is one logical line.
-        joined = text.replace("\\\n", " ")
-        for lineno, line in enumerate(joined.splitlines(), 1):
+        # Join shell line continuations so a wrapped command is one logical
+        # line, remembering each logical line's starting physical line.
+        logical: list[tuple[int, str]] = []
+        buf, start = None, 1
+        for phys, raw in enumerate(text.splitlines(), 1):
+            if buf is None:
+                buf, start = raw, phys
+            else:
+                buf += " " + raw
+            if buf.endswith("\\"):
+                buf = buf[:-1]
+                continue
+            logical.append((start, buf))
+            buf = None
+        if buf is not None:
+            logical.append((start, buf))
+        for lineno, line in logical:
             for match in INSTALL_CMD_RE.finditer(line):
                 tail = line[match.end():]
                 segment = tail.split("`", 1)[0]
+                # The install command ends at a shell comment or separator;
+                # flags after them belong to other commands.
+                for sep in (" #", ";", "&&", "||"):
+                    idx = segment.find(sep)
+                    if idx >= 0:
+                        segment = segment[:idx]
                 # A quoted target's closing quote ends the command segment;
                 # strip quotes per token instead of truncating at the opener.
                 tokens = segment.replace('"', " ").replace("'", " ").split()
@@ -1666,8 +1700,9 @@ def check_install_commands(root: Path = ROOT) -> list[str]:
         ("README.md scan section", texts.get("README.md", "").split(marker, 1)[-1] if marker in texts.get("README.md", "") else ""),
         ("skills/setup-pstack/SKILL.md", setup),
     ):
+        cleaned = " ".join(surface.split())
         for pattern in CONTRADICTORY_SCAN_RES:
-            if pattern.search(" ".join(surface.split())):
+            if _has_unnegated_match(pattern, cleaned):
                 problems.append(f"{rel}: contradicts the fork/custom scan rule: {pattern.pattern[:60]}")
     return problems
 
