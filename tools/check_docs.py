@@ -1602,7 +1602,15 @@ INSTALL_COMMAND_FILES = (
     "skills/setup-pstack/SKILL.md",
     ".github/workflows/release.yml",
 )
-INSTALL_TARGET_RE = re.compile(r"plugins install\s+(?P<target>[^\s`\"']+)")
+INSTALL_CMD_RE = re.compile(r"plugins install\b")
+# Advice that disables install scanning *for* fork/custom sources contradicts
+# the trusted-source-only override both surfaces state; phrase presence alone
+# would let it pass, so match the actionable instruction instead.
+CONTRADICTORY_SCAN_RES = (
+    re.compile(r"disable\s+(?:install\s+)?scanning[^.\n]{0,60}\bfor\b[^.\n]{0,30}\b(?:forks?|custom)\b", re.I),
+    re.compile(r"scan_on_install\s*[:=]\s*false[^.\n]{0,60}\b(?:forks?|custom)\b", re.I),
+    re.compile(r"\b(?:forks?|custom sources)\b[^.\n]{0,40}\b(?:may|can|should)\s+disable\b", re.I),
+)
 
 
 def check_install_commands(root: Path = ROOT) -> list[str]:
@@ -1624,17 +1632,22 @@ def check_install_commands(root: Path = ROOT) -> list[str]:
             continue
         text = _read(path)
         texts[rel] = text
-        for lineno, line in enumerate(text.splitlines(), 1):
-            for match in INSTALL_TARGET_RE.finditer(line):
-                target = match.group("target")
-                if "pstack" not in target and "GITHUB_REPOSITORY" not in target:
+        # Join shell line continuations so a wrapped command is one logical line.
+        joined = text.replace("\\\n", " ")
+        for lineno, line in enumerate(joined.splitlines(), 1):
+            for match in INSTALL_CMD_RE.finditer(line):
+                tail = line[match.end():]
+                segment = tail.split("`", 1)[0]
+                # A quoted target's closing quote ends the command segment;
+                # strip quotes per token instead of truncating at the opener.
+                tokens = segment.replace('"', " ").replace("'", " ").split()
+                head = tokens[:6]
+                if not any("pstack" in t or "GITHUB_REPOSITORY" in t for t in head):
                     continue
-                tail = line[match.start():]
-                segment = tail.split("`", 1)[0].split('"', 1)[0]
-                if "--yes-deps" not in segment:
+                if "--yes-deps" not in tokens:
                     problems.append(
                         f"{rel}:{lineno}: documented pstack install omits --yes-deps: "
-                        f"{segment.strip()[:80]}"
+                        f"{' '.join(tokens)[:80]}"
                     )
     readme = texts.get("README.md", "")
     marker = "### Install is blocked by a scan verdict"
@@ -1646,9 +1659,16 @@ def check_install_commands(root: Path = ROOT) -> list[str]:
             if phrase not in scan_section:
                 problems.append(f"README.md scan section omits {phrase!r}")
     setup = texts.get("skills/setup-pstack/SKILL.md", "")
-    for phrase in ("never disable it for those", "scan_on_install"):
+    for phrase in ("never disable it for those", "scan_on_install", "--ref"):
         if phrase not in setup:
             problems.append(f"skills/setup-pstack/SKILL.md omits {phrase!r}")
+    for rel, surface in (
+        ("README.md scan section", texts.get("README.md", "").split(marker, 1)[-1] if marker in texts.get("README.md", "") else ""),
+        ("skills/setup-pstack/SKILL.md", setup),
+    ):
+        for pattern in CONTRADICTORY_SCAN_RES:
+            if pattern.search(" ".join(surface.split())):
+                problems.append(f"{rel}: contradicts the fork/custom scan rule: {pattern.pattern[:60]}")
     return problems
 
 

@@ -357,10 +357,14 @@ def installed_commit(installed: Path, timeout: float = 60) -> str:
     return (out.stdout or "").strip() if out.returncode == 0 else ""
 
 
-def install(hermes: str, env: dict[str, str], identifier: str, ref: str, timeout: int) -> None:
+def install(
+    hermes: str, env: dict[str, str], identifier: str, ref: str, timeout: int, *, force: bool = False
+) -> None:
     cmd = [hermes, "plugins", "install", identifier, "--enable", "--yes-deps"]
     if ref:
         cmd += ["--ref", ref]
+    if force:
+        cmd += ["--force"]
     run(cmd, env=env, timeout=timeout)
 
 
@@ -432,7 +436,7 @@ def main(argv: list[str] | None = None) -> int:
     facts: dict[str, str] = {}
     steps = ["install", "doctor"]
     if not args.no_lifecycle:
-        steps += ["remove", "reinstall", "update"]
+        steps += ["remove", "reinstall", "update", "unpinned-update"]
     if args.validate:
         steps.append("validate")
     total = len(steps)
@@ -513,7 +517,25 @@ def main(argv: list[str] | None = None) -> int:
             run([hermes, "plugins", "doctor", PLUGIN_NAME, "--ci"], env=env, timeout=args.timeout)
             facts.update(assert_tree(find_installed(home), expected_for_assert))
             assert_panel_survives(home, panel)
-            facts["panel_survival"] = "profile panel byte-identical after remove/reinstall/update"
+            facts["panel_after_refused_update"] = "profile panel survived refused pinned update"
+
+            # The pinned reinstall above makes update refuse, which proves
+            # nothing about panel survival across an applied update. A
+            # --force reinstall without --ref keeps the pin, so remove first,
+            # then install unpinned and exercise the succeeding update path.
+            print(f"[{next(step)}/{total}] reinstall unpinned + hermes plugins update")
+            run([hermes, "plugins", "remove", PLUGIN_NAME], env=env, timeout=args.timeout)
+            assert_absent(home)
+            assert_panel_survives(home, panel)
+            install(hermes, env, args.identifier, "", args.timeout)
+            facts.update(assert_tree(find_installed(home), expected_for_assert))
+            _rc, _out = run(
+                [hermes, "plugins", "update", PLUGIN_NAME], env=env, timeout=args.timeout
+            )
+            assert_panel_survives(home, panel)
+            facts["panel_survival"] = (
+                "profile panel byte-identical after remove/reinstall/refused-update/applied-update"
+            )
 
         if args.validate:
             print(f"[{next(step)}/{total}] validate.py --require-gold against the installed tree")

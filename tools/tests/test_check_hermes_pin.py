@@ -83,6 +83,17 @@ def test_missing_install_smoke_pin_fails(tmp_path):
     assert any("install-smoke.yml" in line for line in report)
 
 
+def test_install_smoke_pin_override_fails(tmp_path):
+    root = _tree(tmp_path, SHA)
+    (root / ".github" / "workflows" / "install-smoke.yml").write_text(
+        f"name: y\nenv:\n  HERMES_PIN: {SHA}\njobs:\n  j:\n    env:\n      HERMES_PIN: {'0' * 40}\n",
+        encoding="utf-8",
+    )
+    code, report = check_pins.check_hermes_pin(root)
+    assert code == 1
+    assert any("override" in line for line in report)
+
+
 def test_trailing_comment_accepted(tmp_path):
     root = _tree(tmp_path, SHA)
     (root / ".github" / "workflows" / "validate-gold.yml").write_text(

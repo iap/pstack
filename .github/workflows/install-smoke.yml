@@ -20,6 +20,11 @@ on:
         description: "40-character commit SHA of the package to install"
         required: true
         type: string
+      checkout_ref:
+        description: "Ref to check out the smoke script from (empty = triggering ref; release passes master)"
+        required: false
+        type: string
+        default: ""
   workflow_dispatch:
     inputs:
       ref:
@@ -38,7 +43,10 @@ env:
   HERMES_PIN: 064c0c9df2d1df27a813b5978bcd11fd757dcb2d
 
 concurrency:
-  group: install-smoke-${{ inputs.ref || github.sha }}
+  # checkout_ref keeps release-gated calls (master) in their own group: a
+  # weekly or manual run for the same SHA must never cancel the queued
+  # release smoke that publish needs.
+  group: install-smoke-${{ inputs.checkout_ref || github.event_name }}-${{ inputs.ref || github.sha }}
   cancel-in-progress: false
 
 jobs:
@@ -48,6 +56,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
+          ref: ${{ inputs.checkout_ref }}
           persist-credentials: false
 
       - name: Set up uv

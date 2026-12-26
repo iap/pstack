@@ -41,7 +41,7 @@ def _install_tree(tmp_path: Path, readme_install: str) -> Path:
     )
     _write(
         tmp_path / "skills" / "setup-pstack" / "SKILL.md",
-        "never disable it for those scan_on_install\n",
+        "never disable it for those scan_on_install --ref\n",
     )
     _write(tmp_path / ".github" / "workflows" / "release.yml", 'echo "hermes plugins install ${GITHUB_REPOSITORY} --enable --yes-deps"\n')
     return tmp_path
@@ -56,6 +56,29 @@ def test_install_commands_require_yes_deps(tmp_path):
 def test_install_commands_pass_with_yes_deps(tmp_path):
     root = _install_tree(tmp_path, "`hermes plugins install iap/pstack --enable --yes-deps`\n")
     assert check_docs.check_install_commands(root) == []
+
+
+def test_install_commands_catch_flag_first_quoted_and_continued_forms(tmp_path):
+    root = _install_tree(tmp_path, "`hermes plugins install iap/pstack --enable --yes-deps`\n")
+    _write(
+        root / "docs" / "USING.md",
+        "`hermes plugins install --ref abc iap/pstack --enable`\n"
+        '`hermes plugins install "iap/pstack" --enable`\n'
+        "`hermes plugins install iap/pstack \\\n  --enable`\n",
+    )
+    problems = check_docs.check_install_commands(root)
+    assert sum("omits --yes-deps" in item for item in problems) == 3
+
+
+def test_install_commands_reject_contradictory_scan_advice(tmp_path):
+    root = _install_tree(tmp_path, "`hermes plugins install iap/pstack --enable --yes-deps`\n")
+    readme = (root / "README.md").read_text(encoding="utf-8")
+    _write(
+        root / "README.md",
+        readme + "Fork users may disable scanning for forks if blocked.\n",
+    )
+    problems = check_docs.check_install_commands(root)
+    assert any("contradicts the fork/custom scan rule" in item for item in problems)
 
 
 def test_install_commands_fail_without_scan_section(tmp_path):

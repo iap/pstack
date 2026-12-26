@@ -44,6 +44,30 @@ def _declared_pins(path: Path) -> list:
     return values
 
 
+def _all_pin_values(path: Path) -> list:
+    """Every HERMES_PIN value at any level of one workflow (overrides included)."""
+    try:
+        composed = yaml.compose(path.read_text(encoding="utf-8"))
+    except (OSError, yaml.YAMLError):
+        return []
+    values: list = []
+
+    def _walk(node) -> None:
+        if isinstance(node, yaml.MappingNode):
+            for key_node, val_node in node.value:
+                if getattr(key_node, "value", None) == "HERMES_PIN":
+                    values.append(getattr(val_node, "value", None))
+                _walk(val_node)
+                _walk(key_node)
+        elif isinstance(node, yaml.SequenceNode):
+            for item in node.value:
+                _walk(item)
+
+    if composed is not None:
+        _walk(composed)
+    return values
+
+
 def check_hermes_pin(root: Path = ROOT) -> tuple[int, list[str]]:
     """Verify HERMES_PIN: full lowercase 40-char SHA, declared exactly once in
     validate-gold.yml, and named in CONTRIBUTING.md (issue #129 item 2)."""
@@ -132,8 +156,15 @@ def check_hermes_pin(root: Path = ROOT) -> tuple[int, list[str]]:
             for other in HERMES_PIN_WORKFLOWS:
                 if other == HERMES_PIN_WORKFLOW:
                     continue
-                other_values = _declared_pins(root / ".github" / "workflows" / other)
-                if len(other_values) != 1:
+                other_path = root / ".github" / "workflows" / other
+                other_values = _declared_pins(other_path)
+                all_values = _all_pin_values(other_path)
+                if len(all_values) != len(other_values):
+                    problems.append(
+                        f"HERMES_PIN override in {other}: declared at job/step level "
+                        f"({len(all_values)} total vs {len(other_values)} top-level)"
+                    )
+                elif len(other_values) != 1:
                     problems.append(
                         f"HERMES_PIN: expected exactly one declaration in {other}, "
                         f"found {len(other_values)}"
