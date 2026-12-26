@@ -17,10 +17,16 @@ contributor-facing short form and must stay consistent with this file;
    or right about the symptom and wrong about the fix.
 2. **Fix the defect, not the gate.** Never silence a check to go green: no new
    `# noqa`, no broadened regex, no deleted/skipped test, no loosened assertion.
-3. **Never resolve threads manually.** Reply in-thread with evidence; the bot's
-   own trigger or the maintainer resolves. The maintainer may use the
-   "Resolve conversation" button / `resolveReviewThread`; the agent never does,
-   including for outdated or cross-repo-conflict threads.
+3. **Never resolve threads manually — with one exception.** Reply in-thread
+   with evidence; the bot's own trigger or the maintainer resolves. Sole
+   exception: the branch owner (an agent acting for the owner included) may
+   resolve a thread only when all hold: (a) the finding is fixed in a named
+   commit, (b) an in-thread reply cites that commit, (c) the provider's check
+   passes on the current head, and (d) the thread is outdated or its finding
+   is confirmed absent on the current head. Record the disposition in the
+   ledger. Anything failing one condition is maintainer-only, as is every
+   cross-repo-conflict thread. The maintainer may always use the
+   "Resolve conversation" button / `resolveReviewThread`.
 4. **A verdict is SHA-bound.** A verdict on an older commit is not clean.
    Compare the commit it reviewed with the live `headRefOid` before believing
    it, using the provider's declared SHA source (profile). An approval is not a
@@ -450,7 +456,7 @@ the finding there; CodeRabbit posts threads.
 |---|---|---|
 | Plain-language dismissal (Bot A) | Address it explicitly: `@qodo <reason>` (e.g. `@qodo false positive: ...`, `@qodo this is intentional: ...`) | Must lead the reply. The bot classifies (False positive / Rejected / Deferred / Intentional / Not specified; the portal may show Fix later) and strikes through the finding. Exception: a cross-repo conflict dismissed because the relationship is wrong/outdated stays open so the link remains visible. Labels and resolution are vendor behavior - observed only after fixes, not for dismissal replies - so record the observed label and never assume acceptance. "Deferred" and "Not specified" are not acceptances. If no label is accepted, rephrase; escalate if still unresolved. |
 | Whole-comment command (Bot B) | Reply with evidence, then post `@coderabbitai resolve` as a whole comment (no other text): as a thread reply it resolves that thread; top-level it resolves all Bot-B threads on the PR | Observed: top-level resolve resolved every thread and then either submitted an approval (#461) or only dismissed the prior `CHANGES_REQUESTED` review (#460); its "changes approved" acknowledgement is not an approval object. `@coderabbitai approve` (resolve all + approval) and in-thread resolve are unverified here. Both must be whole comments. With automatic approvals enabled, top-level resolve/approve can also submit an approval - verify the current-head verdict and pre-merge checks first, prefer in-thread resolve, and never treat an approval as a substitute for the gate. Use top-level resolve only after every Bot-B finding is fixed or answered. |
-| Outdated thread (GitHub) | A push moved the lines; compare the finding against the code at `headRefOid` first | The maintainer resolves via the button / `resolveReviewThread`, only after the thread confirms the finding does not apply. Never resolve a substantive finding this way, and never merely because lines moved. |
+| Outdated thread (GitHub) | A push moved the lines; compare the finding against the code at `headRefOid` first | Resolution via the button / `resolveReviewThread` only after the finding is confirmed absent on the current head — by the maintainer, or by the branch owner under non-negotiable 3's exception with a ledger disposition. Never resolve a substantive finding this way, and never merely because lines moved. |
 
 Rules:
 
@@ -832,9 +838,11 @@ comment plus a billing notice is still pending.
   `summary_only_findings`: none observed. Its summary is injected into the PR
   body (`<!-- greptile_comment -->`): an app-injected block, not an owner edit.
 - `resolve_trigger`: none documented - do not invent one; the app resolved its
-  own threads after fixes on #462, but the resolver is not exposed. A maintainer
-  resolves an outdated thread after confirming it no longer applies, with a
-  ledger disposition. `auto_approve`: no approval observed (state COMMENTED).
+  own threads after fixes on #462, but the resolver is not exposed. A
+  superseded thread (fixed commit + in-thread evidence + passing re-review)
+  may be resolved by the branch owner under non-negotiable 3's exception,
+  with a ledger disposition; everything else is maintainer-resolved.
+  `auto_approve`: no approval observed (state COMMENTED).
 - `rate_limit_probe`: none documented; `seat`: app installed. It does not
   review bot-authored PRs (no run on dependabot PRs #464/#456).
 
