@@ -99,7 +99,7 @@ jobs:
         run: |
           set -euo pipefail
           ref="${INPUT_REF:-$GITHUB_SHA}"
-          if ! printf '%s' "$ref" | grep -Eq '^[0-9a-f]{40}$'; then
+          if [[ ! $ref =~ ^[0-9a-f]{40}$ ]]; then
             echo "::error::ref must be a 40-character commit SHA (got '$ref')"
             exit 1
           fi
