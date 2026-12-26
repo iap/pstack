@@ -565,6 +565,8 @@ def main(argv: list[str] | None = None) -> int:
             _rc, _out = run(
                 [hermes, "plugins", "update", PLUGIN_NAME], env=env, timeout=args.timeout
             )
+            # An update can exit 0 yet leave a broken tree; re-assert it.
+            facts.update(assert_tree(find_installed(home), expected_for_assert))
             assert_panel_survives(home, panel)
             facts["panel_survival"] = (
                 "profile panel byte-identical after remove/reinstall/refused-update/applied-update"
