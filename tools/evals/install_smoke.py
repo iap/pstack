@@ -357,7 +357,7 @@ def installed_commit(installed: Path, timeout: float = 60) -> str:
     return (out.stdout or "").strip() if out.returncode == 0 else ""
 
 
-def prepare_unpinned_source(identifier: str, ref: str, dest: Path) -> str:
+def prepare_unpinned_source(identifier: str, ref: str, dest: Path, timeout: float = 600) -> str:
     """A file:// identifier for a local clone checked out at ``ref``.
 
     An unpinned ``owner/repo`` install tracks the live default branch, so
@@ -374,7 +374,7 @@ def prepare_unpinned_source(identifier: str, ref: str, dest: Path) -> str:
     env = {k: v for k, v in os.environ.items() if not k.upper().startswith("GIT_")}
     env["GIT_TERMINAL_PROMPT"] = "0"
     for cmd in (["git", "clone", "-q", url, str(dest)], ["git", "-C", str(dest), "checkout", "-q", ref]):
-        proc = subprocess.run(cmd, capture_output=True, text=True, env=env, timeout=600, check=False)
+        proc = subprocess.run(cmd, capture_output=True, text=True, env=env, timeout=timeout, check=False)
         if proc.returncode != 0:
             raise StepFailed(f"{' '.join(cmd)} failed: {(proc.stderr or proc.stdout or '').strip()[:200]}")
     return dest.as_uri()
@@ -552,7 +552,9 @@ def main(argv: list[str] | None = None) -> int:
             assert_panel_survives(home, panel)
             unpinned_id = args.identifier
             if args.ref:
-                unpinned_id = prepare_unpinned_source(args.identifier, args.ref, tmp / "unpinned-src")
+                unpinned_id = prepare_unpinned_source(
+                    args.identifier, args.ref, tmp / "unpinned-src", timeout=args.timeout
+                )
             install(hermes, env, unpinned_id, "", args.timeout)
             if args.ref and installed_commit(find_installed(home), args.timeout) != args.ref:
                 raise StepFailed("unpinned reinstall did not land on the pinned ref commit")
