@@ -135,6 +135,7 @@ def test_prepare_unpinned_source_clones_and_checks_out_ref(tmp_path, monkeypatch
     assert seen[0][:3] == ["git", "clone", "-q"]
     assert seen[0][3] == "https://github.com/iap/pstack.git"
     assert seen[1][:3] == ["git", "-C", str(tmp_path / "src")]
+    assert "smoke-ref" in seen[1]  # branch checkout, not detached HEAD
     assert uri.startswith("file:///")
 
 

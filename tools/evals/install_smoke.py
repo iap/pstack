@@ -373,7 +373,10 @@ def prepare_unpinned_source(identifier: str, ref: str, dest: Path, timeout: floa
         url = f"https://github.com/{identifier}.git" if len(parts) == 2 and all(parts) else identifier
     env = {k: v for k, v in os.environ.items() if not k.upper().startswith("GIT_")}
     env["GIT_TERMINAL_PROMPT"] = "0"
-    for cmd in (["git", "clone", "-q", url, str(dest)], ["git", "-C", str(dest), "checkout", "-q", ref]):
+    # Branch (not detached HEAD) at the ref: hermes clones follow the source
+    # HEAD, and its update path pulls - a detached HEAD has no tracking branch.
+    branch_cmd = ["git", "-C", str(dest), "checkout", "-q", "-b", "smoke-ref", ref]
+    for cmd in (["git", "clone", "-q", url, str(dest)], branch_cmd):
         proc = subprocess.run(cmd, capture_output=True, text=True, env=env, timeout=timeout, check=False)
         if proc.returncode != 0:
             raise StepFailed(f"{' '.join(cmd)} failed: {(proc.stderr or proc.stdout or '').strip()[:200]}")
