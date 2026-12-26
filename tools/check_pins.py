@@ -20,9 +20,28 @@ from yaml_dupes import duplicate_keys
 
 ROOT = Path(__file__).resolve().parents[1]
 
-# HERMES_PIN: full lowercase 40-char SHA, declared exactly once, in validate-gold.yml
+# HERMES_PIN: full lowercase 40-char SHA, declared exactly once per workflow,
+# in validate-gold.yml and install-smoke.yml; both must agree so the release
+# smoke tests the same hermes build the loader gate does.
 HERMES_PIN_WORKFLOW = "validate-gold.yml"
+HERMES_PIN_WORKFLOWS = ("validate-gold.yml", "install-smoke.yml")
 SHA_RE = re.compile(r"^[0-9a-f]{40}$")
+
+
+def _declared_pins(path: Path) -> list:
+    """Top-level env HERMES_PIN values declared in one workflow ([] if none/unreadable)."""
+    try:
+        composed = yaml.compose(path.read_text(encoding="utf-8"))
+    except (OSError, yaml.YAMLError):
+        return []
+    values: list = []
+    if isinstance(composed, yaml.MappingNode):
+        for key_node, val_node in composed.value:
+            if getattr(key_node, "value", None) == "env" and isinstance(val_node, yaml.MappingNode):
+                for ek, ev in val_node.value:
+                    if getattr(ek, "value", None) == "HERMES_PIN":
+                        values.append(getattr(ev, "value", None))
+    return values
 
 
 def check_hermes_pin(root: Path = ROOT) -> tuple[int, list[str]]:
@@ -110,6 +129,22 @@ def check_hermes_pin(root: Path = ROOT) -> tuple[int, list[str]]:
             problems.append(f"HERMES_PIN is not a full lowercase 40-char SHA: {hv!r}")
         else:
             report.append(f"  {HERMES_PIN_WORKFLOW}: HERMES_PIN {hv}")
+            for other in HERMES_PIN_WORKFLOWS:
+                if other == HERMES_PIN_WORKFLOW:
+                    continue
+                other_values = _declared_pins(root / ".github" / "workflows" / other)
+                if len(other_values) != 1:
+                    problems.append(
+                        f"HERMES_PIN: expected exactly one declaration in {other}, "
+                        f"found {len(other_values)}"
+                    )
+                elif other_values[0] != hv:
+                    problems.append(
+                        f"HERMES_PIN drift: {other} pins {other_values[0]!r}, "
+                        f"{HERMES_PIN_WORKFLOW} pins {hv!r}"
+                    )
+                else:
+                    report.append(f"  {other}: HERMES_PIN {other_values[0]} (matches)")
 
     contributing = root / "CONTRIBUTING.md"
     if contributing.is_file():

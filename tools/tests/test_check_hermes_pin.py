@@ -9,7 +9,7 @@ import check_pins  # noqa: E402
 SHA = "f0d94882e89ab8d4098b5bb2f166adfb9ee0a0ab"
 
 
-def _tree(tmp_path, hermes_pin=None, contributing=True, validate_gold=True):
+def _tree(tmp_path, hermes_pin=None, contributing=True, validate_gold=True, smoke_pin="same"):
     root = tmp_path
     wf = root / ".github" / "workflows"
     wf.mkdir(parents=True, exist_ok=True)
@@ -18,6 +18,11 @@ def _tree(tmp_path, hermes_pin=None, contributing=True, validate_gold=True):
         if hermes_pin is not None:
             body += f"  HERMES_PIN: {hermes_pin}\n"
         (wf / "validate-gold.yml").write_text(body, encoding="utf-8")
+    if smoke_pin != "omit" and hermes_pin is not None:
+        pin = hermes_pin if smoke_pin == "same" else smoke_pin
+        (wf / "install-smoke.yml").write_text(
+            f"name: y\nenv:\n  HERMES_PIN: {pin}\n", encoding="utf-8"
+        )
     if contributing:
         text = "# Contributing\n" + ("HERMES_PIN\n" if True else "")
         (root / "CONTRIBUTING.md").write_text(text, encoding="utf-8")
@@ -64,6 +69,18 @@ def test_unnamed_in_contributing_fails(tmp_path):
     code, report = check_pins.check_hermes_pin(root)
     assert code == 1
     assert any("not named in CONTRIBUTING.md" in line for line in report)
+
+
+def test_install_smoke_pin_drift_fails(tmp_path):
+    code, report = check_pins.check_hermes_pin(_tree(tmp_path, SHA, smoke_pin="0" * 40))
+    assert code == 1
+    assert any("drift" in line for line in report)
+
+
+def test_missing_install_smoke_pin_fails(tmp_path):
+    code, report = check_pins.check_hermes_pin(_tree(tmp_path, SHA, smoke_pin="omit"))
+    assert code == 1
+    assert any("install-smoke.yml" in line for line in report)
 
 
 def test_trailing_comment_accepted(tmp_path):

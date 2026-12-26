@@ -58,6 +58,33 @@ def test_install_commands_pass_with_yes_deps(tmp_path):
     assert check_docs.check_install_commands(root) == []
 
 
+def test_install_commands_fail_without_scan_section(tmp_path):
+    root = _install_tree(tmp_path, "`hermes plugins install iap/pstack --enable --yes-deps`\n")
+    _write(root / "README.md", "`hermes plugins install iap/pstack --enable --yes-deps`\n")
+    problems = check_docs.check_install_commands(root)
+    assert any("install-scan override section missing" in item for item in problems)
+
+
+def test_install_commands_fail_without_fork_rule(tmp_path):
+    root = _install_tree(tmp_path, "`hermes plugins install iap/pstack --enable --yes-deps`\n")
+    readme = (root / "README.md").read_text(encoding="utf-8")
+    _write(root / "README.md", readme.replace("never disable it for those", "allowed"))
+    _write(
+        root / "skills" / "setup-pstack" / "SKILL.md",
+        "scan_on_install\n",
+    )
+    problems = check_docs.check_install_commands(root)
+    assert any("never disable it for those" in item for item in problems)
+
+
+def test_install_commands_fail_without_ref_preservation(tmp_path):
+    root = _install_tree(tmp_path, "`hermes plugins install iap/pstack --enable --yes-deps`\n")
+    readme = (root / "README.md").read_text(encoding="utf-8")
+    _write(root / "README.md", readme.replace("--ref", "pinned"))
+    problems = check_docs.check_install_commands(root)
+    assert any("'--ref'" in item for item in problems)
+
+
 def test_router_links_resolve(tmp_path):
     root = _router_tree(tmp_path, "[layout](docs/agent/layout.md)\n[ext](https://example.com)\n")
     _write(tmp_path / "docs" / "agent" / "layout.md", "# layout\n")
