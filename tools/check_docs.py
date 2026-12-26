@@ -1595,6 +1595,63 @@ def check_agents_command_paths(root: Path = ROOT) -> list[str]:
     return _command_path_problems(root, "AGENTS.md") + _command_path_problems(root, VERIFICATION_DOC)
 
 
+INSTALL_COMMAND_FILES = (
+    "README.md",
+    "docs/USING.md",
+    "docs/harness/hermes-platform.md",
+    "skills/setup-pstack/SKILL.md",
+    ".github/workflows/release.yml",
+)
+INSTALL_TARGET_RE = re.compile(r"plugins install\s+(?P<target>[^\s`\"']+)")
+
+
+def check_install_commands(root: Path = ROOT) -> list[str]:
+    """Documented pstack installs must carry --yes-deps, and the scan
+    override guidance must agree across README and setup-pstack.
+
+    A non-interactive install without --yes-deps leaves the plugin installed
+    but disabled (README Install), and that omission already regressed once
+    in the release notes (CHANGELOG 1.12.3). Each surface carries its own
+    literal, so gate them as a set. The scan block and setup-pstack must
+    also agree that scanning stays on for fork/custom sources and that a
+    pin survives the override via --ref."""
+    problems: list[str] = []
+    texts: dict[str, str] = {}
+    for rel in INSTALL_COMMAND_FILES:
+        path = root / rel
+        if not path.is_file():
+            problems.append(f"{rel}: missing")
+            continue
+        text = _read(path)
+        texts[rel] = text
+        for lineno, line in enumerate(text.splitlines(), 1):
+            for match in INSTALL_TARGET_RE.finditer(line):
+                target = match.group("target")
+                if "pstack" not in target and "GITHUB_REPOSITORY" not in target:
+                    continue
+                tail = line[match.start():]
+                segment = tail.split("`", 1)[0].split('"', 1)[0]
+                if "--yes-deps" not in segment:
+                    problems.append(
+                        f"{rel}:{lineno}: documented pstack install omits --yes-deps: "
+                        f"{segment.strip()[:80]}"
+                    )
+    readme = texts.get("README.md", "")
+    marker = "### Install is blocked by a scan verdict"
+    if marker not in readme:
+        problems.append("README.md: install-scan override section missing")
+    else:
+        scan_section = readme.split(marker, 1)[1].split("\n## ", 1)[0]
+        for phrase in ("never disable it for those", "--ref", "scan_on_install"):
+            if phrase not in scan_section:
+                problems.append(f"README.md scan section omits {phrase!r}")
+    setup = texts.get("skills/setup-pstack/SKILL.md", "")
+    for phrase in ("never disable it for those", "scan_on_install"):
+        if phrase not in setup:
+            problems.append(f"skills/setup-pstack/SKILL.md omits {phrase!r}")
+    return problems
+
+
 CHECKS = (
     ("agent entry points and verification links resolve", check_router_links),
     ("layout matches .gitattributes", check_layout_manifest),
@@ -1602,6 +1659,7 @@ CHECKS = (
     ("no stale subdirectory-install route", check_stale_install_route),
     ("shipped playbooks avoid hardcoded trunk refs", check_portable_trunk_refs),
     ("release packaging sources exist", check_release_sources),
+    ("documented installs carry --yes-deps and scan guidance agrees", check_install_commands),
     ("plugin version matches newest CHANGELOG section", check_release_version),
     ("model panel matches docs/MODELS.md", check_model_map),
     ("vocabulary map matches gate lists and skill", check_vocab_map),

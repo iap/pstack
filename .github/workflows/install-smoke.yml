@@ -1,0 +1,118 @@
+# Installed-user lifecycle smoke (tier 4). Installs the published package
+# into a throwaway HERMES_HOME with a pinned hermes-agent build, runs
+# `hermes plugins doctor --ci`, walks remove/reinstall/update, and asserts
+# the profile-level pstack-models.json panel survives byte-identical.
+#
+# Release gating: release.yml calls this workflow with the verified tagged
+# commit (`ref`) and publish needs it, so a lifecycle regression blocks a
+# release before anything is published. The weekly schedule and manual
+# dispatch keep the same gate honest between releases. The checkout running
+# the smoke script is the caller's tree (master for releases); the package
+# under test is always the `ref` commit cloned from GitHub, never the
+# checkout itself.
+
+name: install-smoke
+
+on:
+  workflow_call:
+    inputs:
+      ref:
+        description: "40-character commit SHA of the package to install"
+        required: true
+        type: string
+  workflow_dispatch:
+    inputs:
+      ref:
+        description: "40-character commit SHA to install (empty = this commit)"
+        required: false
+        type: string
+        default: ""
+  schedule:
+    - cron: "17 5 * * 1"
+
+permissions:
+  contents: read
+
+env:
+  # Same hermes-agent pin as validate-gold.yml; bump deliberately, together.
+  HERMES_PIN: 064c0c9df2d1df27a813b5978bcd11fd757dcb2d
+
+concurrency:
+  group: install-smoke-${{ inputs.ref || github.sha }}
+  cancel-in-progress: false
+
+jobs:
+  install-smoke:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+
+      - name: Set up uv
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          enable-cache: true
+
+      - name: Clone hermes-agent at the pin
+        shell: bash
+        env:
+          HERMES_URL: https://github.com/NousResearch/hermes-agent.git
+        run: |
+          set -euo pipefail
+          target="$RUNNER_TEMP/hermes-agent"
+          rm -rf "$target"
+          git init -q "$target"
+          git -C "$target" remote add origin "$HERMES_URL"
+          for attempt in 1 2 3; do
+            if git -C "$target" fetch --depth 1 origin "$HERMES_PIN"; then
+              break
+            fi
+            if [ "$attempt" = 3 ]; then
+              echo "::error::could not fetch hermes pin $HERMES_PIN after 3 attempts"
+              exit 1
+            fi
+            echo "::warning::fetch attempt $attempt failed; retrying in $((attempt * 10))s"
+            sleep $((attempt * 10))
+          done
+          git -C "$target" checkout -q FETCH_HEAD
+          got="$(git -C "$target" rev-parse HEAD)"
+          if [ "$got" != "$HERMES_PIN" ]; then
+            echo "::error::hermes SHA mismatch: got $got, want $HERMES_PIN"
+            exit 1
+          fi
+          echo "pinned hermes SHA verified: $got"
+
+      # Unlike validate-gold, the smoke drives the real `hermes` console
+      # script (plugins install/list/remove), so sync the project, not only
+      # its dependencies.
+      - name: Build the hermes environment
+        working-directory: ${{ runner.temp }}/hermes-agent
+        run: uv sync --frozen --python 3.14
+
+      - name: Resolve package ref
+        id: resolve_ref
+        shell: bash
+        env:
+          INPUT_REF: ${{ inputs.ref }}
+        run: |
+          set -euo pipefail
+          ref="${INPUT_REF:-$GITHUB_SHA}"
+          if ! printf '%s' "$ref" | grep -Eq '^[0-9a-f]{40}$'; then
+            echo "::error::ref must be a 40-character commit SHA (got '$ref')"
+            exit 1
+          fi
+          echo "ref=$ref" >> "$GITHUB_OUTPUT"
+          echo "install-smoke target: $ref"
+
+      - name: Run installed-user lifecycle smoke
+        shell: bash
+        env:
+          SMOKE_REF: ${{ steps.resolve_ref.outputs.ref }}
+        run: |
+          set -euo pipefail
+          uv run --frozen python tools/evals/install_smoke.py \
+            --hermes "$RUNNER_TEMP/hermes-agent/.venv/bin/hermes" \
+            --ref "$SMOKE_REF" \
+            --timeout 600

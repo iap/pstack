@@ -3,7 +3,9 @@
 
 Installs the published package into a throwaway ``HERMES_HOME`` and walks the
 whole user lifecycle — install, doctor, remove, reinstall pinned to a commit,
-update — asserting the tree at every stop.
+update — asserting the tree at every stop. A profile-level
+`pstack-models.json` written into the throwaway home must survive
+remove/reinstall/update byte-identical.
 
 This is the only gate that covers the failure class behind #168 (root
 ``scripts/`` missing from the installed skill view) and #169 (a generated npm
@@ -40,6 +42,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 PLUGIN_NAME = "pstack"
+PANEL_NAME = "pstack-models.json"
 # A pinned-install refusal needs both the pin state and a refusal cue. A bare
 # "pin"/"pinned" appears in unrelated failures ("pinned dependency", "the pin
 # was removed") and must not be classified as the documented refusal.
@@ -171,6 +174,33 @@ def assert_absent(home: Path) -> None:
             continue
         if isinstance(data, dict) and data.get("name") == PLUGIN_NAME:
             raise StepFailed(f"remove left a parked copy behind: {manifest}")
+
+
+def write_panel(home: Path) -> bytes:
+    """Write a profile-level setup panel beside config.yaml, as setup-pstack
+    does, and return its exact bytes. The panel lives outside the plugin
+    tree, so update/remove/reinstall must leave it byte-identical."""
+    payload = (
+        b'{\n'
+        b'  "stack": "github",\n'
+        b'  "budget": "large",\n'
+        b'  "roles": {"swarm workers": "inherit-parent"}\n'
+        b'}\n'
+    )
+    (home / PANEL_NAME).write_bytes(payload)
+    return payload
+
+
+def assert_panel_survives(home: Path, expected: bytes) -> None:
+    """The profile panel must survive plugin remove/update/reinstall intact:
+    setup-pstack writes it in the hermes home, outside the package, so a
+    lifecycle step that deletes or rewrites it silently discards the user's
+    model choices (README 'Update and uninstall')."""
+    path = home / PANEL_NAME
+    if not path.is_file():
+        raise StepFailed(f"lifecycle removed the profile panel {PANEL_NAME}")
+    if path.read_bytes() != expected:
+        raise StepFailed(f"lifecycle altered the profile panel {PANEL_NAME}")
 
 
 def listing_contains(entries: object, name: str) -> bool:
@@ -444,18 +474,22 @@ def main(argv: list[str] | None = None) -> int:
                     "installed tree is not a git checkout, so there is no commit to re-pin; "
                     "pass --ref <sha> explicitly"
                 )
+            panel = write_panel(home)
             print(f"[{next(step)}/{total}] remove {PLUGIN_NAME}")
             run([hermes, "plugins", "remove", PLUGIN_NAME], env=env, timeout=args.timeout)
             assert_absent(home)
+            assert_panel_survives(home, panel)
             listing = listed(hermes, env, args.timeout)
             if listing is not False:
                 reason = "listing unreadable" if listing is None else "still listed"
                 raise StepFailed(f"plugin is {reason} after remove")
             facts["remove"] = "directory and listing entry gone"
+            facts["panel_after_remove"] = "profile panel survived remove"
 
             print(f"[{next(step)}/{total}] reinstall pinned @ {pinned_ref[:8]}")
             install(hermes, env, args.identifier, pinned_ref, args.timeout)
             facts.update(assert_tree(find_installed(home), expected_for_assert))
+            assert_panel_survives(home, panel)
             run([hermes, "plugins", "doctor", PLUGIN_NAME, "--ci"], env=env, timeout=args.timeout)
             facts["reinstall"] = f"pinned at {pinned_ref[:8]}"
 
@@ -478,6 +512,8 @@ def main(argv: list[str] | None = None) -> int:
                 facts["update"] = "applied"
             run([hermes, "plugins", "doctor", PLUGIN_NAME, "--ci"], env=env, timeout=args.timeout)
             facts.update(assert_tree(find_installed(home), expected_for_assert))
+            assert_panel_survives(home, panel)
+            facts["panel_survival"] = "profile panel byte-identical after remove/reinstall/update"
 
         if args.validate:
             print(f"[{next(step)}/{total}] validate.py --require-gold against the installed tree")

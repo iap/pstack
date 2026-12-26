@@ -8,7 +8,12 @@ shipped tree (skill count equals the source checkout,
 `bun.lock`, `config/models.json`), then `plugins remove` and asserts the
 directory and listing entry are gone, reinstalls pinned to the installed
 commit, and runs `plugins update` (a documented pinned-install refusal counts
-as a pass) - re-asserting the tree after each stop. It catches the class behind
+as a pass) - re-asserting the tree after each stop. A profile-level
+`pstack-models.json` written into the throwaway home must survive
+remove/reinstall/update byte-identical. The `install-smoke` workflow runs
+this against a pinned hermes build weekly, on manual dispatch, and as a
+release gate (`release.yml` calls it with the tagged commit; `publish`
+needs it). It catches the class behind
 #168 and #169, which no static gate can see. It needs the `hermes` CLI and
 network access for the clone; no provider credentials.
 

@@ -28,6 +28,36 @@ def _router_tree(tmp_path: Path, agents: str) -> Path:
     return tmp_path
 
 
+def _install_tree(tmp_path: Path, readme_install: str) -> Path:
+    scan = "never disable it for those --ref scan_on_install"
+    _write(
+        tmp_path / "README.md",
+        readme_install + f"\n### Install is blocked by a scan verdict\n{scan}\n",
+    )
+    _write(tmp_path / "docs" / "USING.md", "`hermes plugins install iap/pstack --enable --yes-deps`\n")
+    _write(
+        tmp_path / "docs" / "harness" / "hermes-platform.md",
+        "`hermes plugins install iap/pstack --enable --yes-deps`\n",
+    )
+    _write(
+        tmp_path / "skills" / "setup-pstack" / "SKILL.md",
+        "never disable it for those scan_on_install\n",
+    )
+    _write(tmp_path / ".github" / "workflows" / "release.yml", 'echo "hermes plugins install ${GITHUB_REPOSITORY} --enable --yes-deps"\n')
+    return tmp_path
+
+
+def test_install_commands_require_yes_deps(tmp_path):
+    root = _install_tree(tmp_path, "`hermes plugins install iap/pstack --enable`\n")
+    problems = check_docs.check_install_commands(root)
+    assert any("omits --yes-deps" in item for item in problems)
+
+
+def test_install_commands_pass_with_yes_deps(tmp_path):
+    root = _install_tree(tmp_path, "`hermes plugins install iap/pstack --enable --yes-deps`\n")
+    assert check_docs.check_install_commands(root) == []
+
+
 def test_router_links_resolve(tmp_path):
     root = _router_tree(tmp_path, "[layout](docs/agent/layout.md)\n[ext](https://example.com)\n")
     _write(tmp_path / "docs" / "agent" / "layout.md", "# layout\n")

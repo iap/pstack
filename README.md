@@ -207,7 +207,10 @@ Hermes-native only; for Cursor-side work install upstream pstack.
 
 Read the reported verdict and findings first, and fix or report the finding
 when you can. For a trusted-source install only, you can temporarily disable
-install scanning, retry, and restore the setting immediately. For a named
+install scanning, retry, and restore the setting immediately. This override
+is for the canonical `iap/pstack` source only: scanning stays ON for
+fork/custom sources — never disable it for those. Preserve a pin by adding
+`--ref <40-char-commit-sha>` to the install command below. For a named
 profile, prefix every command below with `-p <profile>` as in Install, and
 keep the same profile for the check, the override, the install and the restore:
 

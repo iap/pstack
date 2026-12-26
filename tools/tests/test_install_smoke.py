@@ -103,6 +103,26 @@ def test_count_skills_counts_only_skill_manifests(tmp_path):
     assert smoke.count_skills(tree) == 4
 
 
+def test_write_panel_roundtrips(tmp_path):
+    payload = smoke.write_panel(tmp_path)
+    assert (tmp_path / "pstack-models.json").read_bytes() == payload
+    smoke.assert_panel_survives(tmp_path, payload)  # must not raise
+
+
+def test_panel_survival_fails_when_panel_removed(tmp_path):
+    payload = smoke.write_panel(tmp_path)
+    (tmp_path / "pstack-models.json").unlink()
+    with pytest.raises(smoke.StepFailed, match="removed the profile panel"):
+        smoke.assert_panel_survives(tmp_path, payload)
+
+
+def test_panel_survival_fails_when_panel_altered(tmp_path):
+    payload = smoke.write_panel(tmp_path)
+    (tmp_path / "pstack-models.json").write_bytes(payload + b" ")
+    with pytest.raises(smoke.StepFailed, match="altered the profile panel"):
+        smoke.assert_panel_survives(tmp_path, payload)
+
+
 def test_assert_absent_passes_after_remove(tmp_path):
     tree = make_tree(tmp_path)
     shutil.rmtree(tree)
