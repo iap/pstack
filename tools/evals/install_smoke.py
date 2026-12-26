@@ -357,6 +357,29 @@ def installed_commit(installed: Path, timeout: float = 60) -> str:
     return (out.stdout or "").strip() if out.returncode == 0 else ""
 
 
+def prepare_unpinned_source(identifier: str, ref: str, dest: Path) -> str:
+    """A file:// identifier for a local clone checked out at ``ref``.
+
+    An unpinned ``owner/repo`` install tracks the live default branch, so
+    when the lifecycle is pinned to an older commit (a release tag behind
+    master) the applied-update step would test the wrong package. Hermes
+    accepts a file:// URL and installs that clone's HEAD without pinning,
+    which keeps the tested package identical across every step.
+    """
+    if "://" in identifier:
+        url = identifier
+    else:
+        parts = identifier.split("/")
+        url = f"https://github.com/{identifier}.git" if len(parts) == 2 and all(parts) else identifier
+    env = {k: v for k, v in os.environ.items() if not k.upper().startswith("GIT_")}
+    env["GIT_TERMINAL_PROMPT"] = "0"
+    for cmd in (["git", "clone", "-q", url, str(dest)], ["git", "-C", str(dest), "checkout", "-q", ref]):
+        proc = subprocess.run(cmd, capture_output=True, text=True, env=env, timeout=600, check=False)
+        if proc.returncode != 0:
+            raise StepFailed(f"{' '.join(cmd)} failed: {(proc.stderr or proc.stdout or '').strip()[:200]}")
+    return dest.as_uri()
+
+
 def install(
     hermes: str, env: dict[str, str], identifier: str, ref: str, timeout: int, *, force: bool = False
 ) -> None:
@@ -527,7 +550,12 @@ def main(argv: list[str] | None = None) -> int:
             run([hermes, "plugins", "remove", PLUGIN_NAME], env=env, timeout=args.timeout)
             assert_absent(home)
             assert_panel_survives(home, panel)
-            install(hermes, env, args.identifier, "", args.timeout)
+            unpinned_id = args.identifier
+            if args.ref:
+                unpinned_id = prepare_unpinned_source(args.identifier, args.ref, tmp / "unpinned-src")
+            install(hermes, env, unpinned_id, "", args.timeout)
+            if args.ref and installed_commit(find_installed(home), args.timeout) != args.ref:
+                raise StepFailed("unpinned reinstall did not land on the pinned ref commit")
             facts.update(assert_tree(find_installed(home), expected_for_assert))
             _rc, _out = run(
                 [hermes, "plugins", "update", PLUGIN_NAME], env=env, timeout=args.timeout

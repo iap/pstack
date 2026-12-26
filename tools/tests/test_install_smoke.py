@@ -123,6 +123,21 @@ def test_panel_survival_fails_when_panel_altered(tmp_path):
         smoke.assert_panel_survives(tmp_path, payload)
 
 
+def test_prepare_unpinned_source_clones_and_checks_out_ref(tmp_path, monkeypatch):
+    seen = []
+
+    def fake_run(cmd, **kwargs):
+        seen.append(cmd)
+        return subprocess.CompletedProcess(cmd, 0, "", "")
+
+    monkeypatch.setattr(smoke.subprocess, "run", fake_run)
+    uri = smoke.prepare_unpinned_source("iap/pstack", "a" * 40, tmp_path / "src")
+    assert seen[0][:3] == ["git", "clone", "-q"]
+    assert seen[0][3] == "https://github.com/iap/pstack.git"
+    assert seen[1][:3] == ["git", "-C", str(tmp_path / "src")]
+    assert uri.startswith("file:///")
+
+
 def test_assert_absent_passes_after_remove(tmp_path):
     tree = make_tree(tmp_path)
     shutil.rmtree(tree)
