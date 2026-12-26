@@ -50,7 +50,19 @@ jobs:
     timeout-minutes: 15
     outputs:
       tag_obj_sha: ${{ steps.tag_gate.outputs.tag_obj_sha }}
+      source_sha: ${{ steps.verify_source.outputs.source_sha }}
     steps:
+      # Dispatch from any other ref would supply this workflow (and the
+      # reusable install-smoke it calls) from untrusted code while the tag
+      # gate verifies against master. Fail before anything runs.
+      - name: "Release gate: dispatch must run from master"
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [ "$GITHUB_REF_NAME" != "master" ]; then
+            echo "::error::release must be dispatched from master (got '$GITHUB_REF_NAME')"
+            exit 1
+          fi
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           ref: master
@@ -214,6 +226,7 @@ jobs:
         uses: ./.github/actions/build-package
 
       - name: Verify release source
+        id: verify_source
         shell: bash
         env:
           TAG_NAME: ${{ inputs.tag }}
@@ -241,6 +254,7 @@ jobs:
             [ -d "$rel" ] || { echo "::error::release source is missing $rel/"; exit 1; }
           done
           echo "SOURCE_SHA=$source_sha" >> "$GITHUB_ENV"
+          echo "source_sha=$source_sha" >> "$GITHUB_OUTPUT"
 
       - name: Package plugin
         run: |
@@ -291,9 +305,20 @@ jobs:
             RELEASE_NOTES.md
           retention-days: 1
 
+  # Installed-user lifecycle gate: the tagged commit must install, doctor,
+  # remove, reinstall, and update cleanly (with the profile panel surviving)
+  # before publish runs. Runs the reusable workflow from master; the package
+  # under test is the verified tagged commit.
+  install-smoke:
+    needs: build
+    uses: ./.github/workflows/install-smoke.yml
+    with:
+      ref: ${{ needs.build.outputs.source_sha }}
+      checkout_ref: master
+
   # The only job with write access: it publishes the verified artifact.
   publish:
-    needs: build
+    needs: [build, install-smoke]
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:

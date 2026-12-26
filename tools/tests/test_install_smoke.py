@@ -103,6 +103,54 @@ def test_count_skills_counts_only_skill_manifests(tmp_path):
     assert smoke.count_skills(tree) == 4
 
 
+def test_write_panel_roundtrips(tmp_path):
+    payload = smoke.write_panel(tmp_path)
+    assert (tmp_path / "pstack-models.json").read_bytes() == payload
+    smoke.assert_panel_survives(tmp_path, payload)  # must not raise
+
+
+def test_panel_survival_fails_when_panel_removed(tmp_path):
+    payload = smoke.write_panel(tmp_path)
+    (tmp_path / "pstack-models.json").unlink()
+    with pytest.raises(smoke.StepFailed, match="removed the profile panel"):
+        smoke.assert_panel_survives(tmp_path, payload)
+
+
+def test_panel_survival_fails_when_panel_altered(tmp_path):
+    payload = smoke.write_panel(tmp_path)
+    (tmp_path / "pstack-models.json").write_bytes(payload + b" ")
+    with pytest.raises(smoke.StepFailed, match="altered the profile panel"):
+        smoke.assert_panel_survives(tmp_path, payload)
+
+
+def test_prepare_unpinned_source_clones_and_checks_out_ref(tmp_path, monkeypatch):
+    seen = []
+
+    def fake_run(cmd, **kwargs):
+        seen.append(cmd)
+        return subprocess.CompletedProcess(cmd, 0, "", "")
+
+    monkeypatch.setattr(smoke.subprocess, "run", fake_run)
+    uri = smoke.prepare_unpinned_source("iap/pstack", "a" * 40, tmp_path / "src")
+    assert seen[0][:3] == ["git", "clone", "-q"]
+    assert seen[0][3] == "https://github.com/iap/pstack.git"
+    assert seen[1][:3] == ["git", "-C", str(tmp_path / "src")]
+    assert "smoke-ref" in seen[1]  # branch checkout, not detached HEAD
+    assert uri.startswith("file:///")
+
+
+def test_prepare_unpinned_source_passes_ssh_url_through(tmp_path, monkeypatch):
+    seen = []
+
+    def fake_run(cmd, **kwargs):
+        seen.append(cmd)
+        return subprocess.CompletedProcess(cmd, 0, "", "")
+
+    monkeypatch.setattr(smoke.subprocess, "run", fake_run)
+    smoke.prepare_unpinned_source("git@github.com:iap/pstack.git", "b" * 40, tmp_path / "src")
+    assert seen[0][3] == "git@github.com:iap/pstack.git"
+
+
 def test_assert_absent_passes_after_remove(tmp_path):
     tree = make_tree(tmp_path)
     shutil.rmtree(tree)

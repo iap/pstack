@@ -3,7 +3,9 @@
 
 Installs the published package into a throwaway ``HERMES_HOME`` and walks the
 whole user lifecycle — install, doctor, remove, reinstall pinned to a commit,
-update — asserting the tree at every stop.
+update — asserting the tree at every stop. A profile-level
+`pstack-models.json` written into the throwaway home must survive
+remove/reinstall/update byte-identical.
 
 This is the only gate that covers the failure class behind #168 (root
 ``scripts/`` missing from the installed skill view) and #169 (a generated npm
@@ -40,6 +42,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 PLUGIN_NAME = "pstack"
+PANEL_NAME = "pstack-models.json"
 # A pinned-install refusal needs both the pin state and a refusal cue. A bare
 # "pin"/"pinned" appears in unrelated failures ("pinned dependency", "the pin
 # was removed") and must not be classified as the documented refusal.
@@ -171,6 +174,33 @@ def assert_absent(home: Path) -> None:
             continue
         if isinstance(data, dict) and data.get("name") == PLUGIN_NAME:
             raise StepFailed(f"remove left a parked copy behind: {manifest}")
+
+
+def write_panel(home: Path) -> bytes:
+    """Write a profile-level setup panel beside config.yaml, as setup-pstack
+    does, and return its exact bytes. The panel lives outside the plugin
+    tree, so update/remove/reinstall must leave it byte-identical."""
+    payload = (
+        b'{\n'
+        b'  "stack": "github",\n'
+        b'  "budget": "large",\n'
+        b'  "roles": {"swarm workers": "inherit-parent"}\n'
+        b'}\n'
+    )
+    (home / PANEL_NAME).write_bytes(payload)
+    return payload
+
+
+def assert_panel_survives(home: Path, expected: bytes) -> None:
+    """The profile panel must survive plugin remove/update/reinstall intact:
+    setup-pstack writes it in the hermes home, outside the package, so a
+    lifecycle step that deletes or rewrites it silently discards the user's
+    model choices (README 'Update and uninstall')."""
+    path = home / PANEL_NAME
+    if not path.is_file():
+        raise StepFailed(f"lifecycle removed the profile panel {PANEL_NAME}")
+    if path.read_bytes() != expected:
+        raise StepFailed(f"lifecycle altered the profile panel {PANEL_NAME}")
 
 
 def listing_contains(entries: object, name: str) -> bool:
@@ -327,10 +357,40 @@ def installed_commit(installed: Path, timeout: float = 60) -> str:
     return (out.stdout or "").strip() if out.returncode == 0 else ""
 
 
-def install(hermes: str, env: dict[str, str], identifier: str, ref: str, timeout: int) -> None:
+def prepare_unpinned_source(identifier: str, ref: str, dest: Path, timeout: float = 600) -> str:
+    """A file:// identifier for a local clone checked out at ``ref``.
+
+    An unpinned ``owner/repo`` install tracks the live default branch, so
+    when the lifecycle is pinned to an older commit (a release tag behind
+    master) the applied-update step would test the wrong package. Hermes
+    accepts a file:// URL and installs that clone's HEAD without pinning,
+    which keeps the tested package identical across every step.
+    """
+    if "://" in identifier or "@" in identifier or ":" in identifier:
+        url = identifier  # explicit URL or scp-style SSH target (git@host:owner/repo.git)
+    else:
+        parts = identifier.split("/")
+        url = f"https://github.com/{identifier}.git" if len(parts) == 2 and all(parts) else identifier
+    env = {k: v for k, v in os.environ.items() if not k.upper().startswith("GIT_")}
+    env["GIT_TERMINAL_PROMPT"] = "0"
+    # Branch (not detached HEAD) at the ref: hermes clones follow the source
+    # HEAD, and its update path pulls - a detached HEAD has no tracking branch.
+    branch_cmd = ["git", "-C", str(dest), "checkout", "-q", "-b", "smoke-ref", ref]
+    for cmd in (["git", "clone", "-q", url, str(dest)], branch_cmd):
+        proc = subprocess.run(cmd, capture_output=True, text=True, env=env, timeout=timeout, check=False)
+        if proc.returncode != 0:
+            raise StepFailed(f"{' '.join(cmd)} failed: {(proc.stderr or proc.stdout or '').strip()[:200]}")
+    return dest.as_uri()
+
+
+def install(
+    hermes: str, env: dict[str, str], identifier: str, ref: str, timeout: int, *, force: bool = False
+) -> None:
     cmd = [hermes, "plugins", "install", identifier, "--enable", "--yes-deps"]
     if ref:
         cmd += ["--ref", ref]
+    if force:
+        cmd += ["--force"]
     run(cmd, env=env, timeout=timeout)
 
 
@@ -402,7 +462,7 @@ def main(argv: list[str] | None = None) -> int:
     facts: dict[str, str] = {}
     steps = ["install", "doctor"]
     if not args.no_lifecycle:
-        steps += ["remove", "reinstall", "update"]
+        steps += ["remove", "reinstall", "update", "unpinned-update"]
     if args.validate:
         steps.append("validate")
     total = len(steps)
@@ -444,18 +504,22 @@ def main(argv: list[str] | None = None) -> int:
                     "installed tree is not a git checkout, so there is no commit to re-pin; "
                     "pass --ref <sha> explicitly"
                 )
+            panel = write_panel(home)
             print(f"[{next(step)}/{total}] remove {PLUGIN_NAME}")
             run([hermes, "plugins", "remove", PLUGIN_NAME], env=env, timeout=args.timeout)
             assert_absent(home)
+            assert_panel_survives(home, panel)
             listing = listed(hermes, env, args.timeout)
             if listing is not False:
                 reason = "listing unreadable" if listing is None else "still listed"
                 raise StepFailed(f"plugin is {reason} after remove")
             facts["remove"] = "directory and listing entry gone"
+            facts["panel_after_remove"] = "profile panel survived remove"
 
             print(f"[{next(step)}/{total}] reinstall pinned @ {pinned_ref[:8]}")
             install(hermes, env, args.identifier, pinned_ref, args.timeout)
             facts.update(assert_tree(find_installed(home), expected_for_assert))
+            assert_panel_survives(home, panel)
             run([hermes, "plugins", "doctor", PLUGIN_NAME, "--ci"], env=env, timeout=args.timeout)
             facts["reinstall"] = f"pinned at {pinned_ref[:8]}"
 
@@ -478,6 +542,35 @@ def main(argv: list[str] | None = None) -> int:
                 facts["update"] = "applied"
             run([hermes, "plugins", "doctor", PLUGIN_NAME, "--ci"], env=env, timeout=args.timeout)
             facts.update(assert_tree(find_installed(home), expected_for_assert))
+            assert_panel_survives(home, panel)
+            facts["panel_after_refused_update"] = "profile panel survived refused pinned update"
+
+            # The pinned reinstall above makes update refuse, which proves
+            # nothing about panel survival across an applied update. A
+            # --force reinstall without --ref keeps the pin, so remove first,
+            # then install unpinned and exercise the succeeding update path.
+            print(f"[{next(step)}/{total}] reinstall unpinned + hermes plugins update")
+            run([hermes, "plugins", "remove", PLUGIN_NAME], env=env, timeout=args.timeout)
+            assert_absent(home)
+            assert_panel_survives(home, panel)
+            unpinned_id = args.identifier
+            if args.ref:
+                unpinned_id = prepare_unpinned_source(
+                    args.identifier, args.ref, tmp / "unpinned-src", timeout=args.timeout
+                )
+            install(hermes, env, unpinned_id, "", args.timeout)
+            if args.ref and installed_commit(find_installed(home), args.timeout) != args.ref:
+                raise StepFailed("unpinned reinstall did not land on the pinned ref commit")
+            facts.update(assert_tree(find_installed(home), expected_for_assert))
+            _rc, _out = run(
+                [hermes, "plugins", "update", PLUGIN_NAME], env=env, timeout=args.timeout
+            )
+            # An update can exit 0 yet leave a broken tree; re-assert it.
+            facts.update(assert_tree(find_installed(home), expected_for_assert))
+            assert_panel_survives(home, panel)
+            facts["panel_survival"] = (
+                "profile panel byte-identical after remove/reinstall/refused-update/applied-update"
+            )
 
         if args.validate:
             print(f"[{next(step)}/{total}] validate.py --require-gold against the installed tree")

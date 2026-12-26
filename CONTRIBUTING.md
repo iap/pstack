@@ -218,8 +218,11 @@ Edit `skills/hermesbot/SKILL.md` directly. Validate.
    section for the version. `plugin.json` version is locally owned since #156.
 2. **Prove the artifact before tagging.** Run the installed-user lifecycle
    against the merged commit: `python tools/evals/install_smoke.py --ref
-   <merged-sha>`. It installs with Hermes' default install scanning, enables,
-   doctors, removes, re-pins and updates the tree users actually receive. A
+   <merged-sha>` (or dispatch the `install-smoke` workflow with that ref).
+   It installs with Hermes' default install scanning, enables, doctors,
+   removes, re-pins and updates the tree users actually receive, and asserts
+   the profile panel survives. The `release` workflow re-runs this gate
+   against the tagged commit and `publish` needs it. A
    release that cannot be enabled is not releasable (#205 shipped because this
    step did not exist). If the install scan blocks the package, do not
    override it silently: file an issue with the scan verdict, record it in

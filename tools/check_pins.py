@@ -20,9 +20,52 @@ from yaml_dupes import duplicate_keys
 
 ROOT = Path(__file__).resolve().parents[1]
 
-# HERMES_PIN: full lowercase 40-char SHA, declared exactly once, in validate-gold.yml
+# HERMES_PIN: full lowercase 40-char SHA, declared exactly once per workflow,
+# in validate-gold.yml and install-smoke.yml; both must agree so the release
+# smoke tests the same hermes build the loader gate does.
 HERMES_PIN_WORKFLOW = "validate-gold.yml"
+HERMES_PIN_WORKFLOWS = ("validate-gold.yml", "install-smoke.yml")
 SHA_RE = re.compile(r"^[0-9a-f]{40}$")
+
+
+def _declared_pins(path: Path) -> list:
+    """Top-level env HERMES_PIN values declared in one workflow ([] if none/unreadable)."""
+    try:
+        composed = yaml.compose(path.read_text(encoding="utf-8"))
+    except (OSError, yaml.YAMLError):
+        return []
+    values: list = []
+    if isinstance(composed, yaml.MappingNode):
+        for key_node, val_node in composed.value:
+            if getattr(key_node, "value", None) == "env" and isinstance(val_node, yaml.MappingNode):
+                for ek, ev in val_node.value:
+                    if getattr(ek, "value", None) == "HERMES_PIN":
+                        values.append(getattr(ev, "value", None))
+    return values
+
+
+def _all_pin_values(path: Path) -> list:
+    """Every HERMES_PIN value at any level of one workflow (overrides included)."""
+    try:
+        composed = yaml.compose(path.read_text(encoding="utf-8"))
+    except (OSError, yaml.YAMLError):
+        return []
+    values: list = []
+
+    def _walk(node) -> None:
+        if isinstance(node, yaml.MappingNode):
+            for key_node, val_node in node.value:
+                if getattr(key_node, "value", None) == "HERMES_PIN":
+                    values.append(getattr(val_node, "value", None))
+                _walk(val_node)
+                _walk(key_node)
+        elif isinstance(node, yaml.SequenceNode):
+            for item in node.value:
+                _walk(item)
+
+    if composed is not None:
+        _walk(composed)
+    return values
 
 
 def check_hermes_pin(root: Path = ROOT) -> tuple[int, list[str]]:
@@ -110,6 +153,29 @@ def check_hermes_pin(root: Path = ROOT) -> tuple[int, list[str]]:
             problems.append(f"HERMES_PIN is not a full lowercase 40-char SHA: {hv!r}")
         else:
             report.append(f"  {HERMES_PIN_WORKFLOW}: HERMES_PIN {hv}")
+            for other in HERMES_PIN_WORKFLOWS:
+                if other == HERMES_PIN_WORKFLOW:
+                    continue
+                other_path = root / ".github" / "workflows" / other
+                other_values = _declared_pins(other_path)
+                all_values = _all_pin_values(other_path)
+                if len(all_values) != len(other_values):
+                    problems.append(
+                        f"HERMES_PIN override in {other}: declared at job/step level "
+                        f"({len(all_values)} total vs {len(other_values)} top-level)"
+                    )
+                elif len(other_values) != 1:
+                    problems.append(
+                        f"HERMES_PIN: expected exactly one declaration in {other}, "
+                        f"found {len(other_values)}"
+                    )
+                elif other_values[0] != hv:
+                    problems.append(
+                        f"HERMES_PIN drift: {other} pins {other_values[0]!r}, "
+                        f"{HERMES_PIN_WORKFLOW} pins {hv!r}"
+                    )
+                else:
+                    report.append(f"  {other}: HERMES_PIN {other_values[0]} (matches)")
 
     contributing = root / "CONTRIBUTING.md"
     if contributing.is_file():
