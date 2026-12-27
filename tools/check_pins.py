@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Assert the hermes-agent pin in validate-gold.yml is well-formed.
+"""Assert the hermes-agent pin in validate-gold.yml and install-smoke.yml is well-formed and in lockstep.
 
 Slimmed for the standalone refactor (issue #156, drop PR): the upstream pin
 lockstep and the NOTICE-vs-plugin version coupling both retired when the
