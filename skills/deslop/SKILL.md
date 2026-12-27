@@ -15,11 +15,12 @@ triage after this pass — run `deslop` first, then `no-comments`.
 Resolve the base at runtime — never hardcode a branch name. Call the
 resolved ref `$BASE`:
 
-1. Base branch: a stacked PR's parent branch (from PR metadata when a PR
-   exists, else the local stack parent: the non-default local branch whose
-   tip is an ancestor of `HEAD` with the newest merge-base); otherwise the
-   trunk — the default branch of the remote this branch actually forked
-   from. Inherited parent commits are out of scope and must not be edited.
+1. Base branch: a stacked PR's parent branch — PR metadata (`baseRefName`)
+   when a PR exists, else the creation evidence in this branch's reflog
+   (`git reflog show <branch>`, first entry names the branch/commit it was
+   created from); otherwise the trunk — the default branch of the remote
+   this branch actually forked from. Inherited parent commits are out of
+   scope and must not be edited. Never heuristic-pick a candidate branch.
 2. Remote: the one hosting `$BASE` — its upstream remote when the branch
    tracks one, else the single configured remote; `origin` is only a
    tiebreak (a fork `origin` can trail the `upstream` this branch forked
@@ -29,14 +30,16 @@ resolved ref `$BASE`:
 3. Fetch the base by its named ref; `$BASE` is the remote-tracking ref
    (`<remote>/<base>`) — a bare local branch name may be stale. A
    local-only parent (not on any remote) is used as-is by its local ref.
-4. Fork-point guard (every base, trunk included): let `F` be the parent
-   of the first commit in `<BASE>..HEAD` (a fresh branch with no commits
-   yet has `F` = `HEAD`). Proceed only if `F` is an ancestor of — or equal
-   to — the current `$BASE` tip. Normal advances pass (the merge-base diff
+4. Fork-point guard (every base, trunk included): let `F` be this branch's
+   creation commit from its reflog when available, else the parent of the
+   first commit in `<BASE>..HEAD` (a fresh branch with no commits yet has
+   `F` = `HEAD`). Proceed only if `F` is an ancestor of — or equal to —
+   the current `$BASE` tip. Normal advances pass (the merge-base diff
    below excludes them); an amended, squashed, rebased, or rewound base
    fails — stop, record the pass incomplete, and require a restack onto
-   the current base first, since inherited commits are then
-   indistinguishable from this branch's own.
+   the current base first. Without reflog evidence a rewritten trunk is
+   indistinguishable from an advanced one; note that limitation in the
+   summary instead of claiming the guard proved it.
 5. `MB=$(git merge-base "$BASE" HEAD)` must succeed and be non-empty
    (orphan or unborn `HEAD` has none): otherwise record the pass
    incomplete and stop. Any base that cannot be resolved or fetched is
