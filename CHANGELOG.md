@@ -5,6 +5,7 @@ All notable changes to the pstack-hermes port tooling will be documented in this
 ## [1.13.1] - 2026-12-27
 
 ### Fixed
+- `deslop` scope rewrite: fork-aware upstream/trunk resolution, fork-point guard extended to rewritten trunks, empty merge-base fails closed, untracked file contents in scope, local stacks without a PR fail closed unless the parent is explicitly named; the shipped guard paragraph's duplicated fragment is removed. the unreachable `why/references/` tree (10 files describing a multi-investigator workflow the 9-line skill no longer runs) is deleted.
 - Remove 12 orphaned reference files shipped dead weight in `how`, `interrogate`, `reflect`, and `why` (no skill or playbook referenced them; the `how` explorer/explainer prompts also contradicted the current one-pass flow). Correct the stale `HERMES_PIN` description in CONTRIBUTING/check_pins (both workflows, lockstep) and delete an unreachable branch in `dist_checkout_check.py`.
 
 ## [1.13.0] - 2026-12-27
