@@ -12,13 +12,23 @@ triage after this pass — run `deslop` first, then `no-comments`.
 
 ## Scope the diff
 
-Resolve the consumer repo's trunk at runtime (per
-[portable defaults](../../docs/agent/portable-defaults.md): the remote's
-default branch for this repo, resolved at runtime — never hardcoded), then
-work only on what the branch introduced:
+Resolve the base at runtime — never hardcode a branch name:
+
+- Stacked PR: the child PR's parent branch (inherited parent commits are
+  out of scope and must not be edited).
+- Root or independent branch: the remote's default branch, discovered with
+  `git remote show origin` (the `HEAD branch` line), then fetched by its
+  named ref (`git fetch origin <base>`).
+- If the base cannot be resolved or fetched, record the pass incomplete
+  and stop — never guess a stale cached ref.
+
+Scope covers committed changes, the index, working-tree edits, and new
+files (a pre-commit run must inspect the code about to be committed):
 
 ```sh
-git diff <trunk>...HEAD
+git diff <base>...HEAD                        # committed branch changes
+git diff <base>                               # staged + unstaged tracked edits
+git ls-files --others --exclude-standard      # untracked new files: include them
 ```
 
 ## Focus areas
