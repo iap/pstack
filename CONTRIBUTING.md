@@ -135,9 +135,10 @@ one has already caught (or would have caught) a real defect here.
   repository administrator for the current values rather than assuming this
   text is current. Treat widening the policy as a security change, not a
   routine edit. Dependabot keeps already-allowed pins current as usual.
-- **`HERMES_PIN` is the hermes-agent commit pinned by `validate-gold.yml`.**
-  It is a full lowercase 40-char SHA, declared exactly once, and moved
-  deliberately (treat a bump as a re-pin).
+- **`HERMES_PIN` is the hermes-agent commit pinned by `validate-gold.yml`
+  and `install-smoke.yml`.** It is a full lowercase 40-char SHA, declared
+  exactly once per workflow with both values equal (`tools/check_pins.py`
+  enforces the lockstep), and moved deliberately (treat a bump as a re-pin).
 - **Workflows must pass `actionlint`** (with `shellcheck`) - the `Lint
   workflows` CI step, runnable locally as `uv run --frozen actionlint`.
 - **Action inputs must be declared by the action they target.** `tools/`
