@@ -15,33 +15,35 @@ triage after this pass — run `deslop` first, then `no-comments`.
 Resolve the base at runtime — never hardcode a branch name. Call the
 resolved ref `$BASE`:
 
-1. Base branch: a stacked PR's parent branch — PR metadata (`baseRefName`)
-   when a PR exists, else the creation evidence in this branch's reflog
-   (`git reflog show <branch>`, first entry names the branch/commit it was
-   created from); otherwise the trunk — the default branch of the remote
-   this branch actually forked from. Inherited parent commits are out of
-   scope and must not be edited. Never heuristic-pick a candidate branch.
-2. Remote: the one hosting `$BASE` — its upstream remote when the branch
-   tracks one, else the single configured remote; `origin` is only a
-   tiebreak (a fork `origin` can trail the `upstream` this branch forked
-   from). Discover default branches with `git ls-remote --symref
-   <remote> HEAD`; confirm the chosen trunk by fork-point evidence:
-   its tip's history must contain `F` from step 4.
-3. Fetch the base by its named ref; `$BASE` is the remote-tracking ref
+1. Base, in priority order: (a) a PR's `baseRefName` ref when a PR
+   exists; (b) otherwise this branch's reflog creation commit (first
+   entry of `git reflog show <branch>` — `git switch -c` records the
+   commit it was created from, whatever branch that was) used directly
+   as `$BASE`: scope is then exactly this branch's own changes by
+   construction, local stacks included; (c) otherwise the trunk — the
+   default branch of the remote this branch forked from. Inherited
+   parent commits are out of scope and must not be edited. Never
+   heuristic-pick a candidate branch.
+2. Remote (named-ref bases only): the remote hosting `$BASE` — its
+   upstream remote when the branch tracks one, else the single configured
+   remote; `origin` is only a tiebreak (a fork `origin` can trail the
+   `upstream` this branch forked from). Discover defaults with
+   `git ls-remote --symref <remote> HEAD`.
+3. Fetch a named base by its ref; `$BASE` is the remote-tracking ref
    (`<remote>/<base>`) — a bare local branch name may be stale. A
-   local-only parent (not on any remote) is used as-is by its local ref.
-4. Fork-point guard (every base, trunk included): let `F` be the parent
-   of the first commit in `<BASE>..HEAD` (a fresh branch with no commits
-   yet has `F` = `HEAD`; after a restack the first commit's parent is the
-   new base tip, so this re-derives cleanly). Proceed only if `F` is an
-   ancestor of — or equal to — the current `$BASE` tip. Normal advances
-   pass (the merge-base diff below excludes them); an amended, squashed,
-   or rebased base fails — stop, record the pass incomplete, and require
-   a restack onto the current base first. Known limit: a base rewound to
-   an ancestor of the fork point (trunk reset behind this branch's first
-   inherited commit) passes this test; the playbook restack step is the
-   mitigation — note the limitation in the summary instead of claiming
-   the guard proved more than it can.
+   local-only parent is used as-is by its local ref.
+4. Fork-point guard (named-ref bases only; a creation-commit `$BASE`
+   needs none): let `F` be the parent of the first commit in
+   `<BASE>..HEAD` (a fresh branch with no commits yet has `F` = `HEAD`;
+   after a restack the first commit's parent is the new base tip, so this
+   re-derives cleanly). Proceed only if `F` is an ancestor of — or equal
+   to — the current `$BASE` tip. Normal advances pass (the merge-base
+   diff below excludes them); an amended, squashed, rebased, or rewound
+   base fails — stop, record the pass incomplete, and require a restack
+   onto the current base first. Known limit: a named base rewound to an
+   ancestor of the fork point passes this test; the playbook restack
+   step is the mitigation — note the limitation in the summary instead
+   of claiming the guard proved more than it can.
 5. `MB=$(git merge-base "$BASE" HEAD)` must succeed and be non-empty
    (orphan or unborn `HEAD` has none): otherwise record the pass
    incomplete and stop. Any base that cannot be resolved or fetched is
