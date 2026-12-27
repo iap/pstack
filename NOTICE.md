@@ -24,6 +24,12 @@ distribution of this package.
   source in this repository, edited directly. The final upstream SHA
   survives as historical context in CHANGELOG.md.
 
+## Adaptation: deslop (Cursor team kit)
+
+- Upstream: `deslop` skill in cursor-team-kit (`cursor/plugins`), MIT,
+  Copyright 2026 Cursor. Adapted for Hermes; the shipped
+  `skills/deslop/SKILL.md` carries the derivation credit footer.
+
 ## Platform: Hermes Agent
 
 - Runtime target: Hermes Agent (NousResearch/hermes-agent),
