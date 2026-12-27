@@ -23,7 +23,9 @@ resolved ref `$BASE`:
    a fork `origin` can trail the `upstream` this branch forked from;
    discover defaults with `git ls-remote --symref <remote> HEAD`).
    A local stacked branch with no PR resolves its parent only when the
-   caller names it explicitly; otherwise record the pass incomplete —
+   caller names it explicitly (the playbooks pass the parent branch name
+   when dispatching a stacked child); otherwise record the pass
+   incomplete —
    never infer a parent from reflog or merge-base heuristics (they
    misfire on siblings, descendants, and restacks). Inherited parent
    commits are out of scope and must not be edited.
