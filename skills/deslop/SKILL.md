@@ -30,16 +30,18 @@ resolved ref `$BASE`:
 3. Fetch the base by its named ref; `$BASE` is the remote-tracking ref
    (`<remote>/<base>`) — a bare local branch name may be stale. A
    local-only parent (not on any remote) is used as-is by its local ref.
-4. Fork-point guard (every base, trunk included): let `F` be this branch's
-   creation commit from its reflog when available, else the parent of the
-   first commit in `<BASE>..HEAD` (a fresh branch with no commits yet has
-   `F` = `HEAD`). Proceed only if `F` is an ancestor of — or equal to —
-   the current `$BASE` tip. Normal advances pass (the merge-base diff
-   below excludes them); an amended, squashed, rebased, or rewound base
-   fails — stop, record the pass incomplete, and require a restack onto
-   the current base first. Without reflog evidence a rewritten trunk is
-   indistinguishable from an advanced one; note that limitation in the
-   summary instead of claiming the guard proved it.
+4. Fork-point guard (every base, trunk included): let `F` be the parent
+   of the first commit in `<BASE>..HEAD` (a fresh branch with no commits
+   yet has `F` = `HEAD`; after a restack the first commit's parent is the
+   new base tip, so this re-derives cleanly). Proceed only if `F` is an
+   ancestor of — or equal to — the current `$BASE` tip. Normal advances
+   pass (the merge-base diff below excludes them); an amended, squashed,
+   or rebased base fails — stop, record the pass incomplete, and require
+   a restack onto the current base first. Known limit: a base rewound to
+   an ancestor of the fork point (trunk reset behind this branch's first
+   inherited commit) passes this test; the playbook restack step is the
+   mitigation — note the limitation in the summary instead of claiming
+   the guard proved more than it can.
 5. `MB=$(git merge-base "$BASE" HEAD)` must succeed and be non-empty
    (orphan or unborn `HEAD` has none): otherwise record the pass
    incomplete and stop. Any base that cannot be resolved or fetched is
