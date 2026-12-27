@@ -14,20 +14,25 @@ triage after this pass — run `deslop` first, then `no-comments`.
 
 Resolve the base at runtime — never hardcode a branch name:
 
-- Stacked PR: the child PR's parent branch (inherited parent commits are
-  out of scope and must not be edited).
-- Root or independent branch: the remote's default branch, discovered with
-  `git remote show origin` (the `HEAD branch` line), then fetched by its
-  named ref (`git fetch origin <base>`).
-- If the base cannot be resolved or fetched, record the pass incomplete
-  and stop — never guess a stale cached ref.
+1. Remote: `origin` when present, else the checkout's single configured
+   remote. No determinable remote — record the pass incomplete and stop.
+2. Base branch: a stacked PR's parent branch (inherited parent commits are
+   out of scope and must not be edited); otherwise the remote's default
+   branch, discovered via `git remote show <remote>` (`HEAD branch` line).
+3. Fetch the base by its named ref and use the remote-tracking ref
+   (`<remote>/<base>`) for every diff below — a bare local branch name may
+   be stale. A local-only parent branch (not on the remote) is used as-is.
+   If the base cannot be resolved or fetched, record the pass incomplete
+   and stop; never guess.
 
 Scope covers committed changes, the index, working-tree edits, and new
-files (a pre-commit run must inspect the code about to be committed):
+files (a pre-commit run must inspect the code about to be committed).
+Diff against the merge-base so base-only advances never enter scope:
 
 ```sh
-git diff <base>...HEAD                        # committed branch changes
-git diff <base>                               # staged + unstaged tracked edits
+MB=$(git merge-base <remote>/<base> HEAD)
+git diff "$MB" HEAD                           # committed branch changes
+git diff "$MB"                                # staged + unstaged tracked edits
 git ls-files --others --exclude-standard      # untracked new files: include them
 ```
 
