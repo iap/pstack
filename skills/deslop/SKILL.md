@@ -25,13 +25,15 @@ resolved ref `$BASE`:
 3. Fetch the base by its named ref; `$BASE` is the remote-tracking ref
    (`<remote>/<base>`) — a bare local branch name may be stale. A
    local-only parent (not on the remote) is used as-is by its local ref.
-4. Stacked-parent guard: when `$BASE` is a parent branch and its tip is
-   not an ancestor of `HEAD` (the parent moved — advanced, amended, or
-   rebased — after this branch split), stop, record the pass incomplete,
-   and require a restack onto the current parent first: after an amend or
-   squash the inherited commits are not reliably distinguishable from the
-   child's own. A trunk/default base that merely advanced is not a stop —
-   the merge-base diff below already excludes its advances.
+4. Stacked-parent guard: when `$BASE` is a parent branch, let `F` be the
+   parent of the first commit in `<BASE>..HEAD` (the fork point this
+   branch split at). Proceed only if `F` is an ancestor of — or equal to —
+   the current `$BASE` tip. Otherwise the parent was amended, squashed,
+   rebased, or rewound after the split (inherited commits are then
+   indistinguishable from the child's own): stop, record the pass
+   incomplete, and require a restack onto the current parent first. A
+   trunk/default base that merely advanced is not a stop — the merge-base
+   diff below already excludes its advances.
 5. If the base cannot be resolved or fetched, record the pass incomplete
    and stop; never guess.
 
