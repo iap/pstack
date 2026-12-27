@@ -27,8 +27,9 @@ resolved ref `$BASE`:
    local-only parent (not on the remote) is used as-is by its local ref.
 4. Stacked-parent guard: when `$BASE` is a parent branch, let `F` be the
    parent of the first commit in `<BASE>..HEAD` (the fork point this
-   branch split at). Proceed only if `F` is an ancestor of — or equal to —
-   the current `$BASE` tip. Otherwise the parent was amended, squashed,
+   branch split at; no commits yet — a fresh child — `F` is `HEAD` itself
+   and the guard passes). Proceed only if `F` is an ancestor of — or equal
+   to — the current `$BASE` tip. Otherwise the parent was amended, squashed,
    rebased, or rewound after the split (inherited commits are then
    indistinguishable from the child's own): stop, record the pass
    incomplete, and require a restack onto the current parent first. A
