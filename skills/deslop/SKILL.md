@@ -12,17 +12,23 @@ triage after this pass — run `deslop` first, then `no-comments`.
 
 ## Scope the diff
 
-Resolve the base at runtime — never hardcode a branch name:
+Resolve the base at runtime — never hardcode a branch name. Call the
+resolved ref `$BASE`:
 
-1. Remote: `origin` when present, else the checkout's single configured
-   remote. No determinable remote — record the pass incomplete and stop.
+1. Remote: the remote hosting the base branch — its upstream remote when
+   the branch tracks one, else `origin` when present, else the checkout's
+   single configured remote. (A fork `origin` behind `upstream` resolves
+   to the branch's actual upstream, not the fork.)
 2. Base branch: a stacked PR's parent branch (inherited parent commits are
    out of scope and must not be edited); otherwise the remote's default
    branch, discovered via `git remote show <remote>` (`HEAD branch` line).
-3. Fetch the base by its named ref and use the remote-tracking ref
-   (`<remote>/<base>`) for every diff below — a bare local branch name may
-   be stale. A local-only parent branch (not on the remote) is used as-is.
-   If the base cannot be resolved or fetched, record the pass incomplete
+3. Fetch the base by its named ref; `$BASE` is the remote-tracking ref
+   (`<remote>/<base>`) — a bare local branch name may be stale. A
+   local-only parent (not on the remote) is used as-is by its local ref.
+4. If `$BASE` is not an ancestor of `HEAD` (e.g. the parent was rebased
+   after this branch split), inherited commits would enter scope: stop,
+   record the pass incomplete, and require a restack first.
+5. If the base cannot be resolved or fetched, record the pass incomplete
    and stop; never guess.
 
 Scope covers committed changes, the index, working-tree edits, and new
@@ -30,9 +36,10 @@ files (a pre-commit run must inspect the code about to be committed).
 Diff against the merge-base so base-only advances never enter scope:
 
 ```sh
-MB=$(git merge-base <remote>/<base> HEAD)
+MB=$(git merge-base "$BASE" HEAD)
 git diff "$MB" HEAD                           # committed branch changes
-git diff "$MB"                                # staged + unstaged tracked edits
+git diff --cached "$MB"                       # staged edits
+git diff "$MB"                                # unstaged tracked edits
 git ls-files --others --exclude-standard      # untracked new files: include them
 ```
 
