@@ -15,7 +15,7 @@
 
 ## What you installed
 
-A **method package**: 61 instructions-for-the-agent skills (37 workflow/mode +
+A **method package**: 62 instructions-for-the-agent skills (38 workflow/mode +
 24 `principle-*`). It is not a service, a daemon, or an autopilot — it changes
 how the agent works on a task you give it.
 
@@ -97,7 +97,7 @@ symptom-specific `diagnosing-*` skill). Check `hermes plugins list` for
 `enabled` before promising a playbook — a disabled install is not ready. This avoids copying the
 upstream diagnosing suite into `pstack`.
 - **External prerequisites stay external.** Some playbooks name tooling this
-  package does not ship (a deslop pass, live control-surface drivers) and some
+  package does not ship (live control-surface drivers) and some
   capabilities are approximated for hermes (see the package README's Known
   limitations). When a demanded live lane is unavailable, a verdict is
   *incomplete*, not clean.
@@ -134,11 +134,10 @@ welcome as PRs there.
 
 ### External skills the playbooks name
 
-Some playbooks ask for a skill this package does not ship. Install it from your own skill source if you want the full pass. When one is absent the playbook records that pass as incomplete instead of pretending it ran: an absent `deslop` leaves the slop-strip pass incomplete, and an absent control skill leaves the live verdict incomplete when one is required.
+Some playbooks ask for a skill this package does not ship. Install it from your own skill source if you want the full pass. When one is absent the playbook records that pass as incomplete instead of pretending it ran: an absent control skill leaves the live verdict incomplete when one is required.
 
 | Skill | What it adds |
 |---|---|
-| `deslop` | A slop-strip pass over prose before commit or review |
 | `control-ui` | Driving a browser, Electron or web UI for live proof |
 | `control-cli` | Driving a CLI or TUI for live proof |
 

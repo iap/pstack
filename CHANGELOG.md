@@ -2,6 +2,16 @@
 
 All notable changes to the pstack-hermes port tooling will be documented in this file.
 
+## [1.13.0] - 2026-12-27
+
+### Added
+- `deslop` skill (#581): the branch-diff slop-strip pass (unnecessary
+  comments, abnormal defensive checks, type-bypassing casts, deep nesting)
+  now ships with the package — adapted for Hermes from Cursor's
+  cursor-team-kit `deslop` (MIT, Copyright 2026 Cursor; see NOTICE.md).
+  Poteto-mode playbooks invoke the shipped skill instead of recording the
+  pass incomplete when an external `deslop` is absent.
+
 ## [1.12.4] - 2026-12-25
 
 ### Fixed
