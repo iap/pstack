@@ -25,9 +25,11 @@ resolved ref `$BASE`:
 3. Fetch the base by its named ref; `$BASE` is the remote-tracking ref
    (`<remote>/<base>`) — a bare local branch name may be stale. A
    local-only parent (not on the remote) is used as-is by its local ref.
-4. If `$BASE` is not an ancestor of `HEAD` (e.g. the parent was rebased
-   after this branch split), inherited commits would enter scope: stop,
-   record the pass incomplete, and require a restack first.
+4. Stacked-parent guard: if `$BASE` is a parent branch and not an ancestor
+   of `HEAD` (the parent was rebased after this branch split), inherited
+   commits would enter scope: stop, record the pass incomplete, and
+   require a restack first. A trunk/default base that merely advanced is
+   not a stop — the merge-base diff below already excludes its advances.
 5. If the base cannot be resolved or fetched, record the pass incomplete
    and stop; never guess.
 
