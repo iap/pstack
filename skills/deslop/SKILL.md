@@ -15,36 +15,35 @@ triage after this pass — run `deslop` first, then `no-comments`.
 Resolve the base at runtime — never hardcode a branch name. Call the
 resolved ref `$BASE`:
 
-1. Base, in priority order: (a) a PR's `baseRefName` ref when a PR
-   exists; (b) otherwise this branch's reflog creation commit (first
-   entry of `git reflog show <branch>` — `git switch -c` records the
-   commit it was created from, whatever branch that was) used directly
-   as `$BASE`: scope is then exactly this branch's own changes by
-   construction, local stacks included; (c) otherwise the trunk — the
-   default branch of the remote this branch forked from. Inherited
-   parent commits are out of scope and must not be edited. Never
-   heuristic-pick a candidate branch.
-2. Remote (named-ref bases only): the remote hosting `$BASE` — its
-   upstream remote when the branch tracks one, else the single configured
-   remote; `origin` is only a tiebreak (a fork `origin` can trail the
-   `upstream` this branch forked from). Discover defaults with
-   `git ls-remote --symref <remote> HEAD`.
-3. Fetch a named base by its ref; `$BASE` is the remote-tracking ref
+1. Base — always a current named ref, fetched fresh (a creation commit
+   is evidence for step 4, never the base itself: after a restack it is
+   stale and would pull new-base commits into scope):
+   (a) a PR's `baseRefName` ref when a PR exists;
+   (b) otherwise the local stack parent: among local branches other than
+   the current one containing this branch's reflog creation commit, the
+   one whose merge-base with `HEAD` is newest;
+   (c) otherwise the trunk: the default branch of the remote this branch
+   forked from (upstream-aware: the base branch's upstream remote when
+   set, else the single configured remote; `origin` is only a tiebreak —
+   a fork `origin` can trail the `upstream` this branch forked from;
+   discover defaults with `git ls-remote --symref <remote> HEAD`).
+   Inherited parent commits are out of scope and must not be edited.
+2. Fetch the base by its named ref; `$BASE` is the remote-tracking ref
    (`<remote>/<base>`) — a bare local branch name may be stale. A
    local-only parent is used as-is by its local ref.
-4. Fork-point guard (named-ref bases only; a creation-commit `$BASE`
-   needs none): let `F` be the parent of the first commit in
+3. Fork-point guard: let `F` be this branch's creation commit from its
+   reflog when available, else the parent of the first commit in
    `<BASE>..HEAD` (a fresh branch with no commits yet has `F` = `HEAD`;
-   after a restack the first commit's parent is the new base tip, so this
-   re-derives cleanly). Proceed only if `F` is an ancestor of — or equal
-   to — the current `$BASE` tip. Normal advances pass (the merge-base
-   diff below excludes them); an amended, squashed, rebased, or rewound
-   base fails — stop, record the pass incomplete, and require a restack
-   onto the current base first. Known limit: a named base rewound to an
-   ancestor of the fork point passes this test; the playbook restack
-   step is the mitigation — note the limitation in the summary instead
-   of claiming the guard proved more than it can.
-5. `MB=$(git merge-base "$BASE" HEAD)` must succeed and be non-empty
+   after a restack onto the current base the first commit's parent is
+   that tip). Proceed only if `F` is an ancestor of — or equal to — the
+   current `$BASE` tip. Normal advances pass (the merge-base diff below
+   excludes them); an amended, squashed, rebased, or rewound base fails
+   — stop, record the pass incomplete, and require a restack onto the
+   current base first. Without reflog evidence a base rewound to an
+   ancestor of the fork point is indistinguishable from an advance;
+   note that limitation in the summary instead of claiming the guard
+   proved more than it can.
+4. `MB=$(git merge-base "$BASE" HEAD)` must succeed and be non-empty
    (orphan or unborn `HEAD` has none): otherwise record the pass
    incomplete and stop. Any base that cannot be resolved or fetched is
    likewise incomplete — never guess.
