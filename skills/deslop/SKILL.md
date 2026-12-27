@@ -20,8 +20,11 @@ resolved ref `$BASE`:
    stale and would pull new-base commits into scope):
    (a) a PR's `baseRefName` ref when a PR exists;
    (b) otherwise the local stack parent: among local branches other than
-   the current one containing this branch's reflog creation commit, the
-   one whose merge-base with `HEAD` is newest;
+   the current one, the one whose merge-base with `HEAD` equals this
+   branch's reflog creation commit (a descendant/grandchild branch's
+   merge-base is newer than the creation commit and never qualifies;
+   a merely advanced parent still qualifies, its merge-base being the
+   fork point);
    (c) otherwise the trunk: the default branch of the remote this branch
    forked from (upstream-aware: the base branch's upstream remote when
    set, else the single configured remote; `origin` is only a tiebreak —
