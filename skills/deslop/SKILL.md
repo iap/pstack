@@ -15,37 +15,32 @@ triage after this pass — run `deslop` first, then `no-comments`.
 Resolve the base at runtime — never hardcode a branch name. Call the
 resolved ref `$BASE`:
 
-1. Base — always a current named ref, fetched fresh (a creation commit
-   is evidence for step 4, never the base itself: after a restack it is
-   stale and would pull new-base commits into scope):
+1. Base — always a current named ref, fetched fresh:
    (a) a PR's `baseRefName` ref when a PR exists;
-   (b) otherwise the local stack parent: among local branches other than
-   the current one, the one whose merge-base with `HEAD` equals this
-   branch's reflog creation commit (a descendant/grandchild branch's
-   merge-base is newer than the creation commit and never qualifies;
-   a merely advanced parent still qualifies, its merge-base being the
-   fork point);
-   (c) otherwise the trunk: the default branch of the remote this branch
+   (b) otherwise the trunk: the default branch of the remote this branch
    forked from (upstream-aware: the base branch's upstream remote when
    set, else the single configured remote; `origin` is only a tiebreak —
    a fork `origin` can trail the `upstream` this branch forked from;
    discover defaults with `git ls-remote --symref <remote> HEAD`).
-   Inherited parent commits are out of scope and must not be edited.
+   A local stacked branch with no PR resolves its parent only when the
+   caller names it explicitly; otherwise record the pass incomplete —
+   never infer a parent from reflog or merge-base heuristics (they
+   misfire on siblings, descendants, and restacks). Inherited parent
+   commits are out of scope and must not be edited.
 2. Fetch the base by its named ref; `$BASE` is the remote-tracking ref
    (`<remote>/<base>`) — a bare local branch name may be stale. A
    local-only parent is used as-is by its local ref.
-3. Fork-point guard: let `F` be this branch's creation commit from its
-   reflog when available, else the parent of the first commit in
+3. Fork-point guard: let `F` be the parent of the first commit in
    `<BASE>..HEAD` (a fresh branch with no commits yet has `F` = `HEAD`;
    after a restack onto the current base the first commit's parent is
-   that tip). Proceed only if `F` is an ancestor of — or equal to — the
-   current `$BASE` tip. Normal advances pass (the merge-base diff below
-   excludes them); an amended, squashed, rebased, or rewound base fails
-   — stop, record the pass incomplete, and require a restack onto the
-   current base first. Without reflog evidence a base rewound to an
-   ancestor of the fork point is indistinguishable from an advance;
-   note that limitation in the summary instead of claiming the guard
-   proved more than it can.
+   that tip, so this re-derives cleanly). Proceed only if `F` is an
+   ancestor of — or equal to — the current `$BASE` tip. Normal advances
+   pass (the merge-base diff below excludes them); an amended, squashed,
+   or rebased base fails — stop, record the pass incomplete, and require
+   a restack onto the current base first. Known limit: a base rewound
+   to an ancestor of the fork point passes this test; the playbook
+   restack step is the mitigation — note the limitation in the summary
+   instead of claiming the guard proved more than it can.
 4. `MB=$(git merge-base "$BASE" HEAD)` must succeed and be non-empty
    (orphan or unborn `HEAD` has none): otherwise record the pass
    incomplete and stop. Any base that cannot be resolved or fetched is
