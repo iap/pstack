@@ -25,12 +25,12 @@ resolved ref `$BASE`:
 3. Fetch the base by its named ref; `$BASE` is the remote-tracking ref
    (`<remote>/<base>`) — a bare local branch name may be stale. A
    local-only parent (not on the remote) is used as-is by its local ref.
-4. Stacked-parent guard: when `$BASE` is a parent branch, run
-   `git cherry <BASE> HEAD`. Commits marked `-` are patch-equivalents
-   already in the parent (the parent was rebased/rewritten after this
-   branch split): stop, record the pass incomplete, and require a restack
-   first. A parent that merely advanced shows only `+` child commits and
-   proceeds; a trunk/default base that advanced is likewise not a stop —
+4. Stacked-parent guard: when `$BASE` is a parent branch and its tip is
+   not an ancestor of `HEAD` (the parent moved — advanced, amended, or
+   rebased — after this branch split), stop, record the pass incomplete,
+   and require a restack onto the current parent first: after an amend or
+   squash the inherited commits are not reliably distinguishable from the
+   child's own. A trunk/default base that merely advanced is not a stop —
    the merge-base diff below already excludes its advances.
 5. If the base cannot be resolved or fetched, record the pass incomplete
    and stop; never guess.
