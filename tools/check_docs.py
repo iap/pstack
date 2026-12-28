@@ -1695,9 +1695,12 @@ def check_install_commands(root: Path = ROOT) -> list[str]:
     setup = texts.get("skills/setup-pstack/SKILL.md", "")
     # Anchored, not bare substrings: each token must share a sentence with a
     # scan/pin context word, so unrelated prose mentions cannot satisfy it.
-    # Normalize soft Markdown wraps first: a phrase wrapped onto the next
-    # line must stay in its sentence.
-    sentences = re.split(r"(?<=[.!?])\s+", " ".join(setup.split()))
+    # Normalize soft wraps within paragraphs only: a wrapped phrase stays
+    # with its sentence, but separate blocks (headings, lists) never merge.
+    sentences = []
+    for paragraph in re.split(r"\n\s*\n", setup):
+        flat = " ".join(paragraph.split())
+        sentences.extend(re.split(r"(?<=[.!?])\s+", flat))
     setup_contexts = (
         ("never disable it for those", r"scanning|fork|custom"),
         ("scan_on_install", r"override|restore|install-scan"),
