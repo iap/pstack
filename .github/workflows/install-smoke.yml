@@ -40,7 +40,7 @@ permissions:
 
 env:
   # Same hermes-agent pin as validate-gold.yml; bump deliberately, together.
-  HERMES_PIN: 064c0c9df2d1df27a813b5978bcd11fd757dcb2d
+  HERMES_PIN: d8778557d325ba4ad5c7da02ec9717c7e7b72e66
 
 concurrency:
   # checkout_ref keeps release-gated calls (master) in their own group: a
