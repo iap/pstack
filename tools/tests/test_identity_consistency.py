@@ -16,8 +16,11 @@ being silently treated as clean.
 import json
 import re
 import subprocess
+import sys
 import tomllib
 from pathlib import Path
+
+import pytest
 
 ROOT = Path(__file__).resolve().parents[2]
 STALE = re.compile("pstack" + r"[-_]?" + "hermes|pstack" + "hermes", re.IGNORECASE)
@@ -105,3 +108,33 @@ def test_slug_drift_user_agent_is_clean():
 def test_security_md_is_clean():
     security = (ROOT / "SECURITY.md").read_text(encoding="utf-8")
     assert not STALE.search(security), "SECURITY.md still references the former slug"
+
+
+def test_tracked_files_fails_closed_on_empty_listing(monkeypatch):
+    # An empty `git ls-files` would make the scan pass vacuously (zero files
+    # is not the same as zero hits), so tracked_files must raise instead.
+    # Simulate the empty listing by stubbing the subprocess result.
+    def fake_run(*args, **kwargs):
+        return subprocess.CompletedProcess(args=args, returncode=0, stdout=b"", stderr=b"")
+
+    monkeypatch.setattr(subprocess, "run", fake_run)
+    with pytest.raises(AssertionError, match="no tracked files"):
+        tracked_files()
+
+
+def test_stale_hits_records_undecodable_file(monkeypatch, tmp_path):
+    # A non-UTF-8 tracked file may carry the former slug in an encoding an
+    # ASCII needle scan would miss, so it must be recorded as a hit (fail
+    # closed, naming the file) rather than silently skipped.
+    module = sys.modules[__name__]
+    bad = tmp_path / "bad.dat"
+    # Assemble the slug from parts so this test file's own source does not
+    # contain the contiguous literal the scanner would flag (self-hit).
+    bad.write_bytes(b"\xff\xfe\x00" + b"pstack" + b"-" + b"hermes" + b"\xff")
+    monkeypatch.setattr(module, "ROOT", tmp_path)
+    monkeypatch.setattr(module, "tracked_files", lambda: ["bad.dat"])
+
+    hits = stale_hits()
+
+    assert "bad.dat" in hits, "undecodable tracked file must be reported as a hit"
+    assert 0 in hits["bad.dat"], "hit must carry a line marker (fail closed)"
