@@ -7,7 +7,7 @@ check = check_dual_lock.check
 
 def _write(root, bun_cmd, scoped):
     scripts = root / "scripts"
-    scripts.mkdir()
+    scripts.mkdir(parents=True, exist_ok=True)
     (scripts / "package.json").write_text(
         json.dumps(
             {
@@ -26,6 +26,17 @@ def _write(root, bun_cmd, scoped):
         else '"@scope/pkg": ["@scope/pkg@1.2.3", ""],',
         encoding="utf-8",
     )
+
+
+def test_discover_roots_finds_every_skill_tree(tmp_path):
+    for skill in ("poteto-mode", "statechart"):
+        _write(tmp_path / "skills" / skill, "15.0.0", scoped=False)
+    (tmp_path / "skills" / "no-lock" / "scripts").mkdir(parents=True)
+    (tmp_path / "skills" / "no-lock" / "scripts" / "package.json").write_text("{}", encoding="utf-8")
+    roots = check_dual_lock.discover_roots(tmp_path)
+    # A missing lockfile must stay visible (and fail in check()), not vanish.
+    assert [r.name for r in roots] == ["no-lock", "poteto-mode", "statechart"]
+    assert check(tmp_path / "skills" / "no-lock")[0] == 2
 
 
 def test_bun_lock_matches_package_json(tmp_path):

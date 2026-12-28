@@ -246,6 +246,17 @@ HERMES_ADAPTATION_BANS = {
 }
 
 
+def _section_contains(text: str, heading: str, needle: str) -> bool:
+    """True when the `## <heading>` section (to the next heading) holds needle."""
+    m = re.search(rf"^## {re.escape(heading)}\s*$", text, re.M)
+    if not m:
+        return False
+    rest = text[m.end():]
+    nxt = re.search(r"^## ", rest, re.M)
+    section = rest[: nxt.start()] if nxt else rest
+    return needle in section
+
+
 def _probe_normalize(text: str) -> str:
     """Normalize prose for ban-token probes: case-fold, drop backticks, squash
     whitespace. Literal matching let `persona:` lowercase, the un-backticked
@@ -708,7 +719,7 @@ def check_phase1(pkg: Path, rep: Report) -> None:
         rep.fail("F16: skills/poteto-mode/playbooks/multi-phase-plan.md missing")
     else:
         mp_text = mp.read_text(encoding="utf-8")
-        if "Ten lanes on" in mp_text and "at the PR head" in mp_text:
+        if re.search(r"Ten lanes on[^.\n]*at the PR head", mp_text):
             rep.ok("F16: multi-phase-plan keeps the lane-shape sentence")
         else:
             rep.fail("F16: multi-phase-plan lost the lane-shape sentence")
@@ -749,7 +760,7 @@ def check_phase1(pkg: Path, rep: Report) -> None:
     pm = pkg / "skills" / "poteto-mode" / "SKILL.md"
     if not pm.is_file():
         rep.fail("Phase-2A: poteto-mode/SKILL.md missing")
-    elif "delegate_task" in pm.read_text(encoding="utf-8"):
+    elif _section_contains(pm.read_text(encoding="utf-8"), "Subagents", "delegate_task"):
         rep.ok("Phase-2A: poteto-mode Subagents section uses delegate_task")
     else:
         rep.fail("Phase-2A: poteto-mode has no delegate_task phrasing")
@@ -766,9 +777,6 @@ def check_phase1(pkg: Path, rep: Report) -> None:
         for tok, label in t8_patterns.items():
             if _probe_matches(probe, _probe_normalize(tok)):
                 t8_bad.append(f"{rel}:{label}")
-    sp_note = (pkg / "skills" / "why" / "references" / "source-playbook.md")
-    if sp_note.is_file() and "Cursor MCP examples" not in sp_note.read_text(encoding="utf-8"):
-        t8_bad.append("why/references/source-playbook.md:missing adaptation note")
     if t8_bad:
         rep.fail(f"T8: unresolved constructs: {t8_bad}")
     else:

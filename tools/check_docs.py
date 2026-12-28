@@ -1627,6 +1627,56 @@ def _has_unnegated_match(pattern: re.Pattern, text: str) -> bool:
     return False
 
 
+_MD_FENCE_RE = re.compile(r"^\s{0,3}(?:```|~~~)")
+_MD_HEADING_RE = re.compile(r"^\s{0,3}#{1,6}(?:\s|$)")
+_MD_BLOCK_START_RE = re.compile(r"^\s{0,3}(?:[-*+]\s|\d+[.)]\s|>|\|)")
+
+
+def _markdown_blocks(text: str) -> list[str]:
+    """Split Markdown into blocks that never share a sentence.
+
+    Soft-wrapped continuation lines stay in their paragraph or list item, so a
+    phrase broken across lines keeps its sentence. A blank line, heading,
+    fenced code region, blockquote, table row or list item starts a new block
+    so one block's context words cannot satisfy a phrase in another."""
+    blocks: list[str] = []
+    current: list[str] = []
+    in_fence = False
+
+    def flush() -> None:
+        nonlocal current
+        if current:
+            blocks.append("\n".join(current))
+            current = []
+
+    for line in text.splitlines():
+        if in_fence:
+            current.append(line)
+            if _MD_FENCE_RE.match(line):
+                in_fence = False
+                flush()
+            continue
+        if not line.strip():
+            flush()
+            continue
+        if _MD_FENCE_RE.match(line):
+            flush()
+            in_fence = True
+            current = [line]
+            continue
+        if _MD_HEADING_RE.match(line):
+            flush()
+            blocks.append(line)
+            continue
+        if _MD_BLOCK_START_RE.match(line):
+            flush()
+            current = [line]
+            continue
+        current.append(line)
+    flush()
+    return blocks
+
+
 def check_install_commands(root: Path = ROOT) -> list[str]:
     """Documented pstack installs must carry --yes-deps, and the scan
     override guidance must agree across README and setup-pstack.
@@ -1693,9 +1743,24 @@ def check_install_commands(root: Path = ROOT) -> list[str]:
             if phrase not in scan_section:
                 problems.append(f"README.md scan section omits {phrase!r}")
     setup = texts.get("skills/setup-pstack/SKILL.md", "")
-    for phrase in ("never disable it for those", "scan_on_install", "--ref"):
-        if phrase not in setup:
-            problems.append(f"skills/setup-pstack/SKILL.md omits {phrase!r}")
+    # Anchored, not bare substrings: each token must share a sentence with a
+    # scan/pin context word, so unrelated prose mentions cannot satisfy it.
+    # Normalize soft wraps within Markdown blocks only: a wrapped phrase stays
+    # with its sentence, but headings, lists and other blocks never merge.
+    sentences = []
+    for block in _markdown_blocks(setup):
+        flat = " ".join(block.split())
+        sentences.extend(re.split(r"(?<=[.!?])\s+", flat))
+    setup_contexts = (
+        ("never disable it for those", r"scanning|fork|custom"),
+        ("scan_on_install", r"override|restore|install-scan"),
+        ("--ref", r"pin|canonical"),
+    )
+    for phrase, context_re in setup_contexts:
+        if not any(
+            phrase in s and re.search(context_re, s, re.I) for s in sentences
+        ):
+            problems.append(f"skills/setup-pstack/SKILL.md omits {phrase!r} in scan/pin context")
     for rel, surface in (
         ("README.md scan section", texts.get("README.md", "").split(marker, 1)[-1] if marker in texts.get("README.md", "") else ""),
         ("skills/setup-pstack/SKILL.md", setup),
