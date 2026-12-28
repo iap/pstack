@@ -21,7 +21,6 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 STALE = re.compile("pstack" + r"[-_]?" + "hermes|pstack" + "hermes", re.IGNORECASE)
-NEEDLES = tuple(b"pstack" + sep + b"hermes" for sep in (b"-", b"_", b""))
 
 ALLOWED = {
     ".github/workflows/round-ledger.yml": "functional jq alias for the former repo slug",
@@ -51,7 +50,10 @@ def tracked_files():
     out = subprocess.run(
         ["git", "ls-files", "-z"], cwd=ROOT, capture_output=True, check=True
     ).stdout
-    return [name for name in out.decode("utf-8").split("\0") if name]
+    names = [name for name in out.decode("utf-8").split("\0") if name]
+    # Fail closed: an empty listing would make the scan pass vacuously.
+    assert names, "git ls-files returned no tracked files under ROOT"
+    return names
 
 
 def stale_hits():
@@ -61,18 +63,10 @@ def stale_hits():
         try:
             text = path.read_text(encoding="utf-8")
         except (UnicodeDecodeError, OSError):
-            # Undecodable or unreadable tracked file: scan raw bytes so an
-            # unreadable file cannot hide a former-slug reference, and fail
-            # loud naming the file instead of treating it as clean.
-            try:
-                raw = path.read_bytes()
-            except OSError:
-                hits.setdefault(name, []).append(0)
-                continue
-            for needle in NEEDLES:
-                if needle in raw.lower():
-                    hits.setdefault(name, []).append(0)
-                    break
+            # Fail closed: an undecodable or unreadable tracked file may carry
+            # the former slug in a non-UTF-8 encoding that an ASCII needle
+            # scan would miss, so record a hit and fail naming the file.
+            hits.setdefault(name, []).append(0)
             continue
         for lineno, line in enumerate(text.splitlines(), 1):
             if STALE.search(line):

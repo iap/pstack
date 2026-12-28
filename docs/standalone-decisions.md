@@ -37,7 +37,8 @@ ships, but record it if this ever becomes an installable package. Two
 install-identity collisions to monitor, not to rename around: (a) the skill
 `hermes-agent` shares a name with Hermes's bundled
 `skills/autonomous-ai-agents/hermes-agent` — invoke it by registered id
-`pstack:hermes-agent` on a standard install; (b) manifest name `pstack`
+`pstack:hermes-agent` on current Hermes (`agent-plugin-pstack-<digest>:hermes-agent`
+on older releases; see `README.md` and `docs/USING.md`); (b) manifest name `pstack`
 equals Cloeille/pstack's `plugin.yaml` name `pstack`, so both target
 `$HERMES_HOME/plugins/pstack` and `resolve_manifest_winners` keeps the later
 silently — keep manifest name `pstack` per this section and monitor.

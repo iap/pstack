@@ -16,6 +16,11 @@ All notable changes to the pstack port tooling will be documented in this file.
   references to the former repository slug outside an explicit allowlist;
   cleared stale identity strings in the slug-drift User-Agent, SECURITY.md
   and the changelog intro.
+- Hardened the identity guard (review follow-ups): fails closed on unreadable
+  or non-UTF-8 files (no silent skip) and on an empty `git ls-files` listing
+  (no vacuous pass), and records the older-release skill invocation ID
+  (`agent-plugin-pstack-<digest>:hermes-agent`) alongside the current one in
+  `docs/standalone-decisions.md` §1.
 
 ## [1.13.1] - 2026-12-27
 
