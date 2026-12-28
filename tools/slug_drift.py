@@ -51,7 +51,7 @@ UPSTREAM_SETUP_URL = (
     "https://raw.githubusercontent.com/cursor/plugins/{ref}/pstack/skills/setup-pstack/SKILL.md"
 )
 UPSTREAM_SECTION = "## Upstream name → hermes-side default"
-USER_AGENT = "pstack-hermes-model-drift-watch"
+USER_AGENT = "pstack-model-drift-watch"
 SELECTOR = "inherit-parent"  # always valid; not a provider slug
 
 # Effort tokens upstream appends to a model family (`claude-opus-5-5-xhigh-fast`).
