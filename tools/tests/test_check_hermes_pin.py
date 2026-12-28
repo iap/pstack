@@ -113,6 +113,24 @@ def test_action_pins_lockstep_passes(tmp_path):
     assert code == 0
 
 
+def test_action_tag_pin_fails(tmp_path):
+    wf = tmp_path / ".github" / "workflows"
+    wf.mkdir(parents=True)
+    (wf / "a.yml").write_text("uses: actions/checkout@v4\n", encoding="utf-8")
+    code, report = check_pins.check_action_pins(tmp_path)
+    assert code == 1
+    assert any("not pinned to a full SHA" in line for line in report)
+
+
+def test_action_quoted_pin_lockstep_passes(tmp_path):
+    wf = tmp_path / ".github" / "workflows"
+    wf.mkdir(parents=True)
+    (wf / "a.yml").write_text(f'uses: "actions/checkout@{"a" * 40}"\n', encoding="utf-8")
+    (wf / "b.yaml").write_text(f"uses: actions/checkout@{'a' * 40}\n", encoding="utf-8")
+    code, _ = check_pins.check_action_pins(tmp_path)
+    assert code == 0
+
+
 def test_trailing_comment_accepted(tmp_path):
     root = _tree(tmp_path, SHA)
     (root / ".github" / "workflows" / "validate-gold.yml").write_text(

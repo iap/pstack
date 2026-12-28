@@ -41,7 +41,9 @@ def _install_tree(tmp_path: Path, readme_install: str) -> Path:
     )
     _write(
         tmp_path / "skills" / "setup-pstack" / "SKILL.md",
-        "never disable it for those scan_on_install --ref\n",
+        "Scanning stays on for fork/custom sources; never disable it for those. "
+        "The plugins.scan_on_install override restores after install. "
+        "Preserve any pin via --ref <sha>.\n",
     )
     _write(tmp_path / ".github" / "workflows" / "release.yml", 'echo "hermes plugins install ${GITHUB_REPOSITORY} --enable --yes-deps"\n')
     return tmp_path

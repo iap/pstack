@@ -24,12 +24,13 @@ DEP_SECTIONS = ("dependencies", "devDependencies", "optionalDependencies", "peer
 
 
 def discover_roots(repo_root: Path) -> list[Path]:
-    """Every skills/*/scripts tree carrying both package.json and bun.lock."""
-    roots = []
-    for manifest in sorted((repo_root / "skills").glob("*/scripts/package.json")):
-        if (manifest.parent / "bun.lock").is_file():
-            roots.append(manifest.parent.parent)
-    return roots
+    """Every skills/*/scripts tree carrying package.json (lock checked by check()).
+
+    A tree whose bun.lock disappeared must fail loudly, not vanish from the
+    scan: discovery by package.json alone keeps it visible and check()
+    reports the unreadable lock.
+    """
+    return [m.parent.parent for m in sorted((repo_root / "skills").glob("*/scripts/package.json"))]
 
 
 def direct_deps(root: Path) -> dict[str, str]:
@@ -48,7 +49,10 @@ def direct_deps(root: Path) -> dict[str, str]:
                 raise ValueError(
                     f"package.json {section} entries must map names to string versions"
                 )
-            deps[name] = version
+            # An exact pin beats a later range for the same name (peer ranges
+            # must not mask an exact dependency pin from an earlier section).
+            if name not in deps or (_is_exact_version(version) and not _is_exact_version(deps[name])):
+                deps[name] = version
     return deps
 
 

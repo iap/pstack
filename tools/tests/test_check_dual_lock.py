@@ -34,7 +34,9 @@ def test_discover_roots_finds_every_skill_tree(tmp_path):
     (tmp_path / "skills" / "no-lock" / "scripts").mkdir(parents=True)
     (tmp_path / "skills" / "no-lock" / "scripts" / "package.json").write_text("{}", encoding="utf-8")
     roots = check_dual_lock.discover_roots(tmp_path)
-    assert [r.name for r in roots] == ["poteto-mode", "statechart"]
+    # A missing lockfile must stay visible (and fail in check()), not vanish.
+    assert [r.name for r in roots] == ["no-lock", "poteto-mode", "statechart"]
+    assert check(tmp_path / "skills" / "no-lock")[0] == 2
 
 
 def test_bun_lock_matches_package_json(tmp_path):

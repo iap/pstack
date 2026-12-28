@@ -1697,9 +1697,9 @@ def check_install_commands(root: Path = ROOT) -> list[str]:
     # scan/pin context word, so unrelated prose mentions cannot satisfy it.
     sentences = re.split(r"(?<=[.\n])\s*", setup)
     setup_contexts = (
-        ("never disable it for those", r"scan|fork|custom"),
-        ("scan_on_install", r"scan|override|restore"),
-        ("--ref", r"pin|install|canonical"),
+        ("never disable it for those", r"scanning|fork|custom"),
+        ("scan_on_install", r"override|restore|install-scan"),
+        ("--ref", r"pin|canonical"),
     )
     for phrase, context_re in setup_contexts:
         if not any(

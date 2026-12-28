@@ -189,7 +189,7 @@ def check_hermes_pin(root: Path = ROOT) -> tuple[int, list[str]]:
         return 1, report
     return 0, report
 
-ACTION_USES_RE = re.compile(r"uses:\s*([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)@([0-9a-f]{40})\b")
+ACTION_USES_RE = re.compile(r"uses:\s*[\"']?([A-Za-z0-9_.-]+(?:/[A-Za-z0-9_.-]+)+)@([^\s\"']+)")
 
 
 def check_action_pins(root: Path = ROOT) -> tuple[int, list[str]]:
@@ -201,7 +201,9 @@ def check_action_pins(root: Path = ROOT) -> tuple[int, list[str]]:
     """
     by_action: dict[str, set[str]] = {}
     files = sorted((root / ".github" / "workflows").glob("*.yml"))
+    files += sorted((root / ".github" / "workflows").glob("*.yaml"))
     files += sorted((root / ".github" / "actions").glob("*/action.yml"))
+    files += sorted((root / ".github" / "actions").glob("*/action.yaml"))
     paths = [p for p in files if p.is_file()]
     if not paths:
         return 2, [f"action pins: no workflow files under {root / '.github'}"]
@@ -212,8 +214,11 @@ def check_action_pins(root: Path = ROOT) -> tuple[int, list[str]]:
         except OSError as exc:
             problems.append(f"action pins: cannot read {path}: {exc}")
             continue
-        for action, sha in ACTION_USES_RE.findall(text):
-            by_action.setdefault(action.lower(), set()).add(sha)
+        for action, ref in ACTION_USES_RE.findall(text):
+            if not re.fullmatch(r"[0-9a-f]{40}", ref):
+                problems.append(f"action not pinned to a full SHA: {action}@{ref} in {path.name}")
+                continue
+            by_action.setdefault(action.lower(), set()).add(ref)
     report: list[str] = []
     for action in sorted(by_action):
         shas = by_action[action]
