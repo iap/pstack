@@ -91,7 +91,16 @@ CODERABBIT_SUMMARY_MARKER = "summarize by coderabbit.ai"
 CODERABBIT_RATE_LIMITED_MARKER = (
     "<!-- This is an auto-generated comment: rate limited by coderabbit.ai -->"
 )
-# Exact bot identity for the rate-limit notice: a human login that merely
+# A skipped-review reply proves the request consumed no review. It comes in two
+# shapes: a walkthrough summary with this exact marker on its own line (which
+# also carries the summary marker), and a short reply with only the banner
+# ("Incremental review skipped."). A summary that merely mentions a skip is
+# not a skip reply.
+CODERABBIT_SKIP_MARKER = (
+    "<!-- This is an auto-generated comment: skip review by coderabbit.ai -->"
+)
+CODERABBIT_SKIP_RE = re.compile(r"\breview (?:was )?skipped\b", re.IGNORECASE)
+# Exact bot identity for the non-consuming notices: a human login that merely
 # starts with "coderabbit" must not discount a spent request.
 CODERABBIT_LOGINS = frozenset({"coderabbitai[bot]"})
 # A commit link with its repository parts, so ownership is checked after the
@@ -294,13 +303,34 @@ def _rate_limit_notice(comment: dict) -> bool:
     return bool(CODERABBIT_RATE_LIMIT_RE.search(outside))
 
 
+def _skip_notice(comment: dict) -> bool:
+    """True for CodeRabbit's own skipped-review reply, never a review summary."""
+    if _login(comment) not in CODERABBIT_LOGINS:
+        return False
+    body = str(comment.get("body") or "")
+    outside = _outside_fenced_blocks(body)
+    if any(line.strip() == CODERABBIT_SKIP_MARKER for line in outside.splitlines()):
+        # The walkthrough shape carries both the summary and skip markers, so
+        # the exact skip marker wins over the summary marker.
+        return True
+    if CODERABBIT_SUMMARY_MARKER in body:
+        return False
+    return bool(CODERABBIT_SKIP_RE.search(outside))
+
+
+def _non_consuming_notice(comment: dict) -> bool:
+    """True when CodeRabbit refused the request without reviewing anything."""
+    return _rate_limit_notice(comment) or _skip_notice(comment)
+
+
 def _trigger_state(comments: list[dict]) -> tuple[int, int]:
     """(attempts, spent) for CodeRabbit review requests.
 
     A request is a WHOLE-COMMENT command from a human account; bot comments are
     excluded because their summaries quote the command. ``attempts`` counts
     every request; ``spent`` discounts one followed by a CodeRabbit rate-limit
-    notice before the next request, because that attempt consumed no review.
+    or skip notice before the next request, because that attempt consumed no
+    review.
     The contract allows one trigger plus at most one retry, so both numbers are
     gated: attempts <= 2 and spent <= 1.
 
@@ -325,17 +355,17 @@ def _trigger_state(comments: list[dict]) -> tuple[int, int]:
     spent = 0
     for pos, index in enumerate(triggers):
         end = triggers[pos + 1] if pos + 1 < len(triggers) else len(ordered)
-        rate_limited = False
+        non_consuming = False
         for c in ordered[index + 1:end]:
             login = _login(c)
-            if _rate_limit_notice(c):
-                rate_limited = True
+            if _non_consuming_notice(c):
+                non_consuming = True
                 break
             if login and not login.endswith("[bot]"):
                 # A human comment intervened (e.g. the free quota probe), so a
                 # later notice cannot be attributed to this request.
                 break
-        if not rate_limited:
+        if not non_consuming:
             spent += 1
     return len(triggers), spent
 
@@ -780,9 +810,10 @@ def preview_lines(
     trigger advice - the documented rule is to reconcile with the
     maintainer first. A spent trigger with no verdict is ambiguous
     consumption (seat, changed head, or a miss) and escalates; a
-    rate-limited attempt that consumed nothing (``spent < attempts``) keeps
-    the one documented retry only while the required mode still matches
-    what the earlier request assumed, after a capacity probe.
+    rate-limited or skipped attempt that consumed nothing
+    (``spent < attempts``) keeps the one documented retry only while the
+    required mode still matches what the earlier request assumed, after a
+    capacity probe.
     """
     attempts, spent = _trigger_state(comments)
     verdict = _coderabbit_review_verdict_present(check_runs)
@@ -859,7 +890,7 @@ def preview_lines(
         action = "escalate to the maintainer; never post a third trigger"
     elif spent == 0 and not bot_a_ready:
         action = (
-            "wait for Bot A before retrying: a push since the rate-limited "
+            "wait for Bot A before retrying: a push since the non-consuming "
             "request may have left Bot A without coverage on this head"
         )
     elif spent == 0 and last_mode is not None and last_mode != mode["mode"]:
@@ -870,8 +901,8 @@ def preview_lines(
         )
     elif spent == 0:
         action = (
-            "the previous request was rate-limited without consuming a "
-            "review; one retry is allowed - probe capacity "
+            "the previous request was rate-limited or skipped without "
+            "consuming a review; one retry is allowed - probe capacity "
             "(@coderabbitai rate limit) and wait out any ETA first"
         )
     else:
@@ -1615,7 +1646,8 @@ def fetch(
     merge_state, review_decision = _eligibility(live if isinstance(live, dict) else {}, sha)
 
     # The one standing CodeRabbit trigger is counted from whole-comment
-    # requests; bot-quoted copies and a rate-limited retry do not count twice.
+    # requests; bot-quoted copies and a rate-limited or skipped retry consume no
+    # review, so only the requests themselves count.
     author_obj = pull.get("user")
     author = str(author_obj.get("login") or "").casefold() if isinstance(author_obj, dict) else ""
     bot_authored = author.endswith("[bot]")

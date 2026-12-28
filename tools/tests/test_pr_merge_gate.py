@@ -1116,6 +1116,118 @@ def test_trigger_state_ignores_rate_limit_prose_in_a_review_summary():
     assert gate._trigger_state([trigger, summary, retry]) == (2, 2)
 
 
+def test_trigger_state_discounts_a_skipped_walkthrough_reply():
+    def comment(login, body, created, cid):
+        return {"id": cid, "user": {"login": login}, "body": body, "created_at": created}
+
+    first = comment("iap", "@coderabbitai review", "2026-01-01", 1)
+    skipped = comment(
+        "coderabbitai[bot]",
+        "<!-- This is an auto-generated comment: summarize by coderabbit.ai -->\n"
+        "<!-- This is an auto-generated comment: skip review by coderabbit.ai -->\n"
+        "> ## Review skipped\n>\n"
+        "> We couldn't safely recover the incremental review.\n\n"
+        "## Walkthrough\nSome text.\n",
+        "2026-01-01T12:00",
+        2,
+    )
+    # The walkthrough shape carries both markers; the exact skip marker wins,
+    # so the skipped attempt consumed no review.
+    assert gate._trigger_state([first, skipped]) == (1, 0)
+    retry = comment("iap", "@coderabbitai review", "2026-01-02", 3)
+    assert gate._trigger_state([first, skipped, retry]) == (2, 1)
+
+    lookalike = comment(
+        "coderabbit-helper",
+        "<!-- This is an auto-generated comment: skip review by coderabbit.ai -->\n"
+        "Incremental review skipped.",
+        "2026-01-01T12:00",
+        4,
+    )
+    assert gate._trigger_state([first, lookalike, retry]) == (2, 2)
+
+
+def test_trigger_state_discounts_a_short_skip_reply():
+    def comment(login, body, created, cid):
+        return {"id": cid, "user": {"login": login}, "body": body, "created_at": created}
+
+    first = comment("iap", "@coderabbitai review", "2026-01-01", 1)
+    skipped = comment(
+        "coderabbitai[bot]",
+        "<!-- coderabbit-ai-generated:v1 -->\n\n"
+        "<!-- This is an auto-generated reply by CodeRabbit -->\n"
+        "Incremental review skipped.",
+        "2026-01-01T12:00",
+        2,
+    )
+    assert gate._trigger_state([first, skipped]) == (1, 0)
+    retry = comment("iap", "@coderabbitai review", "2026-01-02", 3)
+    assert gate._trigger_state([first, skipped, retry]) == (2, 1)
+
+
+def test_trigger_state_ignores_skip_prose_in_a_review_summary():
+    def comment(login, body, created, cid):
+        return {"id": cid, "user": {"login": login}, "body": body, "created_at": created}
+
+    first = comment("iap", "@coderabbitai review", "2026-01-01", 1)
+    prose = comment(
+        "coderabbitai[bot]",
+        "<!-- This is an auto-generated comment: summarize by coderabbit.ai -->\n"
+        "Review skipped in the last run; findings below.",
+        "2026-01-01T12:00",
+        2,
+    )
+    assert gate._trigger_state([first, prose]) == (1, 1)
+
+    fenced = comment(
+        "coderabbitai[bot]",
+        "<!-- This is an auto-generated comment: summarize by coderabbit.ai -->\n"
+        "```\n<!-- This is an auto-generated comment: skip review by coderabbit.ai -->\n```\n"
+        "Walkthrough follows.",
+        "2026-01-01T12:00",
+        3,
+    )
+    assert gate._trigger_state([first, fenced]) == (1, 1)
+
+    retry = comment("iap", "@coderabbitai review", "2026-01-02", 4)
+    assert gate._trigger_state([first, prose, retry]) == (2, 2)
+    assert gate._trigger_state([first, fenced, retry]) == (2, 2)
+
+
+def test_trigger_state_counts_two_skipped_attempts_as_unspent_but_counts_attempts():
+    def comment(login, body, created, cid):
+        return {"id": cid, "user": {"login": login}, "body": body, "created_at": created}
+
+    skip = "<!-- This is an auto-generated reply by CodeRabbit -->\nIncremental review skipped."
+    first = comment("iap", "@coderabbitai review", "2026-01-01", 1)
+    skip1 = comment("coderabbitai[bot]", skip, "2026-01-01T12:00", 2)
+    retry = comment("iap", "@coderabbitai review", "2026-01-02", 3)
+    skip2 = comment("coderabbitai[bot]", skip, "2026-01-02T12:00", 4)
+    third = comment("iap", "@coderabbitai review", "2026-01-03", 5)
+    # Two skipped attempts consumed nothing, but both count as attempts: a
+    # third command is never allowed even though no review was spent.
+    assert gate._trigger_state([first, skip1, retry, skip2]) == (2, 0)
+    assert gate._trigger_state([first, skip1, retry, skip2, third]) == (3, 1)
+
+
+def test_trigger_state_does_not_discount_a_skip_notice_across_a_human_probe():
+    def comment(login, body, created, cid):
+        return {"id": cid, "user": {"login": login}, "body": body, "created_at": created}
+
+    first = comment("iap", "@coderabbitai review", "2026-01-01", 1)
+    probe = comment("iap", "@coderabbitai rate limit", "2026-01-02", 2)
+    skip = comment(
+        "coderabbitai[bot]",
+        "<!-- This is an auto-generated reply by CodeRabbit -->\nIncremental review skipped.",
+        "2026-01-03",
+        3,
+    )
+    second = comment("iap", "@coderabbitai review", "2026-01-04", 4)
+    # The skip notice follows the probe, not the first request, so it proves
+    # nothing about that request and both requests stay spent.
+    assert gate._trigger_state([first, probe, skip, second]) == (2, 2)
+
+
 def test_unclosed_html_comment_hides_the_rest_of_the_body():
     labels = (
         "Qodo [bot] findings triaged",
@@ -1576,6 +1688,23 @@ def test_preview_rate_limited_attempt_allows_one_retry():
             "coderabbitai[bot]",
             "<!-- This is an auto-generated comment: rate limited by coderabbit.ai -->\n"
             "## Review limit reached\nNext included review available in 18 minutes.",
+            "2026-01-01T12:00",
+        ),
+    ]
+    text = _preview(comments=comments)
+    assert "attempts: 1 (spent: 0)" in text
+    assert "one retry is allowed" in text
+    assert "@coderabbitai rate limit" in text
+
+
+def test_preview_skipped_attempt_allows_one_retry():
+    comments = [
+        _comment("iap", "@coderabbitai review", "2026-01-01"),
+        _comment(
+            "coderabbitai[bot]",
+            "<!-- coderabbit-ai-generated:v1 -->\n\n"
+            "<!-- This is an auto-generated reply by CodeRabbit -->\n"
+            "Incremental review skipped.",
             "2026-01-01T12:00",
         ),
     ]
