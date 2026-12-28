@@ -189,6 +189,44 @@ def check_hermes_pin(root: Path = ROOT) -> tuple[int, list[str]]:
         return 1, report
     return 0, report
 
+ACTION_USES_RE = re.compile(r"uses:\s*([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)@([0-9a-f]{40})\b")
+
+
+def check_action_pins(root: Path = ROOT) -> tuple[int, list[str]]:
+    """Every external action must be pinned to one SHA across all workflows.
+
+    Dependabot bumps pins it can see, but a hand-copied second version of the
+    same action drifts silently; lockstep here makes drift a gate failure.
+    Local composite actions (`./.github/...`) carry no `@<sha>` and are skipped.
+    """
+    by_action: dict[str, set[str]] = {}
+    files = sorted((root / ".github" / "workflows").glob("*.yml"))
+    files += sorted((root / ".github" / "actions").glob("*/action.yml"))
+    paths = [p for p in files if p.is_file()]
+    if not paths:
+        return 2, [f"action pins: no workflow files under {root / '.github'}"]
+    problems: list[str] = []
+    for path in paths:
+        try:
+            text = path.read_text(encoding="utf-8")
+        except OSError as exc:
+            problems.append(f"action pins: cannot read {path}: {exc}")
+            continue
+        for action, sha in ACTION_USES_RE.findall(text):
+            by_action.setdefault(action.lower(), set()).add(sha)
+    report: list[str] = []
+    for action in sorted(by_action):
+        shas = by_action[action]
+        if len(shas) != 1:
+            problems.append(f"action pin drift: {action} pinned to {sorted(shas)}")
+        else:
+            report.append(f"  {action}@{next(iter(shas))[:12]} (lockstep)")
+    if problems:
+        report.extend(f"FAIL: {p}" for p in problems)
+        return 1, report
+    return 0, report
+
+
 def main(argv: list[str] | None = None) -> int:
     """CLI entry point for check_pins."""
     ap = argparse.ArgumentParser(prog="check_pins.py", description=__doc__)
@@ -201,7 +239,13 @@ def main(argv: list[str] | None = None) -> int:
         print(line, file=hstream)
     if hcode == 0:
         print("hermes pin: verified")
-    return hcode
+    acode, areport = check_action_pins(args.root)
+    astream = sys.stderr if acode else sys.stdout
+    for line in areport:
+        print(line, file=astream)
+    if acode == 0:
+        print("action pins: verified")
+    return acode or hcode
 
 
 if __name__ == "__main__":

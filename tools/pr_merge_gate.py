@@ -457,7 +457,9 @@ def _box_satisfies(box: str, needle: str) -> bool:
     """
     if BOX_NEGATION_RE.search(box):
         return False
-    return needle in box.casefold()
+    # Whole-phrase needle: "doctor" must not satisfy inside "doctorate".
+    # (A ": no open findings" outcome note stays affirmative, per above.)
+    return re.search(rf"(?<![\w-]){re.escape(needle.casefold())}(?![\w-])", box.casefold()) is not None
 
 
 def _run_key(entry: dict) -> tuple[int, str]:

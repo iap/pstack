@@ -18,8 +18,18 @@ import re
 import sys
 from pathlib import Path
 
-ROOT = Path(__file__).resolve().parents[1] / "skills" / "poteto-mode"
+ROOT = Path(__file__).resolve().parents[1]
 BUN_ENTRY_RE = re.compile(r'"([^"]+)":\s*\[\s*"[^"]+@([^",]+)"')
+DEP_SECTIONS = ("dependencies", "devDependencies", "optionalDependencies", "peerDependencies")
+
+
+def discover_roots(repo_root: Path) -> list[Path]:
+    """Every skills/*/scripts tree carrying both package.json and bun.lock."""
+    roots = []
+    for manifest in sorted((repo_root / "skills").glob("*/scripts/package.json")):
+        if (manifest.parent / "bun.lock").is_file():
+            roots.append(manifest.parent.parent)
+    return roots
 
 
 def direct_deps(root: Path) -> dict[str, str]:
@@ -27,7 +37,7 @@ def direct_deps(root: Path) -> dict[str, str]:
     if not isinstance(manifest, dict):
         raise ValueError("package.json top level must be a JSON object")
     deps: dict[str, str] = {}
-    for section in ("dependencies", "devDependencies"):
+    for section in DEP_SECTIONS:
         if section not in manifest:
             continue
         entries = manifest[section]
@@ -73,14 +83,26 @@ def check(root: Path) -> tuple[int, list[str]]:
 
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description=__doc__)
-    ap.add_argument("--root", default=str(ROOT))
+    ap.add_argument("--root", default=None, help="single skill root (default: every skills/*/scripts tree)")
     args = ap.parse_args(argv)
-    code, problems = check(Path(args.root).resolve())
-    for line in problems:
-        print(line, file=sys.stderr)
-    if code == 0:
-        print("dual-lock: bun.lock versions match package.json")
-    return code
+    if args.root:
+        roots = [Path(args.root).resolve()]
+    else:
+        # The release job runs a staged copy from a temp dir; fall back to cwd.
+        repo = ROOT if (ROOT / "skills").is_dir() else Path.cwd()
+        roots = discover_roots(repo)
+        if not roots:
+            print("dual-lock: no skills/*/scripts trees found", file=sys.stderr)
+            return 2
+    overall = 0
+    for root in roots:
+        code, problems = check(root)
+        for line in problems:
+            print(f"{root}: {line}", file=sys.stderr)
+        if code == 0:
+            print(f"dual-lock: {root} bun.lock versions match package.json")
+        overall = overall or code
+    return overall
 
 
 if __name__ == "__main__":

@@ -1693,9 +1693,19 @@ def check_install_commands(root: Path = ROOT) -> list[str]:
             if phrase not in scan_section:
                 problems.append(f"README.md scan section omits {phrase!r}")
     setup = texts.get("skills/setup-pstack/SKILL.md", "")
-    for phrase in ("never disable it for those", "scan_on_install", "--ref"):
-        if phrase not in setup:
-            problems.append(f"skills/setup-pstack/SKILL.md omits {phrase!r}")
+    # Anchored, not bare substrings: each token must share a sentence with a
+    # scan/pin context word, so unrelated prose mentions cannot satisfy it.
+    sentences = re.split(r"(?<=[.\n])\s*", setup)
+    setup_contexts = (
+        ("never disable it for those", r"scan|fork|custom"),
+        ("scan_on_install", r"scan|override|restore"),
+        ("--ref", r"pin|install|canonical"),
+    )
+    for phrase, context_re in setup_contexts:
+        if not any(
+            phrase in s and re.search(context_re, s, re.I) for s in sentences
+        ):
+            problems.append(f"skills/setup-pstack/SKILL.md omits {phrase!r} in scan/pin context")
     for rel, surface in (
         ("README.md scan section", texts.get("README.md", "").split(marker, 1)[-1] if marker in texts.get("README.md", "") else ""),
         ("skills/setup-pstack/SKILL.md", setup),

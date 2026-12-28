@@ -321,6 +321,12 @@ def test_negated_attestation_box_does_not_satisfy():
     assert not any("Qodo findings triaged" in p for p in problems)
 
 
+def test_attestation_needle_needs_word_boundary():
+    # "doctorate" must not satisfy a "doctor" needle via substring.
+    assert not gate._box_satisfies("qodo [bot] findings doctorate triaged", "doctor")
+    assert gate._box_satisfies("qodo findings triaged: no open findings", "qodo findings triaged")
+
+
 def test_hidden_checked_example_cannot_replace_visible_boxes():
     body = (
         "## Bot review (gate)\n"

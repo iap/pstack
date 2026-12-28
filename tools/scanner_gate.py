@@ -15,7 +15,13 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-from bans import find_violations, find_vocab_violations, iter_text_files  # noqa: E402
+from bans import (  # noqa: E402
+    DELEGATION_VOCAB_BANS,
+    TRANSCRIPT_VOCAB_BANS,
+    find_violations,
+    find_vocab_violations,
+    iter_text_files,
+)
 
 
 def run(pkg: Path, vocab_only: bool = False) -> int:
@@ -30,6 +36,12 @@ def run(pkg: Path, vocab_only: bool = False) -> int:
     if violations:
         print(f"scanner gate: {len(violations)} banned construct(s) present", file=sys.stderr)
         return 1
+    if vocab_only and not DELEGATION_VOCAB_BANS and not TRANSCRIPT_VOCAB_BANS:
+        print(
+            "scanner gate: vocabulary gate DISABLED (both vocab ban lists are empty; "
+            f"{scanned} text files scanned, nothing to check)"
+        )
+        return 0
     print(f"scanner-clean invariants: OK ({scanned} text files scanned)")
     return 0
 
