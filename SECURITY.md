@@ -13,7 +13,7 @@ ready.
 
 ## This is an adaptation — read this before reporting anywhere
 
-`pstack-hermes` is a **standalone Hermes package** derived from Lauren Tan's pstack agent method (originally a Cursor plugin). The skills loaded from this package are **not** upstream text: they are hand-written here and adapted to Hermes mechanisms, with two upstream containers excluded for install-scanner compliance and one hermes-native replacement skill added. `docs/standalone-decisions.md` records the package identity, versioning and provenance decisions.
+`pstack` is a **standalone Hermes package** derived from Lauren Tan's pstack agent method (originally a Cursor plugin). The skills loaded from this package are **not** upstream text: they are hand-written here and adapted to Hermes mechanisms, with two upstream containers excluded for install-scanner compliance and one hermes-native replacement skill added. `docs/standalone-decisions.md` records the package identity, versioning and provenance decisions.
 
 Anything caused by those adaptations — or by how this package is configured,
 installed, or enabled — is **this project's responsibility, not upstream's**.

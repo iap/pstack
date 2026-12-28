@@ -1,6 +1,6 @@
 # Changelog
 
-All notable changes to the pstack-hermes port tooling will be documented in this file.
+All notable changes to the pstack port tooling will be documented in this file.
 
 ## [Unreleased]
 
@@ -11,6 +11,16 @@ All notable changes to the pstack-hermes port tooling will be documented in this
   1.12.2 rename. Tooling-only: `[tool.uv] package = false`, so no
   distribution is published under either name; `uv.lock` root entry
   regenerated to match.
+- Added a fail-closed identity guard (`tools/tests/test_identity_consistency.py`)
+  that pins the plugin/uv/lockfile names to `pstack` and rejects new tracked
+  references to the former repository slug outside an explicit allowlist;
+  cleared stale identity strings in the slug-drift User-Agent, SECURITY.md
+  and the changelog intro.
+- Hardened the identity guard (review follow-ups): fails closed on unreadable
+  or non-UTF-8 files (no silent skip) and on an empty `git ls-files` listing
+  (no vacuous pass), and records the older-release skill invocation ID
+  (`agent-plugin-pstack-<digest>:hermes-agent`) alongside the current one in
+  `docs/standalone-decisions.md` §1.
 
 ## [1.13.1] - 2026-12-27
 

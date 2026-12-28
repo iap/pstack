@@ -29,6 +29,24 @@ URL. The repository was renamed from `iap/pstack-hermes` to `iap/pstack` on
 2026-12-25 (supersedes #100); GitHub redirects the old name, and it stays
 vacant — never recreate it.
 
+**Tooling label + publish policy.** The uv `[project]` name in
+`pyproject.toml` is also `pstack` (tooling-only, #592;
+`[tool.uv] package = false`, so nothing is published under either name).
+PyPI: `pstack` is taken, `pstack-hermes` is free — irrelevant while nothing
+ships, but record it if this ever becomes an installable package. Two
+install-identity collisions to monitor, not to rename around: (a) the skill
+`hermes-agent` shares a name with Hermes's bundled
+`skills/autonomous-ai-agents/hermes-agent` — invoke it by registered id
+`pstack:hermes-agent` on current Hermes (`agent-plugin-pstack-<digest>:hermes-agent`
+on older releases; see `README.md` and `docs/USING.md`); (b) manifest name `pstack`
+equals Cloeille/pstack's `plugin.yaml` name `pstack`, so both target
+`$HERMES_HOME/plugins/pstack` and `resolve_manifest_winners` keeps the later
+silently — keep manifest name `pstack` per this section and monitor.
+
+On `skills.external_dirs`-only installs the plugin namespace is not
+registered, so `pstack:hermes-agent` does not load there; load the checkout's
+`skills/hermes-agent/SKILL.md` instead (see `docs/USING.md`).
+
 ## 2. `plugin.json` version — locally owned
 
 > [!IMPORTANT]
