@@ -34,14 +34,17 @@ vacant — never recreate it.
 `[tool.uv] package = false`, so nothing is published under either name).
 PyPI: `pstack` is taken, `pstack-hermes` is free — irrelevant while nothing
 ships, but record it if this ever becomes an installable package. Two
-install-identity collisions to decide deliberately, not silently: (a) the
-skill `hermes-agent` shares a name with Hermes's bundled
-`skills/autonomous-ai-agents/hermes-agent` — use the registered id
-`pstack:hermes-agent` on external-dirs-only installs; (b) manifest name
-`pstack` equals Cloeille/pstack's `plugin.yaml` name `pstack`, so both target
+install-identity collisions to monitor, not to rename around: (a) the skill
+`hermes-agent` shares a name with Hermes's bundled
+`skills/autonomous-ai-agents/hermes-agent` — invoke it by registered id
+`pstack:hermes-agent` on a standard install; (b) manifest name `pstack`
+equals Cloeille/pstack's `plugin.yaml` name `pstack`, so both target
 `$HERMES_HOME/plugins/pstack` and `resolve_manifest_winners` keeps the later
-silently — keep manifest name `pstack` per this section and monitor, do not
-rename now.
+silently — keep manifest name `pstack` per this section and monitor.
+
+On `skills.external_dirs`-only installs the plugin namespace is not
+registered, so `pstack:hermes-agent` does not load there; load the checkout's
+`skills/hermes-agent/SKILL.md` instead (see `docs/USING.md`).
 
 ## 2. `plugin.json` version — locally owned
 

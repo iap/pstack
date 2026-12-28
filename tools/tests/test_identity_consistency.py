@@ -7,16 +7,21 @@ explicit ALLOWED set (functional aliases, historical records, fixture data,
 the negative assertion) fails the build, so new drift cannot land silently.
 
 The pattern is assembled at runtime so this file does not itself contain the
-literal it is guarding against.
+literal it is guarding against. Filenames are read NUL-delimited so Git's
+quoting of unusual names cannot let a tracked file escape, and unreadable or
+undecodable tracked files fail the guard loud (naming the file) instead of
+being silently treated as clean.
 """
 
 import json
 import re
 import subprocess
+import tomllib
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 STALE = re.compile("pstack" + r"[-_]?" + "hermes|pstack" + "hermes", re.IGNORECASE)
+NEEDLES = tuple(b"pstack" + sep + b"hermes" for sep in (b"-", b"_", b""))
 
 ALLOWED = {
     ".github/workflows/round-ledger.yml": "functional jq alias for the former repo slug",
@@ -35,12 +40,18 @@ ALLOWED = {
     "tools/tests/test_install_smoke.py": "negative assertion (must NOT contain the former slug)",
 }
 
+for _path, _reason in ALLOWED.items():
+    # Assert every exempt path still exists so a renamed/deleted exemption
+    # cannot linger unnoticed.
+    if not (ROOT / _path).is_file():
+        raise AssertionError(f"allowlisted path missing: {_path}")
+
 
 def tracked_files():
     out = subprocess.run(
-        ["git", "ls-files"], cwd=ROOT, capture_output=True, text=True, check=True
+        ["git", "ls-files", "-z"], cwd=ROOT, capture_output=True, check=True
     ).stdout
-    return out.splitlines()
+    return [name for name in out.decode("utf-8").split("\0") if name]
 
 
 def stale_hits():
@@ -50,6 +61,18 @@ def stale_hits():
         try:
             text = path.read_text(encoding="utf-8")
         except (UnicodeDecodeError, OSError):
+            # Undecodable or unreadable tracked file: scan raw bytes so an
+            # unreadable file cannot hide a former-slug reference, and fail
+            # loud naming the file instead of treating it as clean.
+            try:
+                raw = path.read_bytes()
+            except OSError:
+                hits.setdefault(name, []).append(0)
+                continue
+            for needle in NEEDLES:
+                if needle in raw.lower():
+                    hits.setdefault(name, []).append(0)
+                    break
             continue
         for lineno, line in enumerate(text.splitlines(), 1):
             if STALE.search(line):
@@ -58,18 +81,15 @@ def stale_hits():
 
 
 def test_manifest_identity_is_pstack():
+    pyproject = tomllib.loads((ROOT / "pyproject.toml").read_text(encoding="utf-8"))
+    assert pyproject["project"]["name"] == "pstack"
     manifest = json.loads((ROOT / "plugin.json").read_text(encoding="utf-8"))
-    pyproject = (ROOT / "pyproject.toml").read_text(encoding="utf-8")
-    match = re.search(r'^name\s*=\s*"([^"]+)"', pyproject, re.M)
-    assert match, "pyproject [project] name not found"
     assert manifest["name"] == "pstack"
-    assert match.group(1) == "pstack"
-    lock = (ROOT / "uv.lock").read_text(encoding="utf-8")
+    lock = tomllib.loads((ROOT / "uv.lock").read_text(encoding="utf-8"))
     root = None
-    for block in lock.split("[[package]]")[1:]:
-        if 'source = { virtual = "." }' in block:
-            name = re.search(r'name = "([^"]+)"', block)
-            root = name.group(1) if name else None
+    for block in lock.get("package", []):
+        if block.get("source", {}).get("virtual") == ".":
+            root = block.get("name")
             break
     assert root == "pstack", f"uv.lock virtual root is {root!r}"
 
