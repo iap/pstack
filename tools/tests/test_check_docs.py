@@ -124,6 +124,17 @@ def test_install_commands_report_physical_line_after_continuation(tmp_path):
     assert any("docs/USING.md:3:" in item for item in problems)
 
 
+def test_install_commands_accept_wrapped_setup_guidance(tmp_path):
+    root = _install_tree(tmp_path, "`hermes plugins install iap/pstack --enable --yes-deps`\n")
+    _write(
+        root / "skills" / "setup-pstack" / "SKILL.md",
+        "Scanning stays on for fork/custom\nsources; never disable it for those. "
+        "The plugins.scan_on_install\noverride restores after install. "
+        "Preserve any pin via\n--ref <sha>.\n",
+    )
+    assert check_docs.check_install_commands(root) == []
+
+
 def test_install_commands_fail_without_scan_section(tmp_path):
     root = _install_tree(tmp_path, "`hermes plugins install iap/pstack --enable --yes-deps`\n")
     _write(root / "README.md", "`hermes plugins install iap/pstack --enable --yes-deps`\n")
