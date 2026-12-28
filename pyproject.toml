@@ -1,5 +1,5 @@
 [project]
-name = "pstack-hermes"
+name = "pstack"
 version = "0.5.0"
 description = "Validation and CI tooling for the pstack Hermes package (the shipped package itself is content-only and needs no Python)."
 requires-python = ">=3.11"

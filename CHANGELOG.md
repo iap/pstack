@@ -2,6 +2,16 @@
 
 All notable changes to the pstack-hermes port tooling will be documented in this file.
 
+## [Unreleased]
+
+### Changed
+- Shortened the Python tooling project name in `pyproject.toml` from
+  `pstack-hermes` to `pstack`, aligning the uv project label with the
+  repository (`iap/pstack`) and plugin (`pstack`) identities from the
+  1.12.2 rename. Tooling-only: `[tool.uv] package = false`, so no
+  distribution is published under either name; `uv.lock` root entry
+  regenerated to match.
+
 ## [1.13.1] - 2026-12-27
 
 ### Fixed
