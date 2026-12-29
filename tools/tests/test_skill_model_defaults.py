@@ -46,6 +46,30 @@ PLAYBOOKS = [
     "poteto-mode/playbooks/multi-phase-plan.md",
 ]
 
+# Phrases from the removed recovery rule: pick a same-family slug instead of
+# falling back to the effective delegation model by omitting `model`.
+LEGACY_FALLBACK_PHRASES = (
+    "closest valid slug of the same family",
+    "or to the default if the rule or the line is missing",
+)
+
+
+def _has_legacy_fallback(line: str) -> bool:
+    return any(p in line for p in LEGACY_FALLBACK_PHRASES)
+
+
+def _legacy_fallback_lines(text: str) -> list[tuple[int, str]]:
+    """Return numbered lines carrying the removed recovery rule.
+
+    Shared by the corpus scan and its negative control so the control tests
+    the same predicate the scan uses, not a copy that can drift.
+    """
+    return [
+        (lineno, line)
+        for lineno, line in enumerate(text.splitlines(), 1)
+        if _has_legacy_fallback(line)
+    ]
+
 
 def test_no_concrete_model_defaults_in_skills():
     offenders = []
@@ -75,11 +99,22 @@ def test_no_legacy_default_fallback_prose():
     """
     offenders = []
     for md in sorted(SKILLS.rglob("*.md")):
-        for lineno, line in enumerate(md.read_text(encoding="utf-8").splitlines(), 1):
-            if ("closest valid slug of the same family" in line
-                    or "or to the default if the rule or the line is missing" in line):
-                offenders.append(f"{md.relative_to(SKILLS)}:{lineno}: {line.strip()}")
+        for lineno, line in _legacy_fallback_lines(md.read_text(encoding="utf-8")):
+            offenders.append(f"{md.relative_to(SKILLS)}:{lineno}: {line.strip()}")
     assert not offenders, "legacy fallback prose in skill markdown:\n" + "\n".join(offenders)
+
+
+def test_legacy_fallback_guard_flags_prefixed_text():
+    """Negative control: the guard must flag the pre-fix recovery rule, so a
+    guard that matches nothing cannot look healthy on the current corpus."""
+    pre_fix = (
+        "Use the closest valid slug of the same family when the configured model is rejected,\n"
+        "or to the default if the rule or the line is missing.\n"
+        "Otherwise omit `model` and use the effective delegation model.\n"
+    )
+    offenders = _legacy_fallback_lines(pre_fix)
+    assert len(offenders) == 2, offenders
+    assert "effective delegation model" not in " ".join(line for _, line in offenders)
 
 
 def test_delegation_decision_has_one_shipped_source():
