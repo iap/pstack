@@ -102,19 +102,32 @@ target profile are ever written (`inherit-parent` is always valid).
 - **`frontier`** — the shipped panel above, kept only where that slug is
   detected in the target profile; otherwise the same family's detected slug
   (highest effort at or below the budget tier).
-- **`stealth/free`** — detected free/stealth slugs only (matching
-  `stealth/*`, containing `:free`, or containing `-free`). Per role: a
-  same-family free variant when detected, else the highest-effort free slug
-  (ties: first detected); panel lists keep their shipped length, cycling
-  distinct free slugs; a role with no free candidate becomes
-  `inherit-parent`.
+- **`stealth/free`** — confirmed-free detected slugs only: slugs containing
+  `:free` or `-free`, or a `stealth/*` slug whose provider pricing metadata
+  shows zero input and zero output cost. Read that metadata from the target
+  profile's Hermes model options (`model.options` RPC or authenticated
+  `GET /api/model/options`): a provider row's `pricing[slug].input` and
+  `.output` must both be `free`; a missing entry is unpriced, not free. If
+  only the models.dev cache is available, require numeric zero for both
+  `models[slug].cost.input` and `models[slug].cost.output` in
+  `models_dev_cache.json`. The `stealth/*` namespace alone is not proof of
+  free access; paid or unpriced stealth slugs (such as an unpriced
+  `stealth/anthropic`) are excluded. Per role: a same-family free variant
+  when detected, else the highest-effort free slug (ties: first detected);
+  panel lists keep their shipped length, cycling distinct free slugs; a role
+  with no confirmed-free candidate becomes `inherit-parent`.
 - **`custom`** — no preset mapping; start from the current table (or
   all-`inherit-parent` on a fresh configuration) and choose per role.
 
 Budgets are `large` (xhigh), `medium` (high), and `small` (medium), matching
 upstream. The retired `unlimited` label reads as `large` and is rewritten on
 save: no role runs above xhigh. An unsuffixed ID (no effort token) cannot be
-lowered by rewriting - it is kept and shown as budget-unenforced. Per-task
+lowered by rewriting - it is kept and shown as budget-unenforced. For
+`stealth/free`, preset mapping, budget rewrites, and same-family fallbacks
+stay inside the confirmed-free set; if no confirmed-free same-family form
+fits the budget, the role is marked as needing a choice rather than given a
+paid, unpriced, or unconfirmed slug. An explicit per-role choice at
+confirmation wins. Per-task
 routing verified on Hermes 0.23.2 (source audit + live probe) and at
 v0.22.6 (source audit): the stock `delegate_task` schema has no
 per-task `model` field, and the only bundled delegation backend (`default`)

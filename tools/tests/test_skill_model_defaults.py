@@ -185,3 +185,128 @@ def test_explicit_panel_role_overrides_remain():
         text = (SKILLS / rel).read_text(encoding="utf-8")
         for role in role_lines:
             assert f"`{role}`" in text, (rel, role)
+
+
+CONFIRMED_FREE_CONTRACT = (
+    "zero input and zero output cost",
+    "provider pricing metadata",
+    "model.options",
+    "GET /api/model/options",
+    "pricing[slug].input",
+    "cost.input",
+    "cost.output",
+    "missing entry is unpriced",
+    "not proof of free access",
+    "paid or unpriced stealth slugs",
+)
+
+STEALTH_FREE_SCOPES = {
+    "skills/setup-pstack/SKILL.md": {
+        "preset": ("**(b) Ask for a preset.**", "**(c) Ask for a budget.**"),
+        "budget": ("**(d) Apply it.**", "**(e) Show the roles and confirm.**"),
+        "validate": ("### 4. Validate", "### 5. Write the config"),
+    },
+    "docs/MODELS.md": {
+        "preset": ("- **`stealth/free`**", "\n- **`custom`**"),
+        "budget": ("Budgets are `large`", "\n## Example"),
+    },
+}
+
+
+def _between(text: str, markers: tuple[str, str]) -> str:
+    start, end = markers
+    begin = text.index(start)
+    finish = text.index(end, begin + len(start))
+    return text[begin:finish]
+
+
+def _normalized(text: str) -> str:
+    return " ".join(text.split())
+
+
+def _missing_confirmed_free_contract(text: str) -> list[str]:
+    text = _normalized(text)
+    missing = [phrase for phrase in CONFIRMED_FREE_CONTRACT if phrase not in text]
+    if not re.search(r"confirmed[- ]free", text, re.IGNORECASE):
+        missing.append("confirmed-free")
+    return missing
+
+
+def _missing_stealth_free_budget_contract(text: str) -> list[str]:
+    text = _normalized(text)
+    missing = []
+    for phrase in (
+        "For `stealth/free`",
+        "confirmed-free",
+        "same-family fallback",
+        "needing a choice",
+        "paid, unpriced, or unconfirmed",
+    ):
+        if phrase not in text:
+            missing.append(phrase)
+    return missing
+
+
+def test_stealth_free_preset_documents_require_confirmed_zero_pricing():
+    for rel, scopes in STEALTH_FREE_SCOPES.items():
+        text = (SKILLS.parent / rel).read_text(encoding="utf-8")
+        preset = _between(text, scopes["preset"])
+        missing = _missing_confirmed_free_contract(preset)
+        assert not missing, f"{rel} preset: {missing}"
+        missing = _missing_stealth_free_budget_contract(
+            _between(text, scopes["budget"])
+        )
+        assert not missing, f"{rel} budget: {missing}"
+
+
+def test_stealth_free_validation_scopes_rewrites_to_confirmed_free():
+    rel = "skills/setup-pstack/SKILL.md"
+    text = (SKILLS.parent / rel).read_text(encoding="utf-8")
+    validate = _normalized(_between(text, STEALTH_FREE_SCOPES[rel]["validate"]))
+    for phrase in (
+        "For the `stealth/free` preset",
+        "preset mapping or budget rewriting",
+        "confirmed-free set",
+        "explicitly chooses in (e)",
+        "only exception",
+    ):
+        assert phrase in validate, phrase
+
+
+def test_stealth_free_contract_guard_rejects_unqualified_stealth_wording():
+    pre_fix = (
+        "`stealth/free` considers only detected slugs matching `stealth/*` "
+        "or containing `:free` or `-free`; a role with no free candidate "
+        "becomes `inherit-parent`."
+    )
+    assert _missing_confirmed_free_contract(pre_fix)
+
+
+def test_stealth_free_contract_guard_ignores_unrelated_sections():
+    """Negative control: valid wording elsewhere in the file cannot satisfy a
+    missing preset contract, and invalid unrelated prose cannot fail it."""
+    preset_markers = STEALTH_FREE_SCOPES["skills/setup-pstack/SKILL.md"]["preset"]
+    valid_preset = "confirmed-free " + " ".join(CONFIRMED_FREE_CONTRACT)
+    unqualified_preset = (
+        "`stealth/free` considers only detected slugs matching `stealth/*` "
+        "or containing `:free` or `-free`."
+    )
+    with_contract_elsewhere = (
+        "### Unrelated guidance\n\n"
+        f"{valid_preset}\n\n"
+        "**(b) Ask for a preset.**\n"
+        f"{unqualified_preset}\n\n"
+        "**(c) Ask for a budget.**\n"
+    )
+    preset = _between(with_contract_elsewhere, preset_markers)
+    assert _missing_confirmed_free_contract(preset)
+
+    with_invalid_elsewhere = (
+        "**(b) Ask for a preset.**\n"
+        f"{valid_preset}\n\n"
+        "**(c) Ask for a budget.**\n\n"
+        "### Unrelated guidance\n\n"
+        "Every `stealth/*` slug is free.\n"
+    )
+    preset = _between(with_invalid_elsewhere, preset_markers)
+    assert not _missing_confirmed_free_contract(preset)
