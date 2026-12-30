@@ -1,6 +1,6 @@
 ---
 name: create-formal-verification-skill
-description: "/create-formal-verification-skill: make local proof skill."
+description: "/create-formal-verification-skill: invariant proof skill."
 disable-model-invocation: true
 ---
 

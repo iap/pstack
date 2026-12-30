@@ -59,7 +59,7 @@ Read the leaf skill in full for any principle you apply. Each entry names when i
 - **Minimize Reader Load** (**principle-minimize-reader-load**). Code is hard to trace: collapse layers.
 - **Outcome-Oriented Execution** (**principle-outcome-oriented-execution**). Migrating or rewriting in phases: converge.
 - **Experience First** (**principle-experience-first**). UX or scope tradeoffs arise: delight wins.
-- **Exhaust the Design Space** (**principle-exhaust-the-design-space**). Novel UI: prototype 2-3, compare before commit.
+- **Exhaust the Design Space** (**principle-exhaust-the-design-space**). Novel UI or architecture: prototype 2-3, compare.
 - **Build the Lever** (**principle-build-the-lever**). Work is non-trivial: build the tool.
 - **Attack the Premise** (**principle-attack-the-premise**). Fixes sharing one premise keep failing.
 
