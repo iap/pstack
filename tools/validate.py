@@ -3,7 +3,7 @@
 
 Layers:
   [1] Static manifest + structure checks (pure stdlib; mirrors hermes_cli/agent_plugins.py rules)
-  [2] Skill frontmatter checks (name == dir name, kebab-case, description 1..1024)
+  [2] Skill frontmatter checks (name == dir name, kebab-case, description 1..60)
   [3] Encoding checks (no BOM, no CRLF in any normalized text file)
   [4] GOLD check: the REAL hermes loader (read_agent_plugin_manifest) via the hermes venv python
   [5] GOLD+ check: full load_agent_plugin() discovery (counts skills, surfaces per-skill diagnostics)
@@ -432,7 +432,7 @@ def check_skills(pkg: Path, rep: Report) -> None:
         if fm.get("name") != d.name or not SKILL_NAME_RE.match(fm.get("name", "")):
             bad_name.append(f"{d.name}: name={fm.get('name')!r}")
         desc = fm.get("description", "")
-        if not desc or not (1 <= len(desc) <= 1024):
+        if not desc or not (1 <= len(desc) <= 60):
             bad_desc.append(f"{d.name}: description length={len(desc)}")
         loaded.append(d.name)
         if d.name.startswith("principle-"):
@@ -442,9 +442,9 @@ def check_skills(pkg: Path, rep: Report) -> None:
     else:
         rep.ok(f"all {len(loaded)} skills: frontmatter name == dir name, kebab-case")
     if bad_desc:
-        rep.fail(f"description missing or >1024 chars: {bad_desc}")
+        rep.fail(f"description missing, empty or >60 chars: {bad_desc}")
     else:
-        rep.ok(f"all {len(loaded)} skills: description present, 1..1024 chars")
+        rep.ok(f"all {len(loaded)} skills: description present, 1..60 chars")
     workflow = [n for n in loaded if not n.startswith("principle-")]
     rep.note(f"skills discovered: {len(loaded)} "
              f"({len(workflow)} workflow/mode + {len(principles)} principle-*)")

@@ -1,6 +1,6 @@
 ---
 name: setup-pstack
-description: Configure which models pstack uses per role and at what reasoning budget, for the default profile or a new poteto profile. Detects your available models and writes a per-role panel beside `config.yaml` in the chosen profile's hermes home, outside the plugin tree, so it survives plugin updates. Use for /setup-pstack, "configure pstack models", "pstack budget", or changing pstack's model choices.
+description: "Use for /setup-pstack: set pstack models and budget."
 ---
 
 # Setup pstack

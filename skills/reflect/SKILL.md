@@ -1,6 +1,6 @@
 ---
 name: reflect
-description: Mine the active conversation for durable learnings and route each to a concrete edit on an existing skill. Use when the user says reflect.
+description: "Use for /reflect: turn chat lessons into skill edits."
 disable-model-invocation: true
 ---
 

@@ -1,6 +1,6 @@
 ---
 name: no-comments
-description: "Spawn Comment Sicko, fix accepted findings, and offer encodings for claimed constraints."
+description: "Use for /no-comments: fix findings from Comment Sicko."
 disable-model-invocation: true
 ---
 

@@ -1,6 +1,6 @@
 ---
 name: sharpen
-description: "Make a task deeper, not bigger, then rewrite the prompt. Use for /sharpen."
+description: "Use for /sharpen: deepen the task, then rewrite it."
 disable-model-invocation: true
 ---
 
