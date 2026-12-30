@@ -185,3 +185,36 @@ def test_explicit_panel_role_overrides_remain():
         text = (SKILLS / rel).read_text(encoding="utf-8")
         for role in role_lines:
             assert f"`{role}`" in text, (rel, role)
+
+
+CONFIRMED_FREE_CONTRACT = (
+    "zero input and zero output cost",
+    "not proof of free access",
+    "paid or unpriced stealth slugs",
+)
+
+
+def _missing_confirmed_free_contract(text: str) -> list[str]:
+    missing = [phrase for phrase in CONFIRMED_FREE_CONTRACT if phrase not in text]
+    if not re.search(r"confirmed[- ]free", text, re.IGNORECASE):
+        missing.append("confirmed-free")
+    return missing
+
+
+def test_stealth_free_preset_documents_require_confirmed_zero_pricing():
+    docs = (
+        SKILLS / "setup-pstack" / "SKILL.md",
+        SKILLS.parent / "docs" / "MODELS.md",
+    )
+    for path in docs:
+        missing = _missing_confirmed_free_contract(path.read_text(encoding="utf-8"))
+        assert not missing, f"{path.relative_to(SKILLS.parent)}: {missing}"
+
+
+def test_stealth_free_contract_guard_rejects_unqualified_stealth_wording():
+    pre_fix = (
+        "`stealth/free` considers only detected slugs matching `stealth/*` "
+        "or containing `:free` or `-free`; a role with no free candidate "
+        "becomes `inherit-parent`."
+    )
+    assert _missing_confirmed_free_contract(pre_fix)

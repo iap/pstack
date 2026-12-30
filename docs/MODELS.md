@@ -102,12 +102,14 @@ target profile are ever written (`inherit-parent` is always valid).
 - **`frontier`** — the shipped panel above, kept only where that slug is
   detected in the target profile; otherwise the same family's detected slug
   (highest effort at or below the budget tier).
-- **`stealth/free`** — detected free/stealth slugs only (matching
-  `stealth/*`, containing `:free`, or containing `-free`). Per role: a
-  same-family free variant when detected, else the highest-effort free slug
-  (ties: first detected); panel lists keep their shipped length, cycling
-  distinct free slugs; a role with no free candidate becomes
-  `inherit-parent`.
+- **`stealth/free`** — confirmed-free detected slugs only: slugs containing
+  `:free` or `-free`, or a `stealth/*` slug whose provider pricing metadata
+  shows zero input and zero output cost. The `stealth/*` namespace alone is
+  not proof of free access; paid or unpriced stealth slugs (such as an
+  unpriced `stealth/anthropic`) are excluded. Per role: a same-family free
+  variant when detected, else the highest-effort free slug (ties: first
+  detected); panel lists keep their shipped length, cycling distinct free
+  slugs; a role with no confirmed-free candidate becomes `inherit-parent`.
 - **`custom`** — no preset mapping; start from the current table (or
   all-`inherit-parent` on a fresh configuration) and choose per role.
 

@@ -2,7 +2,7 @@
 
 All notable changes to the pstack port tooling will be documented in this file.
 
-## [Unreleased]
+## [1.13.2] - 2026-12-30
 
 ### Changed
 - Shortened the Python tooling project name in `pyproject.toml` from
@@ -21,6 +21,15 @@ All notable changes to the pstack port tooling will be documented in this file.
   (no vacuous pass), and records the older-release skill invocation ID
   (`agent-plugin-pstack-<digest>:hermes-agent`) alongside the current one in
   `docs/standalone-decisions.md` §1.
+
+### Fixed
+- `setup-pstack` no longer treats every `stealth/*` slug as free (#598).
+  The `stealth/free` preset now requires provider pricing metadata to show
+  zero input and zero output cost for a `stealth/*` model; paid or unpriced
+  stealth models are excluded, while `:free` and `-free` slugs remain
+  eligible and roles without a confirmed-free candidate stay
+  `inherit-parent`. The shipped skill, `docs/MODELS.md`, and regression
+  coverage now agree on the confirmed-free contract.
 
 ## [1.13.1] - 2026-12-27
 
