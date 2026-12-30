@@ -25,6 +25,7 @@ Remaining triggers:
 - Nontrivial multi-step → write the throughput checkpoint (Feature step 3).
 - Any prose surface → the **unslop** skill. Your reply is a prose surface. Write it per **Writing the reply**. Agent-facing prose also follows the **skill_manage** tool (hermes' authoring operation for SKILL.md files).
 - Docs, RFCs, readmes, PR descriptions, or commit messages → the **technical-writing** skill (`technical-writing`).
+- Before you claim a check passed → the deciding command ran bare and last. Nothing piped, redirected, quoted as a whole, or appended after it, and the exit code you cite is its own (**principle-prove-it-works**).
 - Before commit → the **deslop** slop-strip pass (the **deslop** skill).
 - Before review → the **no-comments** skill (no-comments).
 - Shipping UI / IDE / CLI → the matching control skill. `control-cli` (CLIs and TUIs) and `control-ui` (browser / Electron / web UIs) are external skills, not shipped here; mark the live verdict incomplete when one is unavailable. For bug fixes, reproduce first on the same surface yourself. Hand to the user only under the narrow Bug fix step 1 exception.
@@ -119,6 +120,7 @@ Write the reply clean as you draft it. A cleanup pass after drafting does not re
 - **Frame impact for the consumer and the maintainer.** Name who the work is for (an end user, a colleague importing the library) and what changes for them before any implementation detail. Then what the next engineer who owns this code inherits. If you can't say what either would notice, the work or the explanation is off.
 - **Never fabricate a link, citation, or transcript reference.** Link only artifacts you produced or read this session.
 - **Every claim carries its evidence or its label in the same sentence.** Measured, inferred, or guess. A prediction or an unseen cause is a guess. Never hand the human a check you could run.
+- **Final checks run bare and last.** No pipe, redirect, fallback, or quotes around the whole command. Quotes around a single argument do not mask anything. `pipefail` does not rescue a pipeline. The status you cite must be the check's own exit code (**principle-prove-it-works**).
 
 Every playbook ends with a reply written this way, PR link as `https://github.com/<owner>/<repo>/pull/<number>`. The per-playbook lines below name only the content unique to that playbook.
 
