@@ -3,7 +3,7 @@
 
 Layers:
   [1] Static manifest + structure checks (pure stdlib; mirrors hermes_cli/agent_plugins.py rules)
-  [2] Skill frontmatter checks (name == dir name, kebab-case, description 1..1024)
+  [2] Skill frontmatter checks (name == dir name, kebab-case, description 1..60)
   [3] Encoding checks (no BOM, no CRLF in any normalized text file)
   [4] GOLD check: the REAL hermes loader (read_agent_plugin_manifest) via the hermes venv python
   [5] GOLD+ check: full load_agent_plugin() discovery (counts skills, surfaces per-skill diagnostics)
@@ -293,34 +293,18 @@ class Report:
 
 
 def parse_frontmatter(text: str):
-    """Minimal stdlib frontmatter reader: returns (fields|None, error|None)."""
+    """YAML-decode the frontmatter block: returns (fields|None, error|None)."""
     if not text.startswith("---\n"):
         return None, "no frontmatter block at file start"
     end = text.find("\n---", 4)
     if end == -1:
         return None, "frontmatter block unterminated"
-    lines = text[4:end].split("\n")
-    fields: dict[str, str] = {}
-    i = 0
-    while i < len(lines):
-        m = re.match(r"^([A-Za-z0-9_-]+):(.*)$", lines[i])
-        if not m:
-            i += 1
-            continue
-        key, rest = m.group(1), m.group(2).strip()
-        if rest in (">", ">-", "|", "|+", "|-"):
-            i += 1
-            buf: list[str] = []
-            while i < len(lines) and (lines[i].startswith((" ", "\t")) or lines[i] == ""):
-                if lines[i].strip():
-                    buf.append(lines[i].strip())
-                i += 1
-            fields[key] = (" " if rest.startswith(">") else "\n").join(buf)
-            continue
-        if len(rest) >= 2 and rest[0] == rest[-1] and rest[0] in "'\"":
-            rest = rest[1:-1]
-        fields[key] = rest
-        i += 1
+    try:
+        fields = yaml.safe_load(text[4:end])
+    except (yaml.YAMLError, ValueError) as exc:
+        return None, f"frontmatter YAML parse failed: {exc}"
+    if not isinstance(fields, dict):
+        return None, "frontmatter is not a YAML mapping"
     return fields, None
 
 
@@ -429,11 +413,12 @@ def check_skills(pkg: Path, rep: Report) -> None:
         if fm is None:
             rep.fail(f"skills/{d.name}/SKILL.md: {err}")
             continue
-        if fm.get("name") != d.name or not SKILL_NAME_RE.match(fm.get("name", "")):
+        name = fm.get("name")
+        if name != d.name or not isinstance(name, str) or not SKILL_NAME_RE.match(name):
             bad_name.append(f"{d.name}: name={fm.get('name')!r}")
         desc = fm.get("description", "")
-        if not desc or not (1 <= len(desc) <= 1024):
-            bad_desc.append(f"{d.name}: description length={len(desc)}")
+        if not isinstance(desc, str) or not (1 <= len(desc) <= 60):
+            bad_desc.append(f"{d.name}: description length={len(desc) if isinstance(desc, str) else type(desc).__name__}")
         loaded.append(d.name)
         if d.name.startswith("principle-"):
             principles.append(d.name)
@@ -442,9 +427,9 @@ def check_skills(pkg: Path, rep: Report) -> None:
     else:
         rep.ok(f"all {len(loaded)} skills: frontmatter name == dir name, kebab-case")
     if bad_desc:
-        rep.fail(f"description missing or >1024 chars: {bad_desc}")
+        rep.fail(f"description missing, empty or >60 chars: {bad_desc}")
     else:
-        rep.ok(f"all {len(loaded)} skills: description present, 1..1024 chars")
+        rep.ok(f"all {len(loaded)} skills: description present, 1..60 chars")
     workflow = [n for n in loaded if not n.startswith("principle-")]
     rep.note(f"skills discovered: {len(loaded)} "
              f"({len(workflow)} workflow/mode + {len(principles)} principle-*)")

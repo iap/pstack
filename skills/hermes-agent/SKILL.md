@@ -1,12 +1,7 @@
 ---
 name: hermes-agent
 description: >-
-  Use when the user types `subagent` or `agent swarm`, a message uses Cursor
-  terms (delegate via delegate_task, clarify, hermes cron, goal.md, /goal,
-  skill_manage), a workflow needs the active delegation schema or route rules,
-  or the Hermes host looks broken (gateway down, TUI slow, MCP not loading,
-  commands not firing). Consolidated runtime entry point: delegation decision,
-  vocabulary redirect and troubleshooting hand-off to hermes-guide.
+  Use for `subagent`, `agent swarm`: delegation, vocab, bugs.
 ---
 
 # Hermes agent harness

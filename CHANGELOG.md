@@ -2,6 +2,14 @@
 
 All notable changes to the pstack port tooling will be documented in this file.
 
+## [1.13.4] - 2026-12-30
+
+### Changed
+- Shorten and front-load all 62 shipped skill descriptions to fit Hermes's
+  60-character prompt-index clip, so trigger phrases stay visible in the skill
+  index. `tools/validate.py` now rejects descriptions over 60 characters, and
+  the `poteto-mode` principles index is regenerated from the edited leaves.
+
 ## [1.13.3] - 2026-12-30
 
 ### Changed

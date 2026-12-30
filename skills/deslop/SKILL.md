@@ -1,6 +1,6 @@
 ---
 name: deslop
-description: "Strip AI code slop from the branch diff before commit: unnecessary comments, defensive checks abnormal for trusted paths, type-bypassing casts, deep nesting. Behavior unchanged, minimal edits."
+description: "Use for /deslop: strip AI code slop from the diff."
 disable-model-invocation: true
 ---
 

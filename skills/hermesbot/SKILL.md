@@ -1,10 +1,6 @@
 ---
 name: hermesbot
-description: >-
-  Use when building a control surface (page, dashboard, buttons) that wakes a
-  hermes bot over a webhook subscription, when notifying a channel from a
-  script or cron job, or when wiring bot-to-bot work across machines with
-  peer gateways. Hermes-native replacement for upstream make-bot-ui.
+description: "Use for /hermesbot: webhook and peer bot wiring."
 ---
 
 # Hermes bot UI

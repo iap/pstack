@@ -1,6 +1,6 @@
 ---
 name: no-prose
-description: "Audit unstructured agent-facing prose, replace enforceable rules with code, types, lints, and tests, and prune remaining text by blinded ablation. Use for /no-prose."
+description: "Use for /no-prose: replace prose with enforced checks."
 disable-model-invocation: true
 ---
 
