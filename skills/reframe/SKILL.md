@@ -1,6 +1,6 @@
 ---
 name: reframe
-description: "Use for /reframe: name what you're building precisely."
+description: "Use for /reframe: teach expert terms, name precisely."
 disable-model-invocation: true
 ---
 

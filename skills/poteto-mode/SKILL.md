@@ -52,14 +52,14 @@ Read the leaf skill in full for any principle you apply. Each entry names when i
 
 **Core**
 
-- **Laziness Protocol** (**principle-laziness-protocol**). Refactoring: delete first, add little.
+- **Laziness Protocol** (**principle-laziness-protocol**). Refactoring/diff size/abstractions: delete first.
 - **Foundational Thinking** (**principle-foundational-thinking**). Writing logic: get the data model right.
 - **Redesign From First Principles** (**principle-redesign-from-first-principles**). Adding a requirement: redesign from basics.
 - **Subtract Before You Add** (**principle-subtract-before-you-add**). Adding: remove dead code and stubs first.
 - **Minimize Reader Load** (**principle-minimize-reader-load**). Code is hard to trace: collapse layers.
 - **Outcome-Oriented Execution** (**principle-outcome-oriented-execution**). Migrating or rewriting in phases: converge.
 - **Experience First** (**principle-experience-first**). UX or scope tradeoffs arise: delight wins.
-- **Exhaust the Design Space** (**principle-exhaust-the-design-space**). UI or design is novel: prototype 2-3 options.
+- **Exhaust the Design Space** (**principle-exhaust-the-design-space**). Novel UI: prototype 2-3, compare before commit.
 - **Build the Lever** (**principle-build-the-lever**). Work is non-trivial: build the tool.
 - **Attack the Premise** (**principle-attack-the-premise**). Fixes sharing one premise keep failing.
 
@@ -67,7 +67,7 @@ Read the leaf skill in full for any principle you apply. Each entry names when i
 
 - **Model the Domain** (**principle-model-the-domain**). Logic is stateful: model the domain first.
 - **Boundary Discipline** (**principle-boundary-discipline**). Wiring validation, error handling, adapters.
-- **Type System Discipline** (**principle-type-system-discipline**). Typing: make illegal states unrepresentable.
+- **Type System Discipline** (**principle-type-system-discipline**). Designing types/signatures: no illegal states.
 - **Make Operations Idempotent** (**principle-make-operations-idempotent**). Steps retry or resume: converge safely.
 - **Migrate Callers Then Delete Legacy APIs** (**principle-migrate-callers-then-delete-legacy-apis**). Replacing an internal API: migrate, delete old.
 - **Separate Before Serializing Shared State** (**principle-separate-before-serializing-shared-state**). Actors share state: remove sharing first.
@@ -78,7 +78,7 @@ Read the leaf skill in full for any principle you apply. Each entry names when i
 - **Prove It Works** (**principle-prove-it-works**). Claiming done: verify the real artifact.
 - **Fix Root Causes** (**principle-fix-root-causes**). Debugging: fix the first wrong state.
 - **Sequence work into verifiable units** (**principle-sequence-verifiable-units**). Work has many steps: end each verifiable.
-- **Test Behavior, Not Implementation** (**principle-test-behavior-not-implementation**). Writing tests: assert observable behavior.
+- **Test Behavior, Not Implementation** (**principle-test-behavior-not-implementation**). Writing/reviewing tests: assert behavior.
 
 **Delegation**
 
@@ -87,7 +87,7 @@ Read the leaf skill in full for any principle you apply. Each entry names when i
 
 **Meta**
 
-- **Encode Lessons in Structure** (**principle-encode-lessons-in-structure**). A correction repeats: encode it in a check.
+- **Encode Lessons in Structure** (**principle-encode-lessons-in-structure**). Instruction/correction repeats: encode in check.
 
 ## Autonomy
 

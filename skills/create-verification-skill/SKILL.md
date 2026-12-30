@@ -1,6 +1,6 @@
 ---
 name: create-verification-skill
-description: "/create-verification-skill: drive the app like a user."
+description: "/create-verification-skill: drive app; make local skill."
 disable-model-invocation: true
 ---
 

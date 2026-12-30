@@ -1,6 +1,6 @@
 ---
 name: principle-laziness-protocol
-description: "Apply when refactoring: delete first, add little."
+description: "Apply when refactoring/diff size/abstractions: delete first."
 disable-model-invocation: true
 ---
 

@@ -1,7 +1,7 @@
 ---
 name: hermes-agent
 description: >-
-  Use for `subagent`, `agent swarm`, Cursor terms, host bugs.
+  Use for `subagent`, `agent swarm`: delegation routing.
 ---
 
 # Hermes agent harness

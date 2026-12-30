@@ -301,7 +301,7 @@ def parse_frontmatter(text: str):
         return None, "frontmatter block unterminated"
     try:
         fields = yaml.safe_load(text[4:end])
-    except yaml.YAMLError as exc:
+    except (yaml.YAMLError, ValueError) as exc:
         return None, f"frontmatter YAML parse failed: {exc}"
     if not isinstance(fields, dict):
         return None, "frontmatter is not a YAML mapping"

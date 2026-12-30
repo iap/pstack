@@ -1,6 +1,6 @@
 ---
 name: statechart
-description: "Use for /statechart: TLA+ TLC checks and Lean 4 proofs."
+description: "Use for /statechart: TLA+/Lean checks, draw Mermaid charts."
 disable-model-invocation: true
 ---
 

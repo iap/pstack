@@ -1,6 +1,6 @@
 ---
 name: principle-exhaust-the-design-space
-description: "Apply when UI or design is novel: prototype 2-3 options."
+description: "Apply when novel UI: prototype 2-3, compare before commit."
 disable-model-invocation: true
 ---
 

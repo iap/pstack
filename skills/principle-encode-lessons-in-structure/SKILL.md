@@ -1,6 +1,6 @@
 ---
 name: principle-encode-lessons-in-structure
-description: "Apply when a correction repeats: encode it in a check."
+description: "Apply when instruction/correction repeats: encode in check."
 disable-model-invocation: true
 ---
 

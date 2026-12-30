@@ -1,6 +1,6 @@
 ---
 name: principle-test-behavior-not-implementation
-description: "Apply when writing tests: assert observable behavior."
+description: "Apply when writing/reviewing tests: assert behavior."
 disable-model-invocation: true
 ---
 

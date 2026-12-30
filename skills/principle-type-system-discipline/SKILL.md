@@ -1,6 +1,6 @@
 ---
 name: principle-type-system-discipline
-description: "Apply when typing: make illegal states unrepresentable."
+description: "Apply when designing types/signatures: no illegal states."
 disable-model-invocation: true
 ---
 

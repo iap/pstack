@@ -60,6 +60,23 @@ def test_check_skills_accepts_60_chars_with_inline_comment(tmp_path):
     assert not [m for m in rep.failed if "description" in m], rep.failed
 
 
+def test_parse_frontmatter_reports_yaml_constructor_valueerror():
+    fm, err = validate.parse_frontmatter("---\ndescription: 2026-02-30\n---\n")
+
+    assert fm is None
+    assert err is not None and "frontmatter YAML parse failed" in err
+
+
+def test_check_skills_accepts_quoted_date_description(tmp_path):
+    pkg = _minimal_pkg(tmp_path)
+    _write_skill(pkg, "demo", 'name: demo\ndescription: "2026-02-30"')
+
+    rep = validate.Report()
+    validate.check_skills(pkg, rep)
+
+    assert not [m for m in rep.failed if "description" in m], rep.failed
+
+
 def test_shipped_skill_descriptions_fit_the_prompt_index():
     repo = Path(__file__).resolve().parents[2]
     paths = sorted((repo / "skills").glob("*/SKILL.md"))
