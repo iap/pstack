@@ -5,7 +5,7 @@ All notable changes to the pstack port tooling will be documented in this file.
 ## [1.13.2] - 2026-12-29
 
 ### Fixed
-- Verification guidance now requires the final check to run bare and last (`principle-prove-it-works`, poteto-mode evidence rules, feature/bug-fix/refactoring playbooks, `docs/agent/verification.md`). Live evals in iap/pstack-eval showed the skill-arm agent running checks as `pytest -q 2>&1 | tail -20`, which reports the formatter's exit instead of the test's and leaves the evidence unusable. No pipe, redirect, fallback, or trailing command may sit around a deciding check (#596).
+- Verification guidance now requires the final check to run bare and last (`principle-prove-it-works`, poteto-mode evidence rules, feature/bug-fix/refactoring playbooks, `docs/agent/verification.md`). Live evals in iap/pstack-eval showed the skill-arm agent running checks as `pytest -q 2>&1 | tail -20`, which records the trailing command's exit instead of the test's and leaves the evidence unusable. No pipe, redirect, fallback, or trailing command may sit around a deciding check (#596).
 
 ## [Unreleased]
 

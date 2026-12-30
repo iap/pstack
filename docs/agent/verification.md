@@ -2,9 +2,10 @@
 
 Use a separate environment per worktree. Run each command from the stated
 directory and stop on failure. Record the failing command and its output.
-Run each check as its own bare command, last in its invocation. Do not pipe
-a check through a formatter, append a fallback, or trail it with another
-command. The recorded exit must be the check's own.
+Run each check bare, as its own command and the final one in its invocation.
+Nothing may follow the check in the same invocation: no pipe, redirect,
+fallback, quotes, or trailing command after it. `pipefail` does not rescue
+a pipeline. The recorded exit must be the check's own.
 Read-only advice needs no build or issue claim.
 
 ## Every change
