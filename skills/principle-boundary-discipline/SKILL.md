@@ -1,6 +1,6 @@
 ---
 name: principle-boundary-discipline
-description: "Apply when wiring validation or framework boundaries."
+description: "Apply when wiring validation, error handling, adapters."
 disable-model-invocation: true
 ---
 

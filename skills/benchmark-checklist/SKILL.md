@@ -1,6 +1,6 @@
 ---
 name: benchmark-checklist
-description: "Use when reporting a benchmark or speedup."
+description: "Use when running, comparing, or reporting a benchmark."
 disable-model-invocation: true
 ---
 

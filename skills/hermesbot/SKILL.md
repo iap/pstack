@@ -1,6 +1,6 @@
 ---
 name: hermesbot
-description: "Use for /hermesbot: webhook-woken bot control surfaces."
+description: "Use for /hermesbot: webhook and peer bot wiring."
 ---
 
 # Hermes bot UI

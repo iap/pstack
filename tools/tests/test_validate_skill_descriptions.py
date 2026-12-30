@@ -5,12 +5,10 @@ from pathlib import Path
 import validate
 
 
-def _write_skill(pkg: Path, name: str, description: str) -> None:
+def _write_skill(pkg: Path, name: str, frontmatter: str) -> None:
     skill = pkg / "skills" / name / "SKILL.md"
     skill.parent.mkdir(parents=True, exist_ok=True)
-    skill.write_bytes(
-        f"---\nname: {name}\ndescription: {description}\n---\n".encode()
-    )
+    skill.write_bytes(f"---\n{frontmatter}\n---\n".encode())
 
 
 def _minimal_pkg(tmp_path: Path) -> Path:
@@ -24,7 +22,7 @@ def _minimal_pkg(tmp_path: Path) -> Path:
 
 def test_check_skills_accepts_description_at_60_chars(tmp_path):
     pkg = _minimal_pkg(tmp_path)
-    _write_skill(pkg, "demo", "x" * 60)
+    _write_skill(pkg, "demo", f"name: demo\ndescription: {'x' * 60}")
 
     rep = validate.Report()
     validate.check_skills(pkg, rep)
@@ -34,7 +32,7 @@ def test_check_skills_accepts_description_at_60_chars(tmp_path):
 
 def test_check_skills_rejects_description_over_60_chars(tmp_path):
     pkg = _minimal_pkg(tmp_path)
-    _write_skill(pkg, "demo", "x" * 61)
+    _write_skill(pkg, "demo", f"name: demo\ndescription: {'x' * 61}")
 
     rep = validate.Report()
     validate.check_skills(pkg, rep)
@@ -42,13 +40,35 @@ def test_check_skills_rejects_description_over_60_chars(tmp_path):
     assert any(">60 chars" in message and "demo" in message for message in rep.failed), rep.failed
 
 
+def test_check_skills_rejects_plain_scalar_folded_over_60(tmp_path):
+    pkg = _minimal_pkg(tmp_path)
+    _write_skill(pkg, "demo", f"name: demo\ndescription: {'a' * 40}\n  {'b' * 21}")
+
+    rep = validate.Report()
+    validate.check_skills(pkg, rep)
+
+    assert any(">60 chars" in message and "demo" in message for message in rep.failed), rep.failed
+
+
+def test_check_skills_accepts_60_chars_with_inline_comment(tmp_path):
+    pkg = _minimal_pkg(tmp_path)
+    _write_skill(pkg, "demo", f"name: demo\ndescription: {'x' * 60} # note")
+
+    rep = validate.Report()
+    validate.check_skills(pkg, rep)
+
+    assert not [m for m in rep.failed if "description" in m], rep.failed
+
+
 def test_shipped_skill_descriptions_fit_the_prompt_index():
     repo = Path(__file__).resolve().parents[2]
+    paths = sorted((repo / "skills").glob("*/SKILL.md"))
+    assert paths, "No shipped skills found"
     bad = []
-    for path in sorted((repo / "skills").glob("*/SKILL.md")):
+    for path in paths:
         fm, err = validate.parse_frontmatter(path.read_text(encoding="utf-8", errors="replace"))
         assert fm is not None, f"{path}: {err}"
         desc = fm.get("description", "")
-        if not desc or len(desc) > 60:
-            bad.append((path.parent.name, len(desc)))
+        if not isinstance(desc, str) or not desc or len(desc) > 60:
+            bad.append((path.parent.name, len(desc) if isinstance(desc, str) else type(desc).__name__))
     assert not bad, bad

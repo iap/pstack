@@ -1,6 +1,6 @@
 ---
 name: principle-outcome-oriented-execution
-description: "Apply when rewriting: converge on the target architecture."
+description: "Apply when migrating or rewriting in phases: converge."
 disable-model-invocation: true
 ---
 

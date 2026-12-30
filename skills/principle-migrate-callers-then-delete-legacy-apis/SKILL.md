@@ -1,6 +1,6 @@
 ---
 name: principle-migrate-callers-then-delete-legacy-apis
-description: "Apply when adding an API: migrate callers, delete old."
+description: "Apply when replacing an internal API: migrate, delete old."
 disable-model-invocation: true
 ---
 

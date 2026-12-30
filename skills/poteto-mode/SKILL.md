@@ -57,7 +57,7 @@ Read the leaf skill in full for any principle you apply. Each entry names when i
 - **Redesign From First Principles** (**principle-redesign-from-first-principles**). Adding a requirement: redesign from basics.
 - **Subtract Before You Add** (**principle-subtract-before-you-add**). Adding: remove dead code and stubs first.
 - **Minimize Reader Load** (**principle-minimize-reader-load**). Code is hard to trace: collapse layers.
-- **Outcome-Oriented Execution** (**principle-outcome-oriented-execution**). Rewriting: converge on the target architecture.
+- **Outcome-Oriented Execution** (**principle-outcome-oriented-execution**). Migrating or rewriting in phases: converge.
 - **Experience First** (**principle-experience-first**). UX or scope tradeoffs arise: delight wins.
 - **Exhaust the Design Space** (**principle-exhaust-the-design-space**). UI or design is novel: prototype 2-3 options.
 - **Build the Lever** (**principle-build-the-lever**). Work is non-trivial: build the tool.
@@ -66,15 +66,15 @@ Read the leaf skill in full for any principle you apply. Each entry names when i
 **Architecture**
 
 - **Model the Domain** (**principle-model-the-domain**). Logic is stateful: model the domain first.
-- **Boundary Discipline** (**principle-boundary-discipline**). Wiring validation or framework boundaries.
+- **Boundary Discipline** (**principle-boundary-discipline**). Wiring validation, error handling, adapters.
 - **Type System Discipline** (**principle-type-system-discipline**). Typing: make illegal states unrepresentable.
 - **Make Operations Idempotent** (**principle-make-operations-idempotent**). Steps retry or resume: converge safely.
-- **Migrate Callers Then Delete Legacy APIs** (**principle-migrate-callers-then-delete-legacy-apis**). Adding an API: migrate callers, delete old.
+- **Migrate Callers Then Delete Legacy APIs** (**principle-migrate-callers-then-delete-legacy-apis**). Replacing an internal API: migrate, delete old.
 - **Separate Before Serializing Shared State** (**principle-separate-before-serializing-shared-state**). Actors share state: remove sharing first.
 
 **Verification**
 
-- **Explain the Number** (**principle-explain-the-number**). Trusting a number: find what limits it.
+- **Explain the Number** (**principle-explain-the-number**). Measuring or trusting a number: find limits.
 - **Prove It Works** (**principle-prove-it-works**). Claiming done: verify the real artifact.
 - **Fix Root Causes** (**principle-fix-root-causes**). Debugging: fix the first wrong state.
 - **Sequence work into verifiable units** (**principle-sequence-verifiable-units**). Work has many steps: end each verifiable.

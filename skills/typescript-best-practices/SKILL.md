@@ -1,6 +1,6 @@
 ---
 name: typescript-best-practices
-description: "Use when editing .ts or .tsx files."
+description: "Use when reading or editing .ts or .tsx files."
 paths: ["**/*.ts", "**/*.tsx"]
 disable-model-invocation: true
 ---

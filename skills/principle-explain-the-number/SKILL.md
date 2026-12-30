@@ -1,6 +1,6 @@
 ---
 name: principle-explain-the-number
-description: "Apply before trusting a number: find what limits it."
+description: "Apply before measuring or trusting a number: find limits."
 disable-model-invocation: true
 ---
 
