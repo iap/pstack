@@ -1510,6 +1510,27 @@ def _ledger_cr_stale(head: str, comments: list[dict]) -> bool:
     )
 
 
+def _cr_review_is_evidence(reviews: list[dict]) -> bool:
+    """True when a CodeRabbit review carries evidence of an actual review.
+
+    A bare approval (state APPROVED with an empty body) is not evidence the bot
+    reviewed the diff - it can be posted on a head the bot never saw - so it
+    does not attest the fork stale path (bot-reviews.md, stale blocking reviews).
+    COMMENTED/CHANGES_REQUESTED reviews and APPROVED reviews with a body count;
+    DISMISSED and bare approvals do not.
+    """
+    for r in reviews:
+        if not str((r.get("user") or {}).get("login") or "").endswith("coderabbitai[bot]"):
+            continue
+        state = str(r.get("state") or "").upper()
+        body = (r.get("body") or "").strip()
+        if state in ("COMMENTED", "CHANGES_REQUESTED"):
+            return True
+        if state == "APPROVED" and body:
+            return True
+    return False
+
+
 def _fork_stale_accepted(*, ledger_required: bool, allow_stale_cr: bool, cr_had_review: bool) -> bool:
     """Fork PR (no workflow ledger) stale-Bot-B acceptance.
 
@@ -1684,10 +1705,7 @@ def fetch(
         reviews = [r for r in reviews_obj if isinstance(r, dict)]
     else:
         reviews = [r for page in (reviews_obj or []) for r in (page or []) if isinstance(r, dict)]
-    cr_had_review = any(
-        str((r.get("user") or {}).get("login") or "").endswith("coderabbitai[bot]")
-        for r in reviews
-    )
+    cr_had_review = _cr_review_is_evidence(reviews)
 
     pull: dict = pull_obj if isinstance(pull_obj, dict) else {}
     try:

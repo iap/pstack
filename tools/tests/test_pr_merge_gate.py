@@ -1915,3 +1915,42 @@ def test_fork_stale_without_attestation_blocks():
         ledger_required=False,
     )
     assert any("no successful CodeRabbit review" in p for p in problems)
+
+
+def test_cr_review_evidence_excludes_approval_only():
+    # Thread 8: a bare approval is not evidence the bot reviewed the diff.
+    def rev(state, body=""):
+        return {"user": {"login": "coderabbitai[bot]"}, "state": state, "body": body}
+
+    assert gate._cr_review_is_evidence([rev("APPROVED")]) is False            # bare approval
+    assert gate._cr_review_is_evidence([rev("APPROVED", "Looks good to me")]) is True
+    assert gate._cr_review_is_evidence([rev("COMMENTED", "")]) is True
+    assert gate._cr_review_is_evidence([rev("CHANGES_REQUESTED", "")]) is True
+    assert gate._cr_review_is_evidence([rev("DISMISSED", "")]) is False       # not current evidence
+    # A non-CodeRabbit approval does not attest either.
+    assert gate._cr_review_is_evidence(
+        [{"user": {"login": "someone"}, "state": "APPROVED", "body": ""}]
+    ) is False
+
+
+def test_fork_stale_rejects_approval_only_review():
+    # Thread 8: a fork with only a bare approval and a skipped review check
+    # must NOT be accepted as the stale disposition (no review evidence).
+    head = "b" * 40
+    approval_only = [{"user": {"login": "coderabbitai[bot]"}, "state": "APPROVED", "body": ""}]
+    problems = gate.evaluate(
+        [CR_CLEAN | {"conclusion": "skipped"}], BODY_CLEAN,
+        head_sha=head, ledger_head=None, qodo_commit=head, greptile_no_review=True,
+        ledger_required=False,
+        cr_fork_stale_accepted=gate._cr_review_is_evidence(approval_only),
+    )
+    assert any("no successful CodeRabbit review" in p for p in problems)
+    # With a substantive (COMMENTED) review, the flag + evidence accepts the stale fork.
+    assert gate.evaluate(
+        [CR_CLEAN | {"conclusion": "skipped"}], BODY_CLEAN,
+        head_sha=head, ledger_head=None, qodo_commit=head, greptile_no_review=True,
+        ledger_required=False,
+        cr_fork_stale_accepted=gate._cr_review_is_evidence(
+            [{"user": {"login": "coderabbitai[bot]"}, "state": "COMMENTED", "body": ""}]
+        ),
+    ) == []
