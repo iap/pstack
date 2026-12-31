@@ -342,7 +342,9 @@ time. If a push lands while the review is pending, evaluate the completed
 verdict against the head it actually reviewed: drain its findings on the new
 head by reply/fix, never call it clean on the new head, get Bot A clean or
 ledger-waived on the new head, and ledger `Bot B verdict stale for current
-head (reviewed <sha>), findings drained, no re-trigger`. If the run cannot be
+head <sha> (reviewed <reviewed-sha>), findings drained, no re-trigger` (a
+strict affirmative line that binds the current head and rejects negated
+outcomes). If the run cannot be
 tied to a reviewed head, or the push changes the release classification,
 escalate instead of triggering again.
 
@@ -388,8 +390,9 @@ and invalidates every SHA-bound verdict at once.
 - Bot A re-reviews the new head automatically (bounded wait).
 - Bot B: re-read the ledger's trigger row before deciding. With a completed
   Bot B review on an older SHA, record the stale-verdict disposition
-  (`Bot B verdict stale for current head (reviewed <sha>), findings drained,
-  no re-trigger`). With `NOT SPENT`, finish the new-head Bot A review or waiver
+  (`Bot B verdict stale for current head <sha> (reviewed <reviewed-sha>),
+  findings drained, no re-trigger` - strict affirmative, binds the current
+  head, rejects negated outcomes). With `NOT SPENT`, finish the new-head Bot A review or waiver
   and then follow the standing Bot B trigger procedure. With a pending run that
   was cancelled, keep posted findings on the triage list, probe capacity, and
   follow the cancellation/escalation procedure - never re-trigger.

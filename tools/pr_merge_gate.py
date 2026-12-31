@@ -1484,8 +1484,10 @@ def _ledger_no_review(provider: str, head: str, comments: list[dict]) -> bool:
 # changes during Bot B"). Matched in the ledger manual section, outside code
 # blocks, so an example or quotation cannot satisfy it.
 CR_STALE_DISPOSITION_RE = re.compile(
-    r"^(?!\s*>)(?:[-*][ \t]+)?bot b verdict stale for current head\b"
-    r"[^\n]*?\bfindings drained\b[^\n]*?\bno re-trigger\b",
+    r"^(?!\s*>)(?:[-*][ \t]+)?bot b verdict stale for current head "
+    r"`?(?P<current>[0-9a-f]{7,40})`? "
+    r"\(reviewed `?(?P<reviewed>[0-9a-f]{7,40})`?\), "
+    r"findings drained, no re-trigger[ \t]*$",
     re.IGNORECASE | re.MULTILINE,
 )
 
@@ -1494,20 +1496,23 @@ def _ledger_cr_stale(head: str, comments: list[dict]) -> bool:
     """True when the ledger records the Bot B stale-verdict disposition for head.
 
     Like the Bot-A waiver, the disposition must live in the same ledger comment
-    that names this head, in the manual section, outside code blocks. It is the
-    only machine-checkable Bot-B acceptance path besides a current-head verdict;
-    a plain "no review on <head>" waiver is NOT accepted for Bot B.
+    that names this head, in the manual section, outside code blocks, in the
+    strict affirmative format that also binds the current head it accepts. The
+    recorded current head must equal ``head`` exactly, so an old disposition
+    cannot leak to a new head after a ledger refresh changes only the generated
+    head. A plain "no review on <head>" waiver is NOT accepted for Bot B.
     """
     if not head:
         return False
     ledger_head, manual = _select_ledger(comments)
     if ledger_head != head:
         return False
-    return bool(
-        CR_STALE_DISPOSITION_RE.search(
-            _outside_fenced_blocks(_visible_markdown(manual))
-        )
+    m = CR_STALE_DISPOSITION_RE.search(
+        _outside_fenced_blocks(_visible_markdown(manual))
     )
+    if not m:
+        return False
+    return m.group("current") == head
 
 
 def _cr_review_is_evidence(reviews: list[dict]) -> bool:

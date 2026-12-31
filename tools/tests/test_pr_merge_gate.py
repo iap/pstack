@@ -450,9 +450,9 @@ def test_bot_authored_pr_skips_coderabbit_leg():
 
 def test_ledger_cr_stale_requires_the_documented_disposition():
     head = "d" * 40
+    reviewed = "e" + "0" * 39
     stale = _cr_stale_ledger_comment(head, [
-        "- Bot B verdict stale for current head (reviewed `e"
-        + "0" * 38 + "`), findings drained, no re-trigger",
+        f"- Bot B verdict stale for current head {head} (reviewed `{reviewed}`), findings drained, no re-trigger",
     ])
     assert gate._ledger_cr_stale(head, [stale])
     # A plain "no review" waiver is NOT the stale disposition for Bot B.
@@ -461,7 +461,13 @@ def test_ledger_cr_stale_requires_the_documented_disposition():
     ])])
     # A ledger naming a different head does not supply the disposition.
     assert not gate._ledger_cr_stale(head, [_cr_stale_ledger_comment("e" * 40, [
-        "- Bot B verdict stale for current head, findings drained, no re-trigger",
+        f"- Bot B verdict stale for current head {'e' * 40} (reviewed `{reviewed}`), findings drained, no re-trigger",
+    ])])
+    # CodeRabbit finding 2: a disposition bound to a different current head
+    # must not leak to this head after a ledger refresh changes only the
+    # generated head (the line names `head` but binds current sha != head).
+    assert not gate._ledger_cr_stale(head, [_cr_stale_ledger_comment(head, [
+        f"- Bot B verdict stale for current head {'e' * 40} (reviewed `{reviewed}`), findings drained, no re-trigger",
     ])])
 
 def test_forged_success_does_not_supersede_real_skipped():
@@ -1867,22 +1873,31 @@ def test_premerge_checks_success_is_not_a_review_verdict():
 
 def test_ledger_cr_stale_rejects_quoted_and_negated_copies():
     head = "f" * 40
-    # Blockquote copy must not count (the unanchored regex used to accept it).
+    reviewed = "e" + "0" * 39
+    genuine = (f"- Bot B verdict stale for current head {head} "
+               f"(reviewed `{reviewed}`), findings drained, no re-trigger")
+    # Blockquote copy must not count.
     assert not gate._ledger_cr_stale(head, [_cr_stale_ledger_comment(head, [
-        "> Bot B verdict stale for current head, findings drained, no re-trigger",
+        "> " + genuine,
     ])])
-    # Negated / "is not" copy must not count.
+    # "is not stale" / "were not drained" copy must not count.
     assert not gate._ledger_cr_stale(head, [_cr_stale_ledger_comment(head, [
-        "Bot B verdict is not stale for current head, findings were not drained, no re-trigger was needed",
+        f"Bot B verdict is not stale for current head {head} (reviewed `{reviewed}`), findings were not drained, no re-trigger was needed",
     ])])
     # Narrative prefix must not count (not a standalone line).
     assert not gate._ledger_cr_stale(head, [_cr_stale_ledger_comment(head, [
-        "Note: Bot B verdict stale for current head, findings drained, no re-trigger",
+        "Note: " + genuine,
+    ])])
+    # CodeRabbit finding 1: a negated findings outcome with the otherwise-valid
+    # prefix must not count (the old wildcard matched the substrings).
+    assert not gate._ledger_cr_stale(head, [_cr_stale_ledger_comment(head, [
+        f"- Bot B verdict stale for current head {head} (reviewed `{reviewed}`), not all findings drained, no re-trigger",
+    ])])
+    assert not gate._ledger_cr_stale(head, [_cr_stale_ledger_comment(head, [
+        f"- Bot B verdict stale for current head {head} (reviewed `{reviewed}`), findings drained: no, no re-trigger",
     ])])
     # The genuine standalone line still counts.
-    assert gate._ledger_cr_stale(head, [_cr_stale_ledger_comment(head, [
-        "- Bot B verdict stale for current head (reviewed `e" + "0" * 38 + "`), findings drained, no re-trigger",
-    ])])
+    assert gate._ledger_cr_stale(head, [_cr_stale_ledger_comment(head, [genuine])])
 
 
 def test_fork_stale_requires_flag_and_prior_review():
