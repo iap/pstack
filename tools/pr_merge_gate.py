@@ -12,7 +12,9 @@ Green CI is not the merge gate. The repository requires all of:
 This tool checks the machine-readable half: the check runs (CI green, no
 failed or unfinished run, CodeRabbit and Greptile runs provenance-checked),
 the head named by the latest Qodo review comment (marker and repo-scoped
-commit link), a successful Greptile check on the head, the number of
+commit link), a successful Greptile check on the head, a clean non-no-op
+CodeRabbit review run on the current head unless the PR is bot-authored or an
+accepted same-repo stale disposition / fork evidence applies, the number of
 CodeRabbit review requests, the unchecked boxes in the PR
 body's ``## Bot review (gate)`` section, unresolved review threads, and that
 the round-ledger comment names the current head
