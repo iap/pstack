@@ -2,6 +2,14 @@
 
 All notable changes to the pstack port tooling will be documented in this file.
 
+## [1.14.2] - 2026-12-31
+
+### Fixed
+- `orch` test helper maps a null `Bun.spawnSync(...).exitCode` (killed by
+  signal, typed `number | null` since bun-types 1.5.0) to `-1`, so
+  `bun run typecheck` stays green across the bun-types 1.5 bump (#608)
+  without widening `RunResult.code`.
+
 ## [1.14.1] - 2026-12-31
 
 ### Changed

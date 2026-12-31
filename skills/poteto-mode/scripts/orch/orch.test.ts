@@ -235,7 +235,8 @@ function runCli(
 ): RunResult {
   const result = Bun.spawnSync([process.execPath, SCRIPT, ...args], { env });
   return {
-    code: result.exitCode,
+    // bun-types 1.5 types exitCode as number | null; null = killed by signal.
+    code: result.exitCode ?? -1,
     stdout: result.stdout.toString(),
     stderr: result.stderr.toString(),
   };
@@ -1416,7 +1417,8 @@ describe("local frontier and environment isolation", () => {
         process.env.GIT_DIR = original;
       }
     }
-  });
+    // Stack setup plus ~15 git spawns exceeds Bun's 5s default on slow hosts.
+  }, 20_000);
 
   it.skipIf(process.platform === "win32")(
     "rejects non-1 merge-base exits in localFrontier",
