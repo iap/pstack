@@ -8,8 +8,10 @@ Every Verification checkbox below is something CI or tools/pr_checklist.py
 can actually verify; the "Affected surface" boxes are scope declarations, and
 the "Bot review (gate)" section includes human-only attestation.
 `tools/pr_merge_gate.py` also machine-checks CodeRabbit and Greptile
-provenance, the Qodo reviewed head, Greptile coverage, the CodeRabbit request
-count, unresolved threads, and the round ledger.
+provenance, the Qodo reviewed head, Greptile coverage, a clean CodeRabbit
+review verdict on the current head (with the ledger stale-disposition and
+fork exceptions), the CodeRabbit request count, unresolved threads, and the
+round ledger.
 Boxes that cannot be verified were deleted, not softened.
 Instructions live in HTML comments and never render in the PR form.
 Full gate list mirrors the CONTRIBUTING "Pull requests" section.
