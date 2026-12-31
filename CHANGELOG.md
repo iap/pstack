@@ -2,6 +2,16 @@
 
 All notable changes to the pstack port tooling will be documented in this file.
 
+## [1.13.5] - 2026-12-31
+
+### Fixed
+- `poteto-help` links the public `docs/USING.md` copy instead of the unshipped
+  relative path (the release ZIP excludes `docs/`).
+- Corrected stale doc claims: README's lockfile limitation now lists both bun
+  lockfiles; `docs/agent/README.md` records #537 as a closed re-baseline;
+  `docs/standalone-decisions.md` describes the dropped converter in past tense;
+  the `release.yml` header names the shipped `pstack-v<version>.zip` asset.
+
 ## [1.13.4] - 2026-12-30
 
 ### Changed

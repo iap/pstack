@@ -8,7 +8,7 @@
 # then checks out the tagged commit.
 #
 # Produces:
-#   - pstack-<version>.zip — portable plugin package
+#   - pstack-v<version>.zip — portable plugin package
 #   - Release body from CHANGELOG section for that version
 #
 # The tag MUST be signed by an OpenPGP key registered on the repo owner's
