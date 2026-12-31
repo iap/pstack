@@ -37,6 +37,8 @@ The default role-to-model mapping is the shape shown in step 5 below. If `pstack
 
 ### 3. Stack, preset, budget, map, and confirm
 
+**Routing disclaimer (non-technical users):** Before any preset or role choice, say this plainly: "On stock Hermes, panel choices record intent only — the actual model follows `delegation.model` or the parent chat model. Panel slugs do not force a per-role model unless you are running the `advanced-delegation` plugin with per-role routing. If you just want to pick models without changing anything else, choose `inherit-parent` everywhere." This prevents the false expectation that changing the panel changes the model immediately.
+
 **(a) Ask for a stack.** Prefer clarify over free text. Offer only stacks whose eligible set (step 1) was fully detected, in this order (recommended first: `github` when `gh` is present, else `local`; a stored `graphite` is retired and reads as `github`, never offered again), and name the stored stack when the rule records one.
 
 - `github — gh chains only, no gt required (default)`
@@ -52,6 +54,8 @@ Semantics: `github` is the default policy - `gh` chains and PR operations only; 
 
 Map the preset onto the 11 roles using detected slugs only (`inherit-parent` is always valid; never write an unconfirmed slug). `frontier` starts from the shipped panel - resolve it from the installed package root (the directory containing this skill's `skills/` tree) at `config/models.json` - and keeps a default only when it is detected, falling back to the same family's detected slug. If the shipped panel cannot be read, say so plainly and offer `custom` without changing the saved panel. `stealth/free` considers only detected slugs confirmed free: containing `:free` or `-free`, or matching `stealth/*` with provider pricing metadata showing zero input and zero output cost. Read that metadata from the target profile's Hermes model options (`model.options` RPC or authenticated `GET /api/model/options`): a provider row's `pricing[slug].input` and `.output` must both be `free` (zero per-token cost); a missing entry is unpriced, not free. If only the models.dev cache is available, read `models_dev_cache.json` in the target profile's home and require numeric zero for both `models[slug].cost.input` and `models[slug].cost.output` under the slug's provider. The `stealth/*` namespace alone is not proof of free access; exclude paid or unpriced stealth slugs (for example an unpriced `stealth/anthropic`). Record the confirmed-free candidates before mapping. Per role prefer a same-family free variant, else the highest-effort free slug (ladder below; ties go to the first detected); panel lists keep their shipped length, cycling distinct free slugs; a role with no confirmed-free candidate becomes `inherit-parent`. `custom` skips preset mapping and starts from the current table (step 2), edited per role in (e). On a re-run, a preset replaces role values wholesale - say so before applying.
 
+**Free-model verification (non-technical users):** After computing the confirmed-free candidates, list them grouped by family with their verification source (`model.options` RPC / `GET /api/model/options` pricing entry vs `models_dev_cache.json` numeric-zero) so the user can audit the selection before it is applied. If a stealth slug was excluded as unpriced/paid, name it and the reason (missing pricing entry, non-zero input/output cost) rather than silently dropping it. This makes the `stealth/free` preset transparent instead of a black box.
+
 **(c) Ask for a budget.** Prefer clarify over free text. Offer these three options with these exact labels, and name the current budget when the rule records one.
 
 - `large — xhigh reasoning`
@@ -60,7 +64,27 @@ Map the preset onto the 11 roles using detected slugs only (`inherit-parent` is 
 
 **(d) Apply it.** Build the working table from the preset mapping above (or, for `custom`, the skill defaults) - on a re-run a preset replaces role values wholesale, while `custom` keeps any role you changed by family, list, or alias (`inherit-parent`). On a fresh `custom` configuration every role starts as `inherit-parent` (the delegation route's model), so setting concrete slugs is what lets the budget's effort tiers apply. `large`, `medium`, and `small` set the effort token of every real slug, panel entries included, to `xhigh`, `high`, or `medium`. The effort token is the last token, or the one before a trailing `fast`, on the ladder `max` > `xhigh` > `high` > `medium` > `low`. If the result is not a detected slug, use the same family's detected slug with the highest effort at or below the target, else mark the role as needing a choice. For `stealth/free`, every rewritten slug and same-family fallback must also be in the confirmed-free candidates; if no confirmed-free same-family form is at or below the target, mark the role as needing a choice rather than substituting a paid, unpriced, or unconfirmed slug. An unsuffixed ID (no effort token, e.g. `anthropic/claude-opus-5.5`) cannot be lowered by rewriting: keep the ID and mark the role budget-unenforced in (e). `inherit-parent` does not change. So `small` turns `claude-opus-5-5-xhigh-fast` into `claude-opus-5-5-medium-fast`, and `gemini-4-neon-xhigh` into `gemini-4-neon-medium`.
 
-**(e) Show the roles and confirm.** Show the chosen stack and every role with its model, marking any real slug not in the detected set as needing a choice, any unsuffixed slug as budget-unenforced (setup cannot apply the picked tier by rewriting an unsuffixed ID; the effective model and effort follow the Hermes delegation route - delegation config or parent inheritance, and an opt-in delegation backend may add its own named routes, so check its task schema before passing route arguments), and a stored stack whose tool vanished as needing a choice. Also list each line step 2 dropped. Ask whether to accept as-is or change specific roles, offering the detected models plus `inherit-parent` (this role uses the delegation route's model) as the options. A preset is a starting point: per-role edits here always win. Prefer clarify over free text. For panel roles (arena runners, interrogate reviewers) the value is a list, and one subagent runs per entry, alias entries included, so the list length sets the count. `arena cross-judge pool` is also a list, but Arena selects one value from it whose model family differs from the parent's when possible. `swarm workers` is the default model for every worker unless a race or comparison assigns another model per arm.
+**(e) Show the roles and confirm.** Show the chosen stack and every role with its model, marking any real slug not in the detected set as needing a choice, any unsuffixed slug as budget-unenforced (setup cannot apply the picked tier by rewriting an unsuffixed ID; the effective model and effort follow the Hermes delegation route - delegation config or parent inheritance, and an opt-in delegation backend may add its own named routes, so check its task schema before passing route arguments), and a stored stack whose tool vanished as needing a choice. Also list each line step 2 dropped.
+
+**Diff view (if a panel already exists):** Before asking for acceptance, compare the *entire* saved object — `stack`, `budget`, and every role (including dropped/retired entries) — and show one line per field that differs: `stack: github → local`, `budget: large → medium`, `feature, refactoring: anthropic/claude-opus-5.5 → inherit-parent`, `arena runners: [claude-fable-5.2, claude-opus-5.5] → [gemini-4-neon, inherit-parent]`. If a dropped entry differs, show it too (e.g. `how critics: claude-opus-5.5 → (dropped)`). Only if the whole saved object matches byte-for-byte may you say "no write needed"; with an all-`inherit-parent` panel, changing `stack` or `budget` alone still changes the saved object, so never declare "nothing changed" from the role list alone. This lets non-technical users see exactly what will change before anything is saved.
+
+**Role-to-purpose (non-technical users):** Show one-line descriptions beside each role so the user understands what each role drives:
+
+| Role | Purpose |
+|---|---|
+| `feature, refactoring` | Default model for building or refactoring code; applies to most user tasks. |
+| `bug-fix` | Model used for diagnosing and fixing defects. |
+| `perf-issue` | Model used for performance investigation and optimization. |
+| `hillclimb` | Model used for iterative refinement of a draft until it scores better. |
+| `judgment and prose` | Model used for writing, editing, and reviewing text or prose. |
+| `hardest tasks` | Model reserved for the most complex reasoning tasks. |
+| `how explorer` | Model used to answer "how does X work" code walkthroughs; `inherit-parent` uses the delegation route's model (chat model only as fallback). |
+| `arena runners` | **Array** — one subagent runs per entry, each attempts the same task; list length = attempt count. |
+| `arena cross-judge pool` | **Array** — Arena judges entries; selects one whose model family differs from the parent when possible. |
+| `swarm workers` | Default model for every swarm worker unless a race assigns another model per arm. |
+| `interrogate reviewers` | **Array** — one reviewer subagent runs per entry; list length = review count. |
+
+Ask whether to accept as-is or change specific roles, offering the detected models plus `inherit-parent` (this role uses the delegation route's model) as the options. A preset is a starting point: per-role edits here always win. Prefer clarify over free text. Panel roles (`arena runners`, `interrogate reviewers`) are lists — one subagent runs per entry, so the list length sets the count. `arena cross-judge pool` is also a list, but Arena selects one value from it whose model family differs from the parent's when possible. `swarm workers` is the default model for every worker unless a race or comparison assigns another model per arm.
 
 ### 4. Validate
 
@@ -94,6 +118,10 @@ Write `pstack-models.json` in the target profile's home (step 0, next to that pr
 Panel roles (arena runners, arena cross-judge pool, interrogate reviewers) take an ARRAY; one subagent runs per entry, so the list length sets the count. `swarm workers` is the default for every worker unless a race assigns another model per arm.
 
 ### 6. Confirm
+
+**Profile context indicator (non-technical users):** Restate the *confirmed* target profile (the exact name from `hermes profile show`, not a hardcoded `default`) and what happens next, before saying "done". Choose restart guidance by comparing that name with the active session's profile:
+- if the target equals the active session profile: "Configuring profile: `<name>` — your current session. Changes apply to new sessions immediately; no restart needed."
+- if the target differs from the active session profile: "Configuring profile: `<name>` — separate from your current session. Restart with `hermes -p <name> chat` for the panel to take effect."
 
 Tell the user the rule was written for the target profile (name it) and that it applies to new sessions under that profile. If the target is a `poteto` profile the current session is not running under, add the restart command (`hermes -p poteto chat`). Re-running this skill updates it.
 

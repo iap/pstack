@@ -1261,12 +1261,18 @@ def check_validate_stage_order(root: Path = ROOT) -> list[str]:
         return [f"{STAGE_DOC}: missing 'Validate runs ...' sentence"]
     documented = [part.strip().casefold() for part in match.group(1).split("→")]
     code = _read(source)
+    missing_markers = [label for label, marker in STAGE_MARKERS if marker not in code]
     found = sorted(
         (code.index(marker), label)
         for label, marker in STAGE_MARKERS
         if marker in code
     )
     actual = [label.casefold() for _, label in found]
+    if missing_markers:
+        return [
+            f"validate stage order: tools/validate.py is missing stage marker(s): "
+            f"{', '.join(missing_markers)}"
+        ]
     if documented != actual:
         return [
             f"validate stage order: {STAGE_DOC} says {documented!r}, "
@@ -1410,6 +1416,14 @@ def _mask_path_operands(line: str) -> str:
     return out
 
 
+def _skip_node_modules(path: Path, root: Path) -> bool:
+    """Skip docs genuinely inside a node_modules ancestor relative to root."""
+    try:
+        return "node_modules" in path.relative_to(root).parts
+    except ValueError:
+        return "node_modules" in path.parts
+
+
 def check_default_branch_refs(root: Path = ROOT) -> list[str]:
     skills = root / "skills"
     if not skills.is_dir():
@@ -1418,7 +1432,7 @@ def check_default_branch_refs(root: Path = ROOT) -> list[str]:
     for path in sorted(skills.rglob("*.md")):
         # node_modules is a local install artifact (staged out of releases),
         # never shipped source - its third-party docs are not ours to police.
-        if "node_modules" in path.parts:
+        if _skip_node_modules(path, root):
             continue
         text = _read(path)
         masked = "\n".join(_mask_path_operands(line) for line in text.split("\n"))
@@ -1449,7 +1463,7 @@ def check_shipped_bot_vocabulary(root: Path = ROOT) -> list[str]:
     for path in sorted(skills.rglob("*.md")):
         # node_modules is never tracked in this repo (git ls-files: 0), so a
         # clean checkout - and the release zip built from it - never ships it.
-        if "node_modules" in path.parts:
+        if _skip_node_modules(path, root):
             continue
         text = _read(path)
         # URL spans are masked only for the bare-vendor rule (same length, so

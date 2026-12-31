@@ -2195,3 +2195,23 @@ def test_release_packaging_hash_inside_a_word_is_not_a_comment(tmp_path):
     problems = check_docs.check_release_sources(tmp_path)
     assert any("plugin.json#missing" in item for item in problems)
     assert not any("trailing" in item for item in problems)
+
+
+def test_default_branch_refs_not_skipped_under_node_modules_ancestor(tmp_path):
+    root = tmp_path / "node_modules" / "repo"
+    _write(root / "skills" / "demo" / "SKILL.md", "git switch main\n")
+    problems = check_docs.check_default_branch_refs(root)
+    assert problems, "expected hardcoded branch to be flagged"
+
+
+def test_validate_stage_order_flags_missing_marker(tmp_path):
+    root = tmp_path
+    _write(
+        root / "docs" / "agent" / "convert-adapt.md",
+        "Validate runs static → gold manifest → gold load → doctor → repo YAML.\n",
+    )
+    markers = "\n".join(marker for _, marker in check_docs.STAGE_MARKERS)
+    broken = markers.replace("-- [6] READ-ONLY CLI attempt", "")
+    _write(root / "tools" / "validate.py", broken + "\n")
+    problems = check_docs.check_validate_stage_order(root)
+    assert any("missing stage marker" in p and "doctor" in p for p in problems), problems
