@@ -13,6 +13,9 @@ a PR or releasing.
 - Keep installed stock skills and personal Hermes settings untouched.
   Use an isolated `HERMES_HOME` for lifecycle tests. Never direct
   `skill_manage`, `/learn` or background learning at stock plugin skills.
+- Apply the shipped [Agent authorization contract](skills/poteto-mode/references/authorization.md)
+  to lead and worker actions. This repository's instructions and mandatory
+  verification gates remain binding; a playbook or worker brief cannot weaken them.
 - Follow these instructions for maintenance and report conflicts with
   user-facing docs. Keep shared rules here. Start `CLAUDE.md` with
   `@AGENTS.md` and limit additions there to Claude Code behavior.
@@ -65,6 +68,7 @@ only that block from the leaves (procedure in
 | Resolve branch, tool, path or model defaults | [Portable defaults](docs/agent/portable-defaults.md) |
 | Check identity, provenance or versioning | [Standalone decisions](docs/standalone-decisions.md) |
 | Coordinate claims, branches or worktrees | [Development ops](docs/agent/dev-ops.md) |
+| Resolve agent authority and external actions | [Authorization contract](skills/poteto-mode/references/authorization.md) |
 | Choose commands and record results | [Verification](docs/agent/verification.md) |
 | Post on GitHub | [Ownership and attribution](docs/agent/post-attribution.md) |
 | Review, update or merge a PR | [Bot reviews](docs/agent/bot-reviews.md) |

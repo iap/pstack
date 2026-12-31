@@ -2,6 +2,18 @@
 
 All notable changes to the pstack port tooling will be documented in this file.
 
+## [1.14.1] - 2026-12-31
+
+### Changed
+- Added a canonical agent authorization contract for instruction precedence,
+  delegated authority, external side effects, and mandatory quality gates.
+  Aligned poteto-mode autonomy, worker instructions, PR publication, and
+  repository maintenance guidance with that contract.
+
+### Tests
+- Added structural regression tests for authorization scope, action separation,
+  non-escalation, publication defaults, and resume/verification requirements.
+
 ## [1.14.0] - 2026-12-31
 
 ### Changed
