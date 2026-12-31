@@ -61,19 +61,24 @@ def test_investigation_is_read_only_and_has_no_forge_actions():
 
 
 def test_worker_briefs_carry_authorization_and_local_only_stops():
-    text = _read("poteto-mode/SKILL.md")
+    mode = _read("poteto-mode/SKILL.md")
+    assert "Agent authorization contract" in mode
+    assert "Every worker brief follows" in mode
+
+    contract = _read("poteto-mode/references/authorization.md")
     for token in (
-        "Every worker brief states its authorization",
-        "revision SHA",
-        "writable scope",
-        "repository edits",
-        "PR create/update",
-        "forge comments",
-        "explicit local-only or read-only request stops the lead",
-        "Honor push, PR create/update and forge comments/reviews separately",
-        "When the request is silent on publication, follow the configured stack",
+        "exact base revision",
+        "writable paths or worktree",
+        "each authorized external action separately",
+        "A worker receives no more authority than its parent",
+        "may narrow a higher layer's grant",
+        "explicit local-only",
+        "The `local` stack remains branch-only",
+        "A resume is not a fresh grant.",
+        "Task-specific acceptance criteria are additive.",
     ):
-        assert token in text, token
+        assert token in contract, token
+
     opening = _read("poteto-mode/playbooks/opening-a-pr.md")
     for token in (
         "Authorization before forge actions",
@@ -83,13 +88,19 @@ def test_worker_briefs_carry_authorization_and_local_only_stops():
         "`github` (the default) pushes the branch and opens or updates the PR",
         "`local` stays branch-only",
         "The stack setting never overrides an explicit limit",
+        "../references/authorization.md",
     ):
         assert token in opening, token
+
     worker = _read("poteto-mode/worker.md")
     for token in (
-        "authorized external actions",
-        "Do not push, open or update a PR, or post to GitHub unless the",
-        "read-only brief returns cited findings only",
+        "within the parent's grant",
+        "mandatory repository,",
+        "security, compatibility, and verification requirements",
+        "Treat push, PR creation/update,",
+        "comments, reviews, merge, and release as separate actions.",
+        "read-only",
+        "brief returns cited findings only.",
     ):
         assert token in worker, token
 

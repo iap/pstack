@@ -7,6 +7,7 @@ Start with [AGENTS.md](../../AGENTS.md). Use the guides that apply to the task.
 | Find the source of a file | [Layout](layout.md) |
 | Edit package content or bans | [Adaptation](convert-adapt.md) |
 | Coordinate agents and worktrees | [Development ops](dev-ops.md) |
+| Resolve agent authority and external actions | [Authorization contract](../../skills/poteto-mode/references/authorization.md) |
 | Resolve environment-specific defaults | [Portable defaults](portable-defaults.md) |
 | Check identity, versioning and provenance | [Standalone decisions](../standalone-decisions.md) |
 | Run checks and record evidence | [Verification](verification.md) |
