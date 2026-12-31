@@ -280,9 +280,10 @@ Layout and packaging details:
 
 ## Known limitations
 
-- Single bun lockfile (`skills/poteto-mode/scripts/bun.lock`): there is no
+- Two bun lockfiles (`skills/poteto-mode/scripts/bun.lock` and
+  `skills/statechart/scripts/bun.lock`): there is no
   `package-lock.json` - hermes' installation path no longer uses `npm ci`, so the
-  dual-lock is retired. Regenerate with `bun install` from that directory.
+  dual-lock is retired. Regenerate with `bun install` from the relevant directory.
 - `control-ui`, `control-cli` are named by playbooks but ship outside
   this package; a verdict without its demanded live lane is incomplete, not clean
   (`deslop`, `no-comments`, `unslop`, `technical-writing` ship).

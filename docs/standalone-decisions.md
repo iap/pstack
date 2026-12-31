@@ -52,7 +52,7 @@ registered, so `pstack:hermes-agent` does not load there; load the checkout's
 > [!IMPORTANT]
 > Version `0.15.5` is the last upstream version. From the drop PR onward, `plugin.json` `version` is owned by this repo.
 
-**Effective when the converter is dropped.** Until then, `tools/convert.py` regenerates the root `plugin.json` from the upstream manifest on every run, so a hand-bumped version is reverted on the next rebuild and the reproducibility gate fails. The first standalone bump therefore lands in or after the drop PR — never before.
+**Effective at the drop PR.** Before it, `tools/convert.py` regenerated the root `plugin.json` from the upstream manifest on every run, so a hand-bumped version was reverted on the next rebuild and the reproducibility gate failed. The first standalone bump therefore landed in or after the drop PR — never before.
 
 Policy:
 
@@ -77,7 +77,7 @@ Rationale: `skills/poteto-mode/` keeps the Node tooling co-located with the skil
 ## 4. README — hand-owned at the repo root
 
 > [!IMPORTANT]
-> **Effective when the converter is dropped.** From the drop PR, `README.md` is a hand-written file and the converter's README template in `tools/convert.py` is deleted. Until then, the generated-output rule in `AGENTS.md` and `CLAUDE.md` stands unchanged; sub-issue #159 updates those files in step with the drop.
+> **The converter was dropped.** From the drop PR, `README.md` is a hand-written file and the converter's README template in `tools/convert.py` was deleted. The generated-output rule in `AGENTS.md` and `CLAUDE.md` was updated in step by sub-issue #159.
 
 The README owns install, verification summary, and naming-table sections. Keep the existing sections; remove any "generated from upstream" framing.
 
