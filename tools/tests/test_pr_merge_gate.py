@@ -1835,3 +1835,83 @@ def test_preview_cli_rejects_offline_inputs(tmp_path):
     )
     assert proc.returncode == 2
     assert "--preview reads live GitHub state" in proc.stderr
+
+
+def test_review_verdict_excludes_premerge_but_accepts_real():
+    # P1: a standalone "pre-merge checks" success is not review coverage.
+    assert gate._coderabbit_review_verdict_present([run("CodeRabbit", "success")])
+    assert not gate._coderabbit_review_verdict_present(
+        [run("CodeRabbit: pre-merge checks", "success")]
+    )
+    # A later pre-merge run must not hide an earlier real review.
+    assert gate._coderabbit_review_verdict_present(
+        [run("CodeRabbit: pre-merge checks", "success"), run("CodeRabbit", "success")]
+    )
+
+
+def test_premerge_checks_success_is_not_a_review_verdict():
+    # P1 through evaluate: only a pre-merge-checks success blocks as no verdict;
+    # adding a real review satisfies the leg.
+    head = "a" * 40
+    premerge = run("CodeRabbit: pre-merge checks", "success")
+    problems = gate.evaluate(
+        [BUILD_OK, premerge], BODY_CLEAN,
+        head_sha=head, ledger_head=head, qodo_commit=head, greptile_no_review=True,
+    )
+    assert any("no successful CodeRabbit review" in p for p in problems)
+    assert gate.evaluate(
+        [BUILD_OK, premerge, run("CodeRabbit", "success")], BODY_CLEAN,
+        head_sha=head, ledger_head=head, qodo_commit=head, greptile_no_review=True,
+    ) == []
+
+
+def test_ledger_cr_stale_rejects_quoted_and_negated_copies():
+    head = "f" * 40
+    # Blockquote copy must not count (the unanchored regex used to accept it).
+    assert not gate._ledger_cr_stale(head, [_cr_stale_ledger_comment(head, [
+        "> Bot B verdict stale for current head, findings drained, no re-trigger",
+    ])])
+    # Negated / "is not" copy must not count.
+    assert not gate._ledger_cr_stale(head, [_cr_stale_ledger_comment(head, [
+        "Bot B verdict is not stale for current head, findings were not drained, no re-trigger was needed",
+    ])])
+    # Narrative prefix must not count (not a standalone line).
+    assert not gate._ledger_cr_stale(head, [_cr_stale_ledger_comment(head, [
+        "Note: Bot B verdict stale for current head, findings drained, no re-trigger",
+    ])])
+    # The genuine standalone line still counts.
+    assert gate._ledger_cr_stale(head, [_cr_stale_ledger_comment(head, [
+        "- Bot B verdict stale for current head (reviewed `e" + "0" * 38 + "`), findings drained, no re-trigger",
+    ])])
+
+
+def test_fork_stale_requires_flag_and_prior_review():
+    assert gate._fork_stale_accepted(ledger_required=False, allow_stale_cr=True, cr_had_review=True)
+    # No review at all on the fork -> not silently waived.
+    assert not gate._fork_stale_accepted(ledger_required=False, allow_stale_cr=True, cr_had_review=False)
+    # Flag missing -> not accepted.
+    assert not gate._fork_stale_accepted(ledger_required=False, allow_stale_cr=False, cr_had_review=True)
+    # Same-repo has a ledger -> the fork path must not apply.
+    assert not gate._fork_stale_accepted(ledger_required=True, allow_stale_cr=True, cr_had_review=True)
+
+
+def test_fork_stale_accepted_with_flag_and_review_evidence():
+    head = "e" * 40
+    # Fork (no ledger), no current-head verdict, but a prior review existed and
+    # the maintainer passed the flag -> accepted as the stale disposition.
+    assert gate.evaluate(
+        [CR_CLEAN | {"conclusion": "skipped"}], BODY_CLEAN,
+        head_sha=head, ledger_head=None, qodo_commit=head, greptile_no_review=True,
+        ledger_required=False, cr_fork_stale_accepted=True,
+    ) == []
+
+
+def test_fork_stale_without_attestation_blocks():
+    head = "e" * 40
+    # Fork with no attestation still blocks (the fork path is not a free bypass).
+    problems = gate.evaluate(
+        [CR_CLEAN | {"conclusion": "skipped"}], BODY_CLEAN,
+        head_sha=head, ledger_head=None, qodo_commit=head, greptile_no_review=True,
+        ledger_required=False,
+    )
+    assert any("no successful CodeRabbit review" in p for p in problems)

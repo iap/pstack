@@ -126,9 +126,10 @@ comment that was not read, or any state above other than `CLEAN`/`WAIVED`.
   (bot-authored no-seat) or a maintainer disposition for a stale run after
   recovery escalation. The machine gate enforces this: it requires a clean,
   non-no-op CodeRabbit run on the current head and does not accept a ledger
-  "no review on <head>" waiver for Bot B. The one exception is the documented
-  stale-verdict disposition, which needs both the ledger line and
-  `--allow-stale-cr-review`. Full-vs-incremental type, run id, and conclusion
+  "no review on <head>" waiver for Bot B. The exceptions are the documented
+  stale-verdict disposition - same-repo: the ledger line plus
+  `--allow-stale-cr-review`; fork (no ledger): the flag plus evidence that a
+  CodeRabbit review occurred - or a bot-authored exemption. Full-vs-incremental type, run id, and conclusion
   remain a human ledger record: a green gate proves a clean run exists on the
   head, not that every finding was triaged.
 - **Every review thread resolved.**
@@ -516,8 +517,16 @@ consumed no review (rate-limit/skip response and no review comment or thread
 from it), correct the cause, recheck Bot A clean and release classification on
 the current head, then retry the same command once. Rate limiting: check
 capacity and wait for the reported ETA first. Seat/installation: retry only
-after the cause is fixed. No reviewable files: no retry - record the
-maintainer disposition (gate exemption) and proceed only with it.
+after the cause is fixed. No reviewable files: no retry - the human workflow
+records a maintainer disposition, but note the machine gate no longer has a
+general Bot B "gate exemption": on a known head it requires a current-head
+clean verdict, the documented stale disposition (ledger line plus
+`--allow-stale-cr-review`, or on a fork the flag plus evidence of a prior
+CodeRabbit review), or a bot-authored exemption. A PR that genuinely cannot
+get a Bot B review will therefore show as MERGE BLOCKED from
+`pr_merge_gate.py`; the maintainer resolves it by making the PR reviewable or
+by recording a human disposition and merging knowingly (the gate is an advisory
+pre-merge tool, not a required status check).
 Ambiguous consumption, a second skip/neutral anywhere on the PR, or a changed
 release classification escalates to the maintainer. After two posted triggers
 with no review, escalate - never post a third, whatever the consumption

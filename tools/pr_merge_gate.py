@@ -1183,6 +1183,7 @@ def evaluate(
     qodo_no_review: bool = False,
     greptile_no_review: bool = False,
     cr_stale_accepted: bool = False,
+    cr_fork_stale_accepted: bool = False,
     cr_triggers: int | None = None,
     cr_attempts: int | None = None,
     bot_authored: bool = False,
@@ -1283,10 +1284,12 @@ def evaluate(
                 "automatic review, record `Greptile: no review on <head>` "
                 "(same-repo), or pass --allow-no-greptile-review (fork)"
             )
-        if (
-            not bot_authored
-            and not cr_stale_accepted
-            and not _coderabbit_verdict_present(check_runs)
+        cr_verdict = _coderabbit_review_verdict_present(check_runs)
+        if not (
+            bot_authored
+            or cr_verdict
+            or cr_stale_accepted
+            or cr_fork_stale_accepted
         ):
             problems.append(
                 "no successful CodeRabbit review on this head; a ledger Bot B "
@@ -1294,7 +1297,8 @@ def evaluate(
                 "post the single standing trigger and recover from any "
                 "rate-limit/skip, or pass --allow-stale-cr-review when the "
                 "ledger records the stale-verdict disposition (reviewed an "
-                "older head, findings drained, no re-trigger)"
+                "older head, findings drained, no re-trigger; on a fork, the "
+                "flag plus a prior CodeRabbit review is the attestation)"
             )
         if cr_triggers is not None and cr_triggers > 1:
             problems.append(
@@ -1480,8 +1484,9 @@ def _ledger_no_review(provider: str, head: str, comments: list[dict]) -> bool:
 # changes during Bot B"). Matched in the ledger manual section, outside code
 # blocks, so an example or quotation cannot satisfy it.
 CR_STALE_DISPOSITION_RE = re.compile(
-    r"bot b verdict stale for current head.*findings drained.*no re-trigger",
-    re.IGNORECASE,
+    r"^(?!\s*>)(?:[-*][ \t]+)?bot b verdict stale for current head\b"
+    r"[^\n]*?\bfindings drained\b[^\n]*?\bno re-trigger\b",
+    re.IGNORECASE | re.MULTILINE,
 )
 
 
@@ -1503,6 +1508,17 @@ def _ledger_cr_stale(head: str, comments: list[dict]) -> bool:
             _outside_fenced_blocks(_visible_markdown(manual))
         )
     )
+
+
+def _fork_stale_accepted(*, ledger_required: bool, allow_stale_cr: bool, cr_had_review: bool) -> bool:
+    """Fork PR (no workflow ledger) stale-Bot-B acceptance.
+
+    A fork gets no round ledger, so the same-repo disposition line cannot be
+    recorded. The maintainer flag plus evidence that a CodeRabbit review
+    actually occurred is the attestation for the stale case - and a fork with
+    no review at all is not silently waived.
+    """
+    return (not ledger_required) and allow_stale_cr and cr_had_review
 
 
 def _ledger_applies(head_repo: str | None, repo: str) -> bool:
@@ -1562,7 +1578,7 @@ def fetch(
     pr: int, repo: str
 ) -> tuple[
     list[dict], str, int, str | None, str | None, str | None, bool, bool, str, bool,
-    str | None, str | None, bool, int, int, bool, bool,
+    str | None, str | None, bool, int, int, bool, bool, bool,
 ]:
     """Read the head's check runs and the PR body through `gh`."""
     view = subprocess.run(
@@ -1622,7 +1638,7 @@ def fetch(
             cursor = next_cursor
         raise RuntimeError("reviewThreads pagination exceeded 100 pages")
 
-    with ThreadPoolExecutor(max_workers=4) as pool:
+    with ThreadPoolExecutor(max_workers=5) as pool:
         runs_future = pool.submit(
             gh_json, ["gh", "api", "--paginate", "--slurp", _check_runs_url(repo, sha)]
         )
@@ -1635,10 +1651,14 @@ def fetch(
             gh_json,
             ["gh", "api", "--paginate", "--slurp", f"repos/{repo}/issues/{pr}/comments?per_page=100"],
         )
+        reviews_future = pool.submit(
+            gh_json, ["gh", "api", "--paginate", "--slurp", f"repos/{repo}/pulls/{pr}/reviews"]
+        )
         pages = runs_future.result()
         status_obj = status_future.result()
         unresolved = threads_future.result()
         comments_obj = comments_future.result()
+        reviews_obj = reviews_future.result()
 
     # Eligibility is read AFTER the batch: a PR can close, turn into a draft or
     # move its head while the other reads are in flight, and .result() would
@@ -1657,6 +1677,17 @@ def fetch(
     qodo_no_review = _ledger_no_review("Qodo", sha, comments)
     greptile_no_review = _ledger_no_review("Greptile", sha, comments)
     cr_stale_disposition = _ledger_cr_stale(sha, comments)
+
+    if isinstance(reviews_obj, dict):
+        reviews = [reviews_obj]
+    elif reviews_obj and isinstance(reviews_obj[0], dict):
+        reviews = [r for r in reviews_obj if isinstance(r, dict)]
+    else:
+        reviews = [r for page in (reviews_obj or []) for r in (page or []) if isinstance(r, dict)]
+    cr_had_review = any(
+        str((r.get("user") or {}).get("login") or "").endswith("coderabbitai[bot]")
+        for r in reviews
+    )
 
     pull: dict = pull_obj if isinstance(pull_obj, dict) else {}
     try:
@@ -1716,6 +1747,7 @@ def fetch(
         cr_attempts,
         bot_authored,
         cr_stale_disposition,
+        cr_had_review,
     )
 
 
@@ -1814,6 +1846,7 @@ def main(argv: list[str] | None = None) -> int:
             cr_attempts = None
             bot_authored = False
             cr_stale_disposition = False
+            cr_had_review = False
             ledger_required = False
             pr_state = None
             is_draft = False
@@ -1838,6 +1871,7 @@ def main(argv: list[str] | None = None) -> int:
                 cr_attempts,
                 bot_authored,
                 cr_stale_disposition,
+                cr_had_review,
             ) = fetch(args.pr, args.repo)
     except (OSError, RuntimeError, subprocess.SubprocessError, json.JSONDecodeError) as exc:
         print(f"merge-gate: cannot read PR #{args.pr}: {exc}", file=sys.stderr)
@@ -1857,6 +1891,11 @@ def main(argv: list[str] | None = None) -> int:
     # stale-verdict disposition AND an explicit maintainer override. A ledger
     # "no review" waiver never counts for Bot B.
     cr_stale_accepted = cr_stale_disposition and args.allow_stale_cr_review
+    cr_fork_stale_accepted = _fork_stale_accepted(
+        ledger_required=ledger_required,
+        allow_stale_cr=args.allow_stale_cr_review,
+        cr_had_review=cr_had_review,
+    )
     problems = evaluate(
         runs,
         body,
@@ -1867,6 +1906,7 @@ def main(argv: list[str] | None = None) -> int:
         qodo_no_review=qodo_no_review,
         greptile_no_review=greptile_no_review,
         cr_stale_accepted=cr_stale_accepted,
+        cr_fork_stale_accepted=cr_fork_stale_accepted,
         cr_triggers=cr_triggers,
         cr_attempts=cr_attempts,
         bot_authored=bot_authored,
