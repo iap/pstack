@@ -1417,7 +1417,8 @@ describe("local frontier and environment isolation", () => {
         process.env.GIT_DIR = original;
       }
     }
-  });
+    // Stack setup plus ~15 git spawns exceeds Bun's 5s default on slow hosts.
+  }, 20_000);
 
   it.skipIf(process.platform === "win32")(
     "rejects non-1 merge-base exits in localFrontier",
