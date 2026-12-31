@@ -235,7 +235,8 @@ function runCli(
 ): RunResult {
   const result = Bun.spawnSync([process.execPath, SCRIPT, ...args], { env });
   return {
-    code: result.exitCode,
+    // bun-types 1.5 types exitCode as number | null; null = killed by signal.
+    code: result.exitCode ?? -1,
     stdout: result.stdout.toString(),
     stderr: result.stderr.toString(),
   };
