@@ -66,7 +66,7 @@ Map the preset onto the 11 roles using detected slugs only (`inherit-parent` is 
 
 **(e) Show the roles and confirm.** Show the chosen stack and every role with its model, marking any real slug not in the detected set as needing a choice, any unsuffixed slug as budget-unenforced (setup cannot apply the picked tier by rewriting an unsuffixed ID; the effective model and effort follow the Hermes delegation route - delegation config or parent inheritance, and an opt-in delegation backend may add its own named routes, so check its task schema before passing route arguments), and a stored stack whose tool vanished as needing a choice. Also list each line step 2 dropped.
 
-**Diff view (if a panel already exists):** Before asking for acceptance, show what changed from the saved panel, one line per role that differs: `feature, refactoring: anthropic/claude-opus-5.5 → inherit-parent`, `arena runners: [claude-fable-5.2, claude-opus-5.5] → [gemini-4-neon, inherit-parent]`. If nothing changed since the last save, say so plainly — no write is needed. This lets non-technical users see exactly what will change before anything is saved.
+**Diff view (if a panel already exists):** Before asking for acceptance, compare the *entire* saved object — `stack`, `budget`, and every role (including dropped/retired entries) — and show one line per field that differs: `stack: github → local`, `budget: large → medium`, `feature, refactoring: anthropic/claude-opus-5.5 → inherit-parent`, `arena runners: [claude-fable-5.2, claude-opus-5.5] → [gemini-4-neon, inherit-parent]`. If a dropped entry differs, show it too (e.g. `how critics: claude-opus-5.5 → (dropped)`). Only if the whole saved object matches byte-for-byte may you say "no write needed"; with an all-`inherit-parent` panel, changing `stack` or `budget` alone still changes the saved object, so never declare "nothing changed" from the role list alone. This lets non-technical users see exactly what will change before anything is saved.
 
 **Role-to-purpose (non-technical users):** Show one-line descriptions beside each role so the user understands what each role drives:
 
@@ -78,7 +78,7 @@ Map the preset onto the 11 roles using detected slugs only (`inherit-parent` is 
 | `hillclimb` | Model used for iterative refinement of a draft until it scores better. |
 | `judgment and prose` | Model used for writing, editing, and reviewing text or prose. |
 | `hardest tasks` | Model reserved for the most complex reasoning tasks. |
-| `how explorer` | Model used to answer "how does X work" code walkthroughs; `inherit-parent` uses the chat model. |
+| `how explorer` | Model used to answer "how does X work" code walkthroughs; `inherit-parent` uses the delegation route's model (chat model only as fallback). |
 | `arena runners` | **Array** — one subagent runs per entry, each attempts the same task; list length = attempt count. |
 | `arena cross-judge pool` | **Array** — Arena judges entries; selects one whose model family differs from the parent when possible. |
 | `swarm workers` | Default model for every swarm worker unless a race assigns another model per arm. |
@@ -119,9 +119,9 @@ Panel roles (arena runners, arena cross-judge pool, interrogate reviewers) take 
 
 ### 6. Confirm
 
-**Profile context indicator (non-technical users):** Restate the target profile and what happens next, before saying "done":
-- `default` (current session): "Configuring profile: `default` — your current session. Changes apply to new sessions immediately; no restart needed."
-- `poteto` (different from current session): "Configuring profile: `poteto` — separate from your current session. Restart with `hermes -p poteto chat` for the panel to take effect."
+**Profile context indicator (non-technical users):** Restate the *confirmed* target profile (the exact name from `hermes profile show`, not a hardcoded `default`) and what happens next, before saying "done". Choose restart guidance by comparing that name with the active session's profile:
+- if the target equals the active session profile: "Configuring profile: `<name>` — your current session. Changes apply to new sessions immediately; no restart needed."
+- if the target differs from the active session profile: "Configuring profile: `<name>` — separate from your current session. Restart with `hermes -p <name> chat` for the panel to take effect."
 
 Tell the user the rule was written for the target profile (name it) and that it applies to new sessions under that profile. If the target is a `poteto` profile the current session is not running under, add the restart command (`hermes -p poteto chat`). Re-running this skill updates it.
 
