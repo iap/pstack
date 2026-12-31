@@ -1182,6 +1182,7 @@ def evaluate(
     qodo_commit: str | None = None,
     qodo_no_review: bool = False,
     greptile_no_review: bool = False,
+    cr_stale_accepted: bool = False,
     cr_triggers: int | None = None,
     cr_attempts: int | None = None,
     bot_authored: bool = False,
@@ -1281,6 +1282,19 @@ def evaluate(
                 "no successful Greptile Review check on this head; wait for its "
                 "automatic review, record `Greptile: no review on <head>` "
                 "(same-repo), or pass --allow-no-greptile-review (fork)"
+            )
+        if (
+            not bot_authored
+            and not cr_stale_accepted
+            and not _coderabbit_verdict_present(check_runs)
+        ):
+            problems.append(
+                "no successful CodeRabbit review on this head; a ledger Bot B "
+                "waiver ('no review on <head>') is not accepted for Bot B - "
+                "post the single standing trigger and recover from any "
+                "rate-limit/skip, or pass --allow-stale-cr-review when the "
+                "ledger records the stale-verdict disposition (reviewed an "
+                "older head, findings drained, no re-trigger)"
             )
         if cr_triggers is not None and cr_triggers > 1:
             problems.append(
@@ -1461,6 +1475,36 @@ def _ledger_no_review(provider: str, head: str, comments: list[dict]) -> bool:
     return bool(pattern.search(_outside_fenced_blocks(_visible_markdown(manual))))
 
 
+# The documented stale-verdict disposition for a Bot B run that reviewed an
+# older head and was drained without a re-trigger (bot-reviews.md, "Head
+# changes during Bot B"). Matched in the ledger manual section, outside code
+# blocks, so an example or quotation cannot satisfy it.
+CR_STALE_DISPOSITION_RE = re.compile(
+    r"bot b verdict stale for current head.*findings drained.*no re-trigger",
+    re.IGNORECASE,
+)
+
+
+def _ledger_cr_stale(head: str, comments: list[dict]) -> bool:
+    """True when the ledger records the Bot B stale-verdict disposition for head.
+
+    Like the Bot-A waiver, the disposition must live in the same ledger comment
+    that names this head, in the manual section, outside code blocks. It is the
+    only machine-checkable Bot-B acceptance path besides a current-head verdict;
+    a plain "no review on <head>" waiver is NOT accepted for Bot B.
+    """
+    if not head:
+        return False
+    ledger_head, manual = _select_ledger(comments)
+    if ledger_head != head:
+        return False
+    return bool(
+        CR_STALE_DISPOSITION_RE.search(
+            _outside_fenced_blocks(_visible_markdown(manual))
+        )
+    )
+
+
 def _ledger_applies(head_repo: str | None, repo: str) -> bool:
     """The ledger workflow only publishes for same-repo PRs (never forks).
 
@@ -1518,7 +1562,7 @@ def fetch(
     pr: int, repo: str
 ) -> tuple[
     list[dict], str, int, str | None, str | None, str | None, bool, bool, str, bool,
-    str | None, str | None, bool, int, int, bool,
+    str | None, str | None, bool, int, int, bool, bool,
 ]:
     """Read the head's check runs and the PR body through `gh`."""
     view = subprocess.run(
@@ -1612,6 +1656,7 @@ def fetch(
     qodo_commit = _latest_qodo_commit(comments, repo)
     qodo_no_review = _ledger_no_review("Qodo", sha, comments)
     greptile_no_review = _ledger_no_review("Greptile", sha, comments)
+    cr_stale_disposition = _ledger_cr_stale(sha, comments)
 
     pull: dict = pull_obj if isinstance(pull_obj, dict) else {}
     try:
@@ -1670,6 +1715,7 @@ def fetch(
         cr_triggers,
         cr_attempts,
         bot_authored,
+        cr_stale_disposition,
     )
 
 
@@ -1701,6 +1747,12 @@ def main(argv: list[str] | None = None) -> int:
         "--allow-no-greptile-review",
         action="store_true",
         help="maintainer override after the bounded Greptile wait (fork PRs have no ledger)",
+    )
+    ap.add_argument(
+        "--allow-stale-cr-review",
+        action="store_true",
+        help="maintainer override when the ledger records the Bot B stale-verdict "
+        "disposition (reviewed an older head, findings drained, no re-trigger)",
     )
     ap.add_argument(
         "--preview",
@@ -1761,6 +1813,7 @@ def main(argv: list[str] | None = None) -> int:
             cr_triggers = None
             cr_attempts = None
             bot_authored = False
+            cr_stale_disposition = False
             ledger_required = False
             pr_state = None
             is_draft = False
@@ -1784,6 +1837,7 @@ def main(argv: list[str] | None = None) -> int:
                 cr_triggers,
                 cr_attempts,
                 bot_authored,
+                cr_stale_disposition,
             ) = fetch(args.pr, args.repo)
     except (OSError, RuntimeError, subprocess.SubprocessError, json.JSONDecodeError) as exc:
         print(f"merge-gate: cannot read PR #{args.pr}: {exc}", file=sys.stderr)
@@ -1799,6 +1853,10 @@ def main(argv: list[str] | None = None) -> int:
         return 2
     qodo_no_review = qodo_no_review or args.allow_no_qodo_review
     greptile_no_review = greptile_no_review or args.allow_no_greptile_review
+    # Bot B is attested only by a current-head verdict, or by the documented
+    # stale-verdict disposition AND an explicit maintainer override. A ledger
+    # "no review" waiver never counts for Bot B.
+    cr_stale_accepted = cr_stale_disposition and args.allow_stale_cr_review
     problems = evaluate(
         runs,
         body,
@@ -1808,6 +1866,7 @@ def main(argv: list[str] | None = None) -> int:
         qodo_commit=qodo_commit,
         qodo_no_review=qodo_no_review,
         greptile_no_review=greptile_no_review,
+        cr_stale_accepted=cr_stale_accepted,
         cr_triggers=cr_triggers,
         cr_attempts=cr_attempts,
         bot_authored=bot_authored,

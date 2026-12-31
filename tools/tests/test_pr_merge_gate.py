@@ -49,12 +49,22 @@ QODO_OK = run("Qodo Merge", "success", app="qodo-ai")
 
 
 def test_clean_rollup_and_body_pass():
-    assert gate.evaluate([BUILD_OK, QODO_OK, CR_CLEAN], BODY_CLEAN) == []
+    head = "a" * 40
+    assert gate.evaluate(
+        [BUILD_OK, QODO_OK, GREPTILE_OK, CR_CLEAN], BODY_CLEAN,
+        head_sha=head, ledger_head=head, qodo_commit=head,
+    ) == []
 
 
-def test_coderabbit_skipping_does_not_block():
-    # Reviews are owner-optional now: a skipped run means none was requested.
-    assert gate.evaluate([CR_CLEAN | {"conclusion": "skipped"}], BODY_CLEAN) == []
+def test_coderabbit_skipping_blocks_a_known_head():
+    # A skipped/no-verdict CodeRabbit run on a real head blocks: the standing
+    # review did not certify the head. (Previously this passed - the blind spot.)
+    head = "a" * 40
+    problems = gate.evaluate(
+        [CR_CLEAN | {"conclusion": "skipped"}], BODY_CLEAN,
+        head_sha=head, ledger_head=head, qodo_commit=head, greptile_no_review=True,
+    )
+    assert any("no successful CodeRabbit review" in p for p in problems)
 
 
 def test_failed_coderabbit_blocks():
@@ -62,8 +72,14 @@ def test_failed_coderabbit_blocks():
     assert any("check failed: CodeRabbit" in p for p in problems)
 
 
-def test_missing_coderabbit_check_passes():
-    assert gate.evaluate([BUILD_OK], BODY_CLEAN) == []
+def test_missing_coderabbit_check_blocks_a_known_head():
+    # No CodeRabbit run at all on a real head blocks (previously passed).
+    head = "a" * 40
+    problems = gate.evaluate(
+        [BUILD_OK], BODY_CLEAN,
+        head_sha=head, ledger_head=head, qodo_commit=head, greptile_no_review=True,
+    )
+    assert any("no successful CodeRabbit review" in p for p in problems)
 
 
 def test_forged_coderabbit_name_blocks():
@@ -126,8 +142,14 @@ def test_stale_coderabbit_conclusion_blocks():
     assert any("check failed: CodeRabbit (STALE)" in p for p in problems)
 
 
-def test_coderabbit_neutral_does_not_block():
-    assert gate.evaluate([CR_CLEAN | {"conclusion": "neutral"}], BODY_CLEAN) == []
+def test_coderabbit_neutral_blocks_a_known_head():
+    # A neutral CodeRabbit conclusion is not a clean verdict on a real head.
+    head = "a" * 40
+    problems = gate.evaluate(
+        [CR_CLEAN | {"conclusion": "neutral"}], BODY_CLEAN,
+        head_sha=head, ledger_head=head, qodo_commit=head, greptile_no_review=True,
+    )
+    assert any("no successful CodeRabbit review" in p for p in problems)
 
 def test_missing_attestation_box_blocks():
     body = BODY_CLEAN.replace(
@@ -386,6 +408,61 @@ def test_coderabbit_noop_success_is_not_a_verdict():
     problems = gate.evaluate([bad, noop], BODY_CLEAN)
     assert any("check failed: CodeRabbit" in p for p in problems)
     assert not gate._coderabbit_verdict_present([noop])
+
+
+def _cr_stale_ledger_comment(head, manual_lines):
+    body = (
+        "<!-- round-ledger -->\n## Round ledger\n"
+        "<!-- round-ledger:auto:start -->\n"
+        f"- head: `{head}`\n- CI checks: 14 passed\n"
+        "<!-- round-ledger:auto:end -->\n### Triage\n"
+        "<!-- round-ledger:manual -->\n" + "\n".join(manual_lines)
+    )
+    return {"user": {"login": "github-actions[bot]"}, "body": body}
+
+
+def test_stale_coderabbit_blocks_without_override():
+    head = "b" * 40
+    problems = gate.evaluate(
+        [CR_CLEAN | {"conclusion": "skipped"}], BODY_CLEAN,
+        head_sha=head, ledger_head=head, qodo_commit=head, greptile_no_review=True,
+    )
+    assert any("no successful CodeRabbit review" in p for p in problems)
+
+
+def test_stale_coderabbit_passes_with_override():
+    head = "b" * 40
+    assert gate.evaluate(
+        [CR_CLEAN | {"conclusion": "skipped"}], BODY_CLEAN,
+        head_sha=head, ledger_head=head, qodo_commit=head, greptile_no_review=True,
+        cr_stale_accepted=True,
+    ) == []
+
+
+def test_bot_authored_pr_skips_coderabbit_leg():
+    head = "c" * 40
+    assert gate.evaluate(
+        [BUILD_OK], BODY_CLEAN,
+        head_sha=head, ledger_head=head, qodo_commit=head, greptile_no_review=True,
+        bot_authored=True,
+    ) == []
+
+
+def test_ledger_cr_stale_requires_the_documented_disposition():
+    head = "d" * 40
+    stale = _cr_stale_ledger_comment(head, [
+        "- Bot B verdict stale for current head (reviewed `e"
+        + "0" * 38 + "`), findings drained, no re-trigger",
+    ])
+    assert gate._ledger_cr_stale(head, [stale])
+    # A plain "no review" waiver is NOT the stale disposition for Bot B.
+    assert not gate._ledger_cr_stale(head, [_cr_stale_ledger_comment(head, [
+        "- CodeRabbit: no review on " + head,
+    ])])
+    # A ledger naming a different head does not supply the disposition.
+    assert not gate._ledger_cr_stale(head, [_cr_stale_ledger_comment("e" * 40, [
+        "- Bot B verdict stale for current head, findings drained, no re-trigger",
+    ])])
 
 def test_forged_success_does_not_supersede_real_skipped():
     forged = run("CodeRabbit", "success", app="evil-workflow") | {

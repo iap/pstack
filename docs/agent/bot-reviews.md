@@ -124,9 +124,13 @@ comment that was not read, or any state above other than `CLEAN`/`WAIVED`.
 - **Bot B's single run is completed and ledger-attested** (review type, run
   id, conclusion) **on the current head**, or there is a documented exemption
   (bot-authored no-seat) or a maintainer disposition for a stale run after
-  recovery escalation. A green machine gate alone does not satisfy this: the
-  gate attests no Bot-B review run (it checks only Bot-B check-run provenance)
-  and passes with no Bot-B run at all.
+  recovery escalation. The machine gate enforces this: it requires a clean,
+  non-no-op CodeRabbit run on the current head and does not accept a ledger
+  "no review on <head>" waiver for Bot B. The one exception is the documented
+  stale-verdict disposition, which needs both the ledger line and
+  `--allow-stale-cr-review`. Full-vs-incremental type, run id, and conclusion
+  remain a human ledger record: a green gate proves a clean run exists on the
+  head, not that every finding was triaged.
 - **Every review thread resolved.**
 - **The PR-body attestation gate** (machine-checked): a `## Bot review (gate)`
   section containing the five template boxes, all checked:
@@ -869,9 +873,10 @@ only if the CODEOWNER wants a Bot-B review on bot PRs.
 - Full vs incremental Bot-B runs are indistinguishable to the machine gate
   (conclusion and provenance only); the ledger row's attested type + run id
   is the evidence, checked by a human.
-- The gate has no leg that attests Bot B's *review run*; it only checks
-  Bot-B check-run provenance. A green gate never proves the standing review
-  happened.
+- The gate attests a clean Bot B run on the current head (or the documented
+  stale disposition plus `--allow-stale-cr-review`), but it cannot tell full
+  from incremental runs or prove findings were triaged; that stays a human
+  ledger record.
 
 ## Verification before merge (local)
 
