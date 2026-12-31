@@ -370,8 +370,20 @@ def _trigger_state(comments: list[dict]) -> tuple[int, int]:
     return len(triggers), spent
 
 
-def _override_problem(ledger_required: bool, *, qodo: bool, greptile: bool) -> str | None:
+def _override_problem(
+    ledger_required: bool,
+    *,
+    qodo: bool,
+    greptile: bool,
+    cr_reviewed_sha_misuse: bool = False,
+) -> str | None:
     """Fork-only overrides must not bypass a same-repo PR's ledger waiver."""
+    if cr_reviewed_sha_misuse:
+        return (
+            "--cr-reviewed-sha is only valid on a fork PR with "
+            "--allow-stale-cr-review, naming a full 40-hex earlier head; "
+            "same-repo PRs record the stale disposition in the ledger instead"
+        )
     if not ledger_required or not (qodo or greptile):
         return None
     return (
@@ -1182,6 +1194,8 @@ def evaluate(
     qodo_commit: str | None = None,
     qodo_no_review: bool = False,
     greptile_no_review: bool = False,
+    cr_stale_accepted: bool = False,
+    cr_fork_stale_accepted: bool = False,
     cr_triggers: int | None = None,
     cr_attempts: int | None = None,
     bot_authored: bool = False,
@@ -1281,6 +1295,23 @@ def evaluate(
                 "no successful Greptile Review check on this head; wait for its "
                 "automatic review, record `Greptile: no review on <head>` "
                 "(same-repo), or pass --allow-no-greptile-review (fork)"
+            )
+        cr_verdict = _coderabbit_review_verdict_present(check_runs)
+        if not (
+            bot_authored
+            or cr_verdict
+            or cr_stale_accepted
+            or cr_fork_stale_accepted
+        ):
+            problems.append(
+                "no successful CodeRabbit review on this head; a ledger Bot B "
+                "waiver ('no review on <head>') is not accepted for Bot B - "
+                "post the single standing trigger and recover from any "
+                "rate-limit/skip, or pass --allow-stale-cr-review when the "
+                "ledger records the stale-verdict disposition (reviewed an "
+                "older head, findings drained, no re-trigger; on a fork, the "
+                "flag plus a prior CodeRabbit review - or a verified check on "
+                "--cr-reviewed-sha - is the attestation)"
             )
         if cr_triggers is not None and cr_triggers > 1:
             problems.append(
@@ -1461,6 +1492,109 @@ def _ledger_no_review(provider: str, head: str, comments: list[dict]) -> bool:
     return bool(pattern.search(_outside_fenced_blocks(_visible_markdown(manual))))
 
 
+# The documented stale-verdict disposition for a Bot B run that reviewed an
+# older head and was drained without a re-trigger (bot-reviews.md, "Head
+# changes during Bot B"). Matched in the ledger manual section, outside code
+# blocks, so an example or quotation cannot satisfy it.
+CR_STALE_DISPOSITION_RE = re.compile(
+    r"^(?!\s*>)(?:[-*][ \t]+)?bot b verdict stale for current head "
+    r"`?(?P<current>[0-9a-f]{7,40})`? "
+    r"\(reviewed `?(?P<reviewed>[0-9a-f]{7,40})`?\), "
+    r"findings drained, no re-trigger[ \t]*$",
+    re.IGNORECASE | re.MULTILINE,
+)
+
+
+def _ledger_cr_stale(head: str, comments: list[dict]) -> bool:
+    """True when the ledger records the Bot B stale-verdict disposition for head.
+
+    Like the Bot-A waiver, the disposition must live in the same ledger comment
+    that names this head, in the manual section, outside code blocks, in the
+    strict affirmative format that also binds the current head it accepts. The
+    recorded current head must equal ``head`` exactly, so an old disposition
+    cannot leak to a new head after a ledger refresh changes only the generated
+    head. A plain "no review on <head>" waiver is NOT accepted for Bot B.
+    """
+    if not head:
+        return False
+    ledger_head, manual = _select_ledger(comments)
+    if ledger_head != head:
+        return False
+    # The manual section preserves history: an older disposition line for a
+    # previous head sits above the fresh one after a branch update. Accept
+    # when ANY strict line binds the evaluated head, not only the first.
+    return any(
+        m.group("current") == head
+        for m in CR_STALE_DISPOSITION_RE.finditer(
+            _outside_fenced_blocks(_visible_markdown(manual))
+        )
+    )
+
+
+def _cr_review_is_evidence(reviews: list[dict], current_head: str | None = None) -> bool:
+    """True when a CodeRabbit review carries evidence of an actual review.
+
+    Evidence must identify an earlier PR head: the review's ``commit_id``
+    must be present and differ from ``current_head`` (when known), because
+    the fork stale override applies only after the head moved - a review on
+    the current head without a clean verdict is a missing verdict, not a
+    stale one. (REST ``commit_id`` can advance to the live head after a
+    push; that fails closed here, to maintainer escalation, never open.)
+
+    APPROVED never counts, with or without a body: an approval can be
+    posted on a head the review never saw and generic approval prose does
+    not prove the bot reviewed the diff. COMMENTED/CHANGES_REQUESTED count
+    as before. DISMISSED counts only with a retained body - a top-level
+    resolve can dismiss the original finding-bearing review without a
+    replacement, and its retained summary still proves the review ran;
+    a dismissed bare approval has no such body.
+    """
+    for r in reviews:
+        if not str((r.get("user") or {}).get("login") or "").endswith("coderabbitai[bot]"):
+            continue
+        state = str(r.get("state") or "").upper()
+        body = (r.get("body") or "").strip()
+        commit_id = str(r.get("commit_id") or "").strip().casefold()
+        if not commit_id:
+            continue
+        if current_head and commit_id == current_head.casefold():
+            continue
+        if state in ("COMMENTED", "CHANGES_REQUESTED"):
+            return True
+        if state == "DISMISSED" and body:
+            return True
+    return False
+
+
+def _fork_cr_evidence(
+    reviews: list[dict],
+    current_head: str | None = None,
+    prior_runs: list[dict] | None = None,
+) -> bool:
+    """Fork stale-path evidence: a prior review object, or a prior check run.
+
+    A completed CodeRabbit run can leave only a check run and no review
+    object (a clean incremental pass). When ``prior_runs`` holds the check
+    runs of a maintainer-supplied earlier head, the existing review-verdict
+    rules decide: only a clean, non-no-op, non-pre-merge run tied to this
+    PR counts.
+    """
+    if _cr_review_is_evidence(reviews, current_head):
+        return True
+    return prior_runs is not None and _coderabbit_review_verdict_present(prior_runs)
+
+
+def _fork_stale_accepted(*, ledger_required: bool, allow_stale_cr: bool, cr_had_review: bool) -> bool:
+    """Fork PR (no workflow ledger) stale-Bot-B acceptance.
+
+    A fork gets no round ledger, so the same-repo disposition line cannot be
+    recorded. The maintainer flag plus evidence that a CodeRabbit review
+    actually occurred is the attestation for the stale case - and a fork with
+    no review at all is not silently waived.
+    """
+    return (not ledger_required) and allow_stale_cr and cr_had_review
+
+
 def _ledger_applies(head_repo: str | None, repo: str) -> bool:
     """The ledger workflow only publishes for same-repo PRs (never forks).
 
@@ -1515,10 +1649,10 @@ def _pr_association(entry: dict, pr: int) -> bool | None:
 
 
 def fetch(
-    pr: int, repo: str
+    pr: int, repo: str, cr_reviewed_sha: str = ""
 ) -> tuple[
     list[dict], str, int, str | None, str | None, str | None, bool, bool, str, bool,
-    str | None, str | None, bool, int, int, bool,
+    str | None, str | None, bool, int, int, bool, bool, bool,
 ]:
     """Read the head's check runs and the PR body through `gh`."""
     view = subprocess.run(
@@ -1578,7 +1712,7 @@ def fetch(
             cursor = next_cursor
         raise RuntimeError("reviewThreads pagination exceeded 100 pages")
 
-    with ThreadPoolExecutor(max_workers=4) as pool:
+    with ThreadPoolExecutor(max_workers=5) as pool:
         runs_future = pool.submit(
             gh_json, ["gh", "api", "--paginate", "--slurp", _check_runs_url(repo, sha)]
         )
@@ -1591,10 +1725,14 @@ def fetch(
             gh_json,
             ["gh", "api", "--paginate", "--slurp", f"repos/{repo}/issues/{pr}/comments?per_page=100"],
         )
+        reviews_future = pool.submit(
+            gh_json, ["gh", "api", "--paginate", "--slurp", f"repos/{repo}/pulls/{pr}/reviews"]
+        )
         pages = runs_future.result()
         status_obj = status_future.result()
         unresolved = threads_future.result()
         comments_obj = comments_future.result()
+        reviews_obj = reviews_future.result()
 
     # Eligibility is read AFTER the batch: a PR can close, turn into a draft or
     # move its head while the other reads are in flight, and .result() would
@@ -1612,6 +1750,15 @@ def fetch(
     qodo_commit = _latest_qodo_commit(comments, repo)
     qodo_no_review = _ledger_no_review("Qodo", sha, comments)
     greptile_no_review = _ledger_no_review("Greptile", sha, comments)
+    cr_stale_disposition = _ledger_cr_stale(sha, comments)
+
+    if isinstance(reviews_obj, dict):
+        reviews = [reviews_obj]
+    elif reviews_obj and isinstance(reviews_obj[0], dict):
+        reviews = [r for r in reviews_obj if isinstance(r, dict)]
+    else:
+        reviews = [r for page in (reviews_obj or []) for r in (page or []) if isinstance(r, dict)]
+    cr_had_review = _cr_review_is_evidence(reviews, sha)
 
     pull: dict = pull_obj if isinstance(pull_obj, dict) else {}
     try:
@@ -1633,6 +1780,20 @@ def fetch(
     ledger_required = _ledger_applies(head_repo, repo)
     if not ledger_required:
         ledger_head = None
+    # Fork stale recovery, check-run-only case: a completed review can leave
+    # no review object. Only a maintainer-supplied earlier head is consulted
+    # (the gate does not guess which old commit to verify).
+    reviewed_sha = cr_reviewed_sha.strip().strip("`")
+    if (
+        reviewed_sha
+        and not ledger_required
+        and reviewed_sha.casefold() != sha.casefold()
+    ):
+        prior_pages = gh_json(
+            ["gh", "api", "--paginate", "--slurp", _check_runs_url(repo, reviewed_sha)]
+        )
+        prior_runs = load_check_runs(prior_pages, pr)
+        cr_had_review = _fork_cr_evidence(reviews, sha, prior_runs)
 
     # Merge-button facts are read from a final live snapshot, never from the
     # first read: a reviewer can request changes, or GitHub can block the
@@ -1670,6 +1831,8 @@ def fetch(
         cr_triggers,
         cr_attempts,
         bot_authored,
+        cr_stale_disposition,
+        cr_had_review,
     )
 
 
@@ -1701,6 +1864,20 @@ def main(argv: list[str] | None = None) -> int:
         "--allow-no-greptile-review",
         action="store_true",
         help="maintainer override after the bounded Greptile wait (fork PRs have no ledger)",
+    )
+    ap.add_argument(
+        "--allow-stale-cr-review",
+        action="store_true",
+        help="maintainer override when the ledger records the Bot B stale-verdict "
+        "disposition (reviewed an older head, findings drained, no re-trigger); "
+        "on a fork, the flag plus prior-review evidence (see --cr-reviewed-sha)",
+    )
+    ap.add_argument(
+        "--cr-reviewed-sha",
+        default="",
+        help="fork PRs only, with --allow-stale-cr-review: full 40-hex SHA of "
+        "the earlier head whose CodeRabbit check run proved the review ran "
+        "(for reviews that left a check run but no review object)",
     )
     ap.add_argument(
         "--preview",
@@ -1761,6 +1938,8 @@ def main(argv: list[str] | None = None) -> int:
             cr_triggers = None
             cr_attempts = None
             bot_authored = False
+            cr_stale_disposition = False
+            cr_had_review = False
             ledger_required = False
             pr_state = None
             is_draft = False
@@ -1784,21 +1963,40 @@ def main(argv: list[str] | None = None) -> int:
                 cr_triggers,
                 cr_attempts,
                 bot_authored,
-            ) = fetch(args.pr, args.repo)
+                cr_stale_disposition,
+                cr_had_review,
+            ) = fetch(args.pr, args.repo, args.cr_reviewed_sha)
     except (OSError, RuntimeError, subprocess.SubprocessError, json.JSONDecodeError) as exc:
         print(f"merge-gate: cannot read PR #{args.pr}: {exc}", file=sys.stderr)
         return 2
 
+    reviewed_sha = args.cr_reviewed_sha.strip().strip("`")
     override = _override_problem(
         ledger_required,
         qodo=args.allow_no_qodo_review,
         greptile=args.allow_no_greptile_review,
+        cr_reviewed_sha_misuse=bool(reviewed_sha)
+        and (
+            ledger_required
+            or not args.allow_stale_cr_review
+            or reviewed_sha.casefold() == (head_sha or "").casefold()
+            or re.fullmatch(r"[0-9a-f]{40}", reviewed_sha.casefold()) is None
+        ),
     )
     if override:
         print(f"merge-gate: {override}", file=sys.stderr)
         return 2
     qodo_no_review = qodo_no_review or args.allow_no_qodo_review
     greptile_no_review = greptile_no_review or args.allow_no_greptile_review
+    # Bot B is attested only by a current-head verdict, or by the documented
+    # stale-verdict disposition AND an explicit maintainer override. A ledger
+    # "no review" waiver never counts for Bot B.
+    cr_stale_accepted = cr_stale_disposition and args.allow_stale_cr_review
+    cr_fork_stale_accepted = _fork_stale_accepted(
+        ledger_required=ledger_required,
+        allow_stale_cr=args.allow_stale_cr_review,
+        cr_had_review=cr_had_review,
+    )
     problems = evaluate(
         runs,
         body,
@@ -1808,6 +2006,8 @@ def main(argv: list[str] | None = None) -> int:
         qodo_commit=qodo_commit,
         qodo_no_review=qodo_no_review,
         greptile_no_review=greptile_no_review,
+        cr_stale_accepted=cr_stale_accepted,
+        cr_fork_stale_accepted=cr_fork_stale_accepted,
         cr_triggers=cr_triggers,
         cr_attempts=cr_attempts,
         bot_authored=bot_authored,

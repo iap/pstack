@@ -124,9 +124,14 @@ comment that was not read, or any state above other than `CLEAN`/`WAIVED`.
 - **Bot B's single run is completed and ledger-attested** (review type, run
   id, conclusion) **on the current head**, or there is a documented exemption
   (bot-authored no-seat) or a maintainer disposition for a stale run after
-  recovery escalation. A green machine gate alone does not satisfy this: the
-  gate attests no Bot-B review run (it checks only Bot-B check-run provenance)
-  and passes with no Bot-B run at all.
+  recovery escalation. The machine gate enforces this: it requires a clean,
+  non-no-op CodeRabbit run on the current head and does not accept a ledger
+  "no review on <head>" waiver for Bot B. The exceptions are the documented
+  stale-verdict disposition - same-repo: the ledger line plus
+  `--allow-stale-cr-review`; fork (no ledger): the flag plus evidence that a
+  CodeRabbit review occurred - or a bot-authored exemption. Full-vs-incremental type, run id, and conclusion
+  remain a human ledger record: a green gate proves a clean run exists on the
+  head, not that every finding was triaged.
 - **Every review thread resolved.**
 - **The PR-body attestation gate** (machine-checked): a `## Bot review (gate)`
   section containing the five template boxes, all checked:
@@ -153,9 +158,17 @@ Green CI alone is insufficient. A `skipping` CodeRabbit check is never a clean
 verdict: before the standing trigger it is simply not yet triggered; after
 triggering, a skipped result follows the recovery path in
 [No-verdict states](#no-verdict-states); `pending` and `failed` checks always
-block. The machine gate itself does not block on a skipped Bot-B check - it
-exits 0 and prints a stderr advisory when a Bot-B run exists without a clean
-verdict - so this is a rule the human gate must hold.
+block. The machine gate enforces that rule on a known head: for a
+human-authored PR it exits 1 (`no successful CodeRabbit review on this
+head`) when the newest review run is skipped, neutral, no-op, or missing -
+the skipped conclusion itself adds no check problem; the missing verdict
+is what blocks. Exit 0 with the stderr advisory is reachable only when
+the Bot-B coverage leg is exempt or accepted (a bot-authored PR, the
+same-repo stale disposition plus `--allow-stale-cr-review`, or a fork with
+the flag plus prior-review evidence); a ledger
+`CodeRabbit: no review on <head>` line is never accepted for Bot B.
+Offline `--json/--body-file` runs do not evaluate the leg (head unknown)
+and, without `--allow-incomplete`, block on the offline note instead.
 
 `mergeStateStatus` is a merge-eligibility fact the gate now reads - `BLOCKED`,
 `DIRTY` and `BEHIND` fail it - but it never means the gate is satisfied:
@@ -219,9 +232,10 @@ runs, statuses, comments, the 100-page thread cap - or the head moved during
 evaluation; rerun it, never treat 2 as a verdict).
 
 It checks check runs and legacy commit statuses, the CodeRabbit
-provenance/association rules, the Bot-A reviewed-head leg, the PR-body
-attestation boxes, the unresolved thread count (all pages, all authors), and
-the ledger head. Details worth knowing:
+provenance/association rules, the Bot-A reviewed-head leg, the Bot-B
+current-head coverage leg (with its stale-disposition and fork
+exceptions), the PR-body attestation boxes, the unresolved thread count
+(all pages, all authors), and the ledger head. Details worth knowing:
 
 - **Runs.** The newest run per `(check name, app)` by creation order decides.
   A `stale` conclusion blocks like a failure, and a check *named* CodeRabbit
@@ -235,7 +249,9 @@ the ledger head. Details worth knowing:
   `details_url` names another PR); with no association metadata it is kept
   but can never be a clean verdict. A no-op `success` (summary matches the
   gate's `CODERABBIT_NOOP_RE`) is not a verdict and never clears an earlier
-  failure.
+  failure. The coverage leg additionally requires the newest review run
+  (pre-merge-named runs excluded) to be a clean, non-no-op success on the
+  current head, unless an accepted exception applies.
 - **Association scope.** The PR-association rule applies to CodeRabbit runs
   only; other checks are not PR-filtered by the gate.
 - **Buckets.** The gate reads buckets nowhere - they are the `gh pr checks`
@@ -337,7 +353,9 @@ time. If a push lands while the review is pending, evaluate the completed
 verdict against the head it actually reviewed: drain its findings on the new
 head by reply/fix, never call it clean on the new head, get Bot A clean or
 ledger-waived on the new head, and ledger `Bot B verdict stale for current
-head (reviewed <sha>), findings drained, no re-trigger`. If the run cannot be
+head <full-sha> (reviewed <reviewed-sha>), findings drained, no re-trigger`
+(a strict affirmative line that binds the current head - full 40-hex SHA -
+and rejects negated outcomes). If the run cannot be
 tied to a reviewed head, or the push changes the release classification,
 escalate instead of triggering again.
 
@@ -383,8 +401,16 @@ and invalidates every SHA-bound verdict at once.
 - Bot A re-reviews the new head automatically (bounded wait).
 - Bot B: re-read the ledger's trigger row before deciding. With a completed
   Bot B review on an older SHA, record the stale-verdict disposition
-  (`Bot B verdict stale for current head (reviewed <sha>), findings drained,
-  no re-trigger`). With `NOT SPENT`, finish the new-head Bot A review or waiver
+  (`Bot B verdict stale for current head <full-sha> (reviewed <reviewed-sha>),
+  findings drained, no re-trigger` - strict affirmative, binds the current
+  head, rejects negated outcomes; older disposition lines for previous
+  heads stay in the ledger as history and do not block a fresh line for
+  the new head). Forks have no ledger: there the flag plus evidence is
+  the attestation - a prior CodeRabbit review on an earlier head
+  (`COMMENTED`/`CHANGES_REQUESTED`, or `DISMISSED` with retained content;
+  approvals never count), or `--cr-reviewed-sha <earlier-head>` verifying
+  a clean review check run on that commit when the review left no review
+  object. With `NOT SPENT`, finish the new-head Bot A review or waiver
   and then follow the standing Bot B trigger procedure. With a pending run that
   was cancelled, keep posted findings on the triage list, probe capacity, and
   follow the cancellation/escalation procedure - never re-trigger.
@@ -512,8 +538,16 @@ consumed no review (rate-limit/skip response and no review comment or thread
 from it), correct the cause, recheck Bot A clean and release classification on
 the current head, then retry the same command once. Rate limiting: check
 capacity and wait for the reported ETA first. Seat/installation: retry only
-after the cause is fixed. No reviewable files: no retry - record the
-maintainer disposition (gate exemption) and proceed only with it.
+after the cause is fixed. No reviewable files: no retry - the human workflow
+records a maintainer disposition, but note the machine gate no longer has a
+general Bot B "gate exemption": on a known head it requires a current-head
+clean verdict, the documented stale disposition (ledger line plus
+`--allow-stale-cr-review`, or on a fork the flag plus evidence of a prior
+CodeRabbit review), or a bot-authored exemption. A PR that genuinely cannot
+get a Bot B review will therefore show as MERGE BLOCKED from
+`pr_merge_gate.py`; the maintainer resolves it by making the PR reviewable or
+by recording a human disposition and merging knowingly (the gate is an advisory
+pre-merge tool, not a required status check).
 Ambiguous consumption, a second skip/neutral anywhere on the PR, or a changed
 release classification escalates to the maintainer. After two posted triggers
 with no review, escalate - never post a third, whatever the consumption
@@ -746,12 +780,17 @@ The triage row tag is the post-attribution footer os label shortened, e.g.
 starting point, not a state to leave in place. The workflow never adjudicates
 findings, and it does not record trigger state - the manual section does.
 
-The gate reads exactly two things from the ledger, both from the first
+The gate reads three things from the ledger, all from the first
 marked workflow comment that yields a valid head: the head line (inside the
-auto markers), and one standalone `<Provider>: no review on <head>` line per
+auto markers), one standalone `<Provider>: no review on <head>` line per
 waived provider in the **manual section**, outside code blocks (the provider
 starts at column 0; an optional `-`/`*` bullet and backticks around the SHA are
-allowed). A waiver written anywhere else, or in a ledger naming a
+allowed), and - for the Bot-B stale path - a strict disposition line
+(`Bot B verdict stale for current head <full-sha> (reviewed <sha>), findings
+drained, no re-trigger`) in the manual section naming the current head it
+accepts; any strict line naming the evaluated head counts, and older
+lines for previous heads are preserved history. A waiver or disposition
+written anywhere else, or in a ledger naming a
 different head, is ignored. Refresh the ledger before merging. The machine
 block's Bot-B check line is informational - it is a `gh pr checks` bucket and
 can read `pass` for a no-op run - and is never a verdict; certify Bot B only
@@ -849,11 +888,13 @@ comment plus a billing notice is still pending.
 ### Bot-authored PRs (dependabot)
 
 Bot-authored PRs are exempt from the Bot-B standing trigger (no seat
-reserved), so Bot A + CI + the unresolved-threads check carry them, exactly
-like a human PR before its trigger fires. Greptile does not review bot-authored
+reserved), so Bot A + CI + the unresolved-threads check carry them.
+Greptile does not review bot-authored
 PRs (no run on dependabot PRs #464/#456), so its coverage leg is exempt there
-while Qodo still covers them; the gate reads the author and skips only the
-Greptile leg. Do not spend review cycles on unseated bot authors; assign a seat
+while Qodo still covers them; the gate reads the author and skips both the
+Greptile leg and the Bot-B coverage leg for bot authors. A human PR before
+its trigger fires is the opposite: with no current-head verdict it blocks
+until the trigger runs or an accepted exception applies. Do not spend review cycles on unseated bot authors; assign a seat
 only if the CODEOWNER wants a Bot-B review on bot PRs.
 
 ## Known limits of the machine check
@@ -869,9 +910,10 @@ only if the CODEOWNER wants a Bot-B review on bot PRs.
 - Full vs incremental Bot-B runs are indistinguishable to the machine gate
   (conclusion and provenance only); the ledger row's attested type + run id
   is the evidence, checked by a human.
-- The gate has no leg that attests Bot B's *review run*; it only checks
-  Bot-B check-run provenance. A green gate never proves the standing review
-  happened.
+- The gate attests a clean Bot B run on the current head (or the documented
+  stale disposition plus `--allow-stale-cr-review`), but it cannot tell full
+  from incremental runs or prove findings were triaged; that stays a human
+  ledger record.
 
 ## Verification before merge (local)
 
