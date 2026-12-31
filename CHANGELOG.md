@@ -2,6 +2,24 @@
 
 All notable changes to the pstack port tooling will be documented in this file.
 
+## [1.14.0] - 2026-12-31
+
+### Changed
+- `setup-pstack` now surfaces non-technical user UX improvements in the model
+  panel re-configure flow: routing disclaimer, free-model verification
+  surfacing, full-object diff view, role-to-purpose table, and profile
+  context indicator.
+- `tools/check_docs.py` `_skip_node_modules` now tests paths relative to root
+  (not absolute), fixing vacuous passes under node_modules ancestors.
+- `check_validate_stage_order` fails closed when a declared stage marker is
+  absent from `validate.py`.
+
+### Fixed
+- Greptile review findings on PR #604: diff view compares entire saved object
+  (stack, budget, roles, dropped entries); profile context indicator uses
+  confirmed target profile name; `how explorer` correctly states
+  `inherit-parent` uses the delegation route's model.
+
 ## [1.13.5] - 2026-12-31
 
 ### Fixed
