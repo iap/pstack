@@ -469,6 +469,13 @@ def test_ledger_cr_stale_requires_the_documented_disposition():
     assert not gate._ledger_cr_stale(head, [_cr_stale_ledger_comment(head, [
         f"- Bot B verdict stale for current head {'e' * 40} (reviewed `{reviewed}`), findings drained, no re-trigger",
     ])])
+    # Greptile P1 / Qodo #1: history is preserved in the manual section, so
+    # an older disposition line above a valid current-head line must not
+    # block the fresh attestation (first match must not win).
+    assert gate._ledger_cr_stale(head, [_cr_stale_ledger_comment(head, [
+        f"- Bot B verdict stale for current head {'e' * 40} (reviewed `{reviewed}`), findings drained, no re-trigger",
+        f"- Bot B verdict stale for current head {head} (reviewed `{reviewed}`), findings drained, no re-trigger",
+    ])])
 
 def test_forged_success_does_not_supersede_real_skipped():
     forged = run("CodeRabbit", "success", app="evil-workflow") | {
@@ -757,7 +764,7 @@ def test_offline_json_must_be_a_check_run_list(tmp_path, capsys):
 
 
 def test_fetch_timeout_is_gate_could_not_run_not_blocked(monkeypatch, capsys):
-    def boom(pr, repo):
+    def boom(pr, repo, cr_reviewed_sha=""):
         raise subprocess.TimeoutExpired(cmd=["gh"], timeout=120)
 
     monkeypatch.setattr(gate, "fetch", boom)
@@ -1545,6 +1552,13 @@ def test_fork_overrides_are_rejected_for_same_repo_prs():
     assert gate._override_problem(True, qodo=False, greptile=True)
     assert gate._override_problem(True, qodo=False, greptile=False) is None
     assert gate._override_problem(False, qodo=True, greptile=True) is None
+    # --cr-reviewed-sha misuse is rejected wherever it cannot apply.
+    assert gate._override_problem(
+        False, qodo=False, greptile=False, cr_reviewed_sha_misuse=True
+    )
+    assert gate._override_problem(
+        False, qodo=False, greptile=False, cr_reviewed_sha_misuse=False
+    ) is None
 
 
 # --- --preview (issue #542): required mode, attempts, next safe action ---
@@ -1900,6 +1914,34 @@ def test_ledger_cr_stale_rejects_quoted_and_negated_copies():
     assert gate._ledger_cr_stale(head, [_cr_stale_ledger_comment(head, [genuine])])
 
 
+def test_stale_disposition_not_reused_after_release_classification_change():
+    # CodeRabbit finding 2, second half: a classification-changing push is a
+    # new head (plugin.json bump + changelog), so a disposition written for
+    # the old head must not carry over after the ledger refresh - and the
+    # preview path separately refuses a retry under the changed mode.
+    old_head, new_head = "a" * 40, "b" * 40
+    reviewed = "e" + "0" * 39
+    refreshed = _cr_stale_ledger_comment(new_head, [
+        f"- Bot B verdict stale for current head {old_head} (reviewed `{reviewed}`), findings drained, no re-trigger",
+    ])
+    assert not gate._ledger_cr_stale(new_head, [refreshed])
+    comments = [
+        _comment("iap", "@coderabbitai review", "2026-01-01"),
+        _comment(
+            "coderabbitai[bot]",
+            "<!-- This is an auto-generated comment: rate limited by coderabbit.ai -->\n"
+            "## Review limit reached\nNext included review available in 18 minutes.",
+            "2026-01-01T12:00",
+        ),
+    ]
+    mode = gate.review_mode(
+        "1.0.0", "1.1.0", "## [1.0.0]\n", "## [1.1.0]\n## [1.0.0]\n", [],
+    )
+    assert "release classification changed since the last request" in _preview(
+        mode=mode, comments=comments
+    )
+
+
 def test_fork_stale_requires_flag_and_prior_review():
     assert gate._fork_stale_accepted(ledger_required=False, allow_stale_cr=True, cr_had_review=True)
     # No review at all on the fork -> not silently waived.
@@ -1933,18 +1975,37 @@ def test_fork_stale_without_attestation_blocks():
 
 
 def test_cr_review_evidence_excludes_approval_only():
-    # Thread 8: a bare approval is not evidence the bot reviewed the diff.
-    def rev(state, body=""):
-        return {"user": {"login": "coderabbitai[bot]"}, "state": state, "body": body}
+    # Thread 8 / Qodo #7: an approval is not evidence the bot reviewed the
+    # diff, with or without a body. Qodo #8: evidence must name an earlier
+    # head than the current one. Qodo #4: a dismissed finding-bearing
+    # review with retained content still proves the review ran.
+    earlier, head = "a" * 40, "b" * 40
 
-    assert gate._cr_review_is_evidence([rev("APPROVED")]) is False            # bare approval
-    assert gate._cr_review_is_evidence([rev("APPROVED", "Looks good to me")]) is True
-    assert gate._cr_review_is_evidence([rev("COMMENTED", "")]) is True
-    assert gate._cr_review_is_evidence([rev("CHANGES_REQUESTED", "")]) is True
-    assert gate._cr_review_is_evidence([rev("DISMISSED", "")]) is False       # not current evidence
+    def rev(state, body="", commit_id=earlier):
+        return {
+            "user": {"login": "coderabbitai[bot]"},
+            "state": state,
+            "body": body,
+            "commit_id": commit_id,
+        }
+
+    assert gate._cr_review_is_evidence([rev("APPROVED")], head) is False
+    assert gate._cr_review_is_evidence([rev("APPROVED", "Looks good to me")], head) is False
+    assert gate._cr_review_is_evidence([rev("COMMENTED", "")], head) is True
+    assert gate._cr_review_is_evidence([rev("CHANGES_REQUESTED", "")], head) is True
+    # Qodo #8: a review on the current head is not stale evidence, and a
+    # review without a commit identity cannot be placed on an earlier head.
+    assert gate._cr_review_is_evidence([rev("COMMENTED", "", head)], head) is False
+    assert gate._cr_review_is_evidence([rev("COMMENTED", "", "")], head) is False
+    # Qodo #4: top-level resolve dismisses the finding-bearing review; its
+    # retained body counts, an empty dismissed shell does not.
+    assert gate._cr_review_is_evidence([rev("DISMISSED", "findings summary")], head) is True
+    assert gate._cr_review_is_evidence([rev("DISMISSED", "")], head) is False
     # A non-CodeRabbit approval does not attest either.
     assert gate._cr_review_is_evidence(
-        [{"user": {"login": "someone"}, "state": "APPROVED", "body": ""}]
+        [{"user": {"login": "someone"}, "state": "APPROVED", "body": "",
+          "commit_id": earlier}],
+        head,
     ) is False
 
 
@@ -1952,20 +2013,48 @@ def test_fork_stale_rejects_approval_only_review():
     # Thread 8: a fork with only a bare approval and a skipped review check
     # must NOT be accepted as the stale disposition (no review evidence).
     head = "b" * 40
-    approval_only = [{"user": {"login": "coderabbitai[bot]"}, "state": "APPROVED", "body": ""}]
+    approval_only = [{
+        "user": {"login": "coderabbitai[bot]"}, "state": "APPROVED", "body": "",
+        "commit_id": "a" * 40,
+    }]
     problems = gate.evaluate(
         [CR_CLEAN | {"conclusion": "skipped"}], BODY_CLEAN,
         head_sha=head, ledger_head=None, qodo_commit=head, greptile_no_review=True,
         ledger_required=False,
-        cr_fork_stale_accepted=gate._cr_review_is_evidence(approval_only),
+        cr_fork_stale_accepted=gate._cr_review_is_evidence(approval_only, head),
     )
     assert any("no successful CodeRabbit review" in p for p in problems)
-    # With a substantive (COMMENTED) review, the flag + evidence accepts the stale fork.
+    # With a substantive (COMMENTED) review on an earlier head, the flag +
+    # evidence accepts the stale fork.
     assert gate.evaluate(
         [CR_CLEAN | {"conclusion": "skipped"}], BODY_CLEAN,
         head_sha=head, ledger_head=None, qodo_commit=head, greptile_no_review=True,
         ledger_required=False,
         cr_fork_stale_accepted=gate._cr_review_is_evidence(
-            [{"user": {"login": "coderabbitai[bot]"}, "state": "COMMENTED", "body": ""}]
+            [{"user": {"login": "coderabbitai[bot]"}, "state": "COMMENTED", "body": "",
+              "commit_id": "a" * 40}],
+            head,
         ),
     ) == []
+
+
+def test_fork_cr_evidence_accepts_prior_check_run_only():
+    # Qodo #3: a completed review can leave only a check run. The prior-head
+    # runs must pass the same review-verdict rules (clean, non-no-op,
+    # non-pre-merge, tied to this PR).
+    head = "b" * 40
+    clean = _cr_run(run_id=7)
+    assert gate._fork_cr_evidence([], head, [clean]) is True
+    # A standalone pre-merge check is not a review.
+    assert gate._fork_cr_evidence([], head, [_cr_run(name="CodeRabbit Pre-Merge Checks")]) is False
+    # A no-op (skipped summary) run is not a verdict.
+    noop = _cr_run(output={"title": "Review skipped", "summary": "disabled"})
+    assert gate._fork_cr_evidence([], head, [noop]) is False
+    # An ambiguous (untied) run cannot attest.
+    assert gate._fork_cr_evidence([], head, [{**clean, "_pr_ambiguous": True}]) is False
+    # A review object on an earlier head still counts without prior runs.
+    reviews = [{
+        "user": {"login": "coderabbitai[bot]"}, "state": "COMMENTED", "body": "",
+        "commit_id": "a" * 40,
+    }]
+    assert gate._fork_cr_evidence(reviews, head) is True

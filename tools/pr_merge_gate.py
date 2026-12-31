@@ -370,8 +370,20 @@ def _trigger_state(comments: list[dict]) -> tuple[int, int]:
     return len(triggers), spent
 
 
-def _override_problem(ledger_required: bool, *, qodo: bool, greptile: bool) -> str | None:
+def _override_problem(
+    ledger_required: bool,
+    *,
+    qodo: bool,
+    greptile: bool,
+    cr_reviewed_sha_misuse: bool = False,
+) -> str | None:
     """Fork-only overrides must not bypass a same-repo PR's ledger waiver."""
+    if cr_reviewed_sha_misuse:
+        return (
+            "--cr-reviewed-sha is only valid on a fork PR with "
+            "--allow-stale-cr-review, naming a full 40-hex earlier head; "
+            "same-repo PRs record the stale disposition in the ledger instead"
+        )
     if not ledger_required or not (qodo or greptile):
         return None
     return (
@@ -1298,7 +1310,8 @@ def evaluate(
                 "rate-limit/skip, or pass --allow-stale-cr-review when the "
                 "ledger records the stale-verdict disposition (reviewed an "
                 "older head, findings drained, no re-trigger; on a fork, the "
-                "flag plus a prior CodeRabbit review is the attestation)"
+                "flag plus a prior CodeRabbit review - or a verified check on "
+                "--cr-reviewed-sha - is the attestation)"
             )
         if cr_triggers is not None and cr_triggers > 1:
             problems.append(
@@ -1507,33 +1520,68 @@ def _ledger_cr_stale(head: str, comments: list[dict]) -> bool:
     ledger_head, manual = _select_ledger(comments)
     if ledger_head != head:
         return False
-    m = CR_STALE_DISPOSITION_RE.search(
-        _outside_fenced_blocks(_visible_markdown(manual))
+    # The manual section preserves history: an older disposition line for a
+    # previous head sits above the fresh one after a branch update. Accept
+    # when ANY strict line binds the evaluated head, not only the first.
+    return any(
+        m.group("current") == head
+        for m in CR_STALE_DISPOSITION_RE.finditer(
+            _outside_fenced_blocks(_visible_markdown(manual))
+        )
     )
-    if not m:
-        return False
-    return m.group("current") == head
 
 
-def _cr_review_is_evidence(reviews: list[dict]) -> bool:
+def _cr_review_is_evidence(reviews: list[dict], current_head: str | None = None) -> bool:
     """True when a CodeRabbit review carries evidence of an actual review.
 
-    A bare approval (state APPROVED with an empty body) is not evidence the bot
-    reviewed the diff - it can be posted on a head the bot never saw - so it
-    does not attest the fork stale path (bot-reviews.md, stale blocking reviews).
-    COMMENTED/CHANGES_REQUESTED reviews and APPROVED reviews with a body count;
-    DISMISSED and bare approvals do not.
+    Evidence must identify an earlier PR head: the review's ``commit_id``
+    must be present and differ from ``current_head`` (when known), because
+    the fork stale override applies only after the head moved - a review on
+    the current head without a clean verdict is a missing verdict, not a
+    stale one. (REST ``commit_id`` can advance to the live head after a
+    push; that fails closed here, to maintainer escalation, never open.)
+
+    APPROVED never counts, with or without a body: an approval can be
+    posted on a head the review never saw and generic approval prose does
+    not prove the bot reviewed the diff. COMMENTED/CHANGES_REQUESTED count
+    as before. DISMISSED counts only with a retained body - a top-level
+    resolve can dismiss the original finding-bearing review without a
+    replacement, and its retained summary still proves the review ran;
+    a dismissed bare approval has no such body.
     """
     for r in reviews:
         if not str((r.get("user") or {}).get("login") or "").endswith("coderabbitai[bot]"):
             continue
         state = str(r.get("state") or "").upper()
         body = (r.get("body") or "").strip()
+        commit_id = str(r.get("commit_id") or "").strip().casefold()
+        if not commit_id:
+            continue
+        if current_head and commit_id == current_head.casefold():
+            continue
         if state in ("COMMENTED", "CHANGES_REQUESTED"):
             return True
-        if state == "APPROVED" and body:
+        if state == "DISMISSED" and body:
             return True
     return False
+
+
+def _fork_cr_evidence(
+    reviews: list[dict],
+    current_head: str | None = None,
+    prior_runs: list[dict] | None = None,
+) -> bool:
+    """Fork stale-path evidence: a prior review object, or a prior check run.
+
+    A completed CodeRabbit run can leave only a check run and no review
+    object (a clean incremental pass). When ``prior_runs`` holds the check
+    runs of a maintainer-supplied earlier head, the existing review-verdict
+    rules decide: only a clean, non-no-op, non-pre-merge run tied to this
+    PR counts.
+    """
+    if _cr_review_is_evidence(reviews, current_head):
+        return True
+    return prior_runs is not None and _coderabbit_review_verdict_present(prior_runs)
 
 
 def _fork_stale_accepted(*, ledger_required: bool, allow_stale_cr: bool, cr_had_review: bool) -> bool:
@@ -1601,7 +1649,7 @@ def _pr_association(entry: dict, pr: int) -> bool | None:
 
 
 def fetch(
-    pr: int, repo: str
+    pr: int, repo: str, cr_reviewed_sha: str = ""
 ) -> tuple[
     list[dict], str, int, str | None, str | None, str | None, bool, bool, str, bool,
     str | None, str | None, bool, int, int, bool, bool, bool,
@@ -1710,7 +1758,7 @@ def fetch(
         reviews = [r for r in reviews_obj if isinstance(r, dict)]
     else:
         reviews = [r for page in (reviews_obj or []) for r in (page or []) if isinstance(r, dict)]
-    cr_had_review = _cr_review_is_evidence(reviews)
+    cr_had_review = _cr_review_is_evidence(reviews, sha)
 
     pull: dict = pull_obj if isinstance(pull_obj, dict) else {}
     try:
@@ -1732,6 +1780,20 @@ def fetch(
     ledger_required = _ledger_applies(head_repo, repo)
     if not ledger_required:
         ledger_head = None
+    # Fork stale recovery, check-run-only case: a completed review can leave
+    # no review object. Only a maintainer-supplied earlier head is consulted
+    # (the gate does not guess which old commit to verify).
+    reviewed_sha = cr_reviewed_sha.strip().strip("`")
+    if (
+        reviewed_sha
+        and not ledger_required
+        and reviewed_sha.casefold() != sha.casefold()
+    ):
+        prior_pages = gh_json(
+            ["gh", "api", "--paginate", "--slurp", _check_runs_url(repo, reviewed_sha)]
+        )
+        prior_runs = load_check_runs(prior_pages, pr)
+        cr_had_review = _fork_cr_evidence(reviews, sha, prior_runs)
 
     # Merge-button facts are read from a final live snapshot, never from the
     # first read: a reviewer can request changes, or GitHub can block the
@@ -1807,7 +1869,15 @@ def main(argv: list[str] | None = None) -> int:
         "--allow-stale-cr-review",
         action="store_true",
         help="maintainer override when the ledger records the Bot B stale-verdict "
-        "disposition (reviewed an older head, findings drained, no re-trigger)",
+        "disposition (reviewed an older head, findings drained, no re-trigger); "
+        "on a fork, the flag plus prior-review evidence (see --cr-reviewed-sha)",
+    )
+    ap.add_argument(
+        "--cr-reviewed-sha",
+        default="",
+        help="fork PRs only, with --allow-stale-cr-review: full 40-hex SHA of "
+        "the earlier head whose CodeRabbit check run proved the review ran "
+        "(for reviews that left a check run but no review object)",
     )
     ap.add_argument(
         "--preview",
@@ -1895,15 +1965,23 @@ def main(argv: list[str] | None = None) -> int:
                 bot_authored,
                 cr_stale_disposition,
                 cr_had_review,
-            ) = fetch(args.pr, args.repo)
+            ) = fetch(args.pr, args.repo, args.cr_reviewed_sha)
     except (OSError, RuntimeError, subprocess.SubprocessError, json.JSONDecodeError) as exc:
         print(f"merge-gate: cannot read PR #{args.pr}: {exc}", file=sys.stderr)
         return 2
 
+    reviewed_sha = args.cr_reviewed_sha.strip().strip("`")
     override = _override_problem(
         ledger_required,
         qodo=args.allow_no_qodo_review,
         greptile=args.allow_no_greptile_review,
+        cr_reviewed_sha_misuse=bool(reviewed_sha)
+        and (
+            ledger_required
+            or not args.allow_stale_cr_review
+            or reviewed_sha.casefold() == (head_sha or "").casefold()
+            or re.fullmatch(r"[0-9a-f]{40}", reviewed_sha.casefold()) is None
+        ),
     )
     if override:
         print(f"merge-gate: {override}", file=sys.stderr)
