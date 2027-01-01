@@ -1913,6 +1913,11 @@ def fetch(
 
     comment_pages: list[list[dict]] = comments_obj if isinstance(comments_obj, list) else [comments_obj]  # type: ignore[assignment]
     comments = [c for page in comment_pages for c in (page or [])]
+    # Annotate edit history HERE, before every head/eligibility re-read below:
+    # the annotation makes extra GraphQL calls, and a push landing during
+    # them must be caught by the final snapshot, never reported clean on the
+    # old head (#612 review rounds).
+    comments = _annotate_cr_edit_history(comments, gh_json)
     ledger_head = _ledger_head(comments)
     qodo_commit = _latest_qodo_commit(comments, repo)
     qodo_no_review = _ledger_no_review("Qodo", sha, comments)
@@ -1980,9 +1985,7 @@ def fetch(
     author_obj = pull.get("user")
     author = str(author_obj.get("login") or "").casefold() if isinstance(author_obj, dict) else ""
     bot_authored = author.endswith("[bot]")
-    cr_attempts, cr_triggers = _trigger_state(
-        _annotate_cr_edit_history(comments, gh_json)
-    )
+    cr_attempts, cr_triggers = _trigger_state(comments)
 
     return (
         runs + status_entries(status_pages),
