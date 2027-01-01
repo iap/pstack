@@ -256,6 +256,13 @@ exceptions), the PR-body attestation boxes, the unresolved thread count
   only; other checks are not PR-filtered by the gate.
 - **Buckets.** The gate reads buckets nowhere - they are the `gh pr checks`
   view; it reasons over raw `status`/`conclusion`.
+- **Trigger counting.** Attempts and spent count whole-comment CodeRabbit
+  requests over current bodies plus, for an edited CodeRabbit reply, its
+  earliest `userContentEdits` body - CodeRabbit overwrites its rate-limit /
+  skip reply with the successful summary on the same comment, so the refusal
+  survives only there (#612). The gates are unchanged (attempts <= 2,
+  spent <= 1); unreadable edit history for an edited reply inside a
+  trigger's attribution window is a read failure (exit 2), never a discount.
 - **Offline mode.** `--json <runs> --body-file <body>` (both required
   together) expects a flat JSON array of check-run objects - not the paginated
   `[{total_count, check_runs}]` pages that `gh api --paginate --slurp`
@@ -591,9 +598,10 @@ only then reply that the change is out of scope.
 
 ## Tooling
 
-Prefer **GraphQL** for thread IDs, resolution state, outdated hunks, and review
-commits; REST is the source for issue comments, check runs, and a review
-comment's `commit_id`. Examples are POSIX shell. On PowerShell, `--paginate`
+Prefer **GraphQL** for thread IDs, resolution state, outdated hunks, review
+commits, and prior issue-comment bodies (`userContentEdits`, for trigger
+accounting); REST is the source for current issue-comment bodies, check
+runs, and a review comment's `commit_id`. Examples are POSIX shell. On PowerShell, `--paginate`
 cannot be combined with `--input`; run in Git Bash or pass the cursor
 explicitly. Non-paginated calls can use `--input <file>` (UTF-8, no BOM).
 
@@ -905,8 +913,13 @@ only if the CODEOWNER wants a Bot-B review on bot PRs.
   (`reviewThreads.isResolved`), but the gate only counts unresolved threads.
 - The gate counts CodeRabbit request comments but cannot prove ORDERING: that
   every automatic finding was triaged before the trigger stays attested.
-- Edited or deleted comments change the audit trail; the gate reads current
-  bodies only.
+- Edited comments change the audit trail. For CodeRabbit trigger accounting
+  the gate also reads each edited CodeRabbit comment's earliest body from
+  GraphQL `userContentEdits`, so a rate-limit/skip reply CodeRabbit later
+  overwrites with its review summary still discounts that attempt (#612);
+  unreadable edit history fails closed (exit 2) instead of guessing.
+  Wholly deleted comments leave no history to read, and every other check
+  still reads current bodies only.
 - Full vs incremental Bot-B runs are indistinguishable to the machine gate
   (conclusion and provenance only); the ledger row's attested type + run id
   is the evidence, checked by a human.

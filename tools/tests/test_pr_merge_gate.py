@@ -1318,6 +1318,214 @@ def test_trigger_state_does_not_discount_a_skip_notice_across_a_human_probe():
     assert gate._trigger_state([first, probe, skip, second]) == (2, 2)
 
 
+def _edited_cr_comment(body, earliest=None, *, unreadable=False):
+    comment = {
+        "id": 8260952801,
+        "user": {"login": "coderabbitai[bot]"},
+        "body": body,
+        "created_at": "2026-01-01T00:05:00Z",
+        "updated_at": "2026-01-01T02:00:00Z",
+        "node_id": "IC_kwDOUNLugM8AAAAB7GQi4Q",
+    }
+    if earliest is not None:
+        comment["_earliest_body"] = earliest
+    if unreadable:
+        comment["_edit_history_unreadable"] = True
+    return comment
+
+
+_RATE_LIMIT_NOTICE_BODY = (
+    "<!-- This is an auto-generated comment: rate limited by coderabbit.ai -->\n"
+    "## Review limit reached\n"
+    "Next included review available in 18 minutes."
+)
+_SKIP_NOTICE_BODY = (
+    "<!-- This is an auto-generated comment: skip review by coderabbit.ai -->\n"
+    "Incremental review skipped."
+)
+_SUCCESS_SUMMARY_BODY = (
+    "<!-- This is an auto-generated comment: summarize by coderabbit.ai -->\n"
+    "## Walkthrough\nReviewed the changed files; no findings."
+)
+
+
+def _trigger(login, body, created, cid):
+    return {"id": cid, "user": {"login": login}, "body": body, "created_at": created}
+
+
+def test_trigger_state_discounts_an_edited_away_rate_limit_notice():
+    # #612 / #610 timeline: the quota reply was overwritten by the successful
+    # summary on the same comment, so only its earliest body still proves the
+    # first attempt consumed no review.
+    comments = [
+        _trigger("iap", "@coderabbitai review", "2026-01-01T00:00:00Z", 8260949664),
+        _edited_cr_comment(_SUCCESS_SUMMARY_BODY, earliest=_RATE_LIMIT_NOTICE_BODY),
+        _trigger("iap", "@coderabbitai review", "2026-01-01T00:10:00Z", 8261434527),
+    ]
+    attempts, spent = gate._trigger_state(comments)
+    assert (attempts, spent) == (2, 1)
+    head = "a" * 40
+    assert gate.evaluate(
+        [CR_CLEAN, GREPTILE_OK], BODY_CLEAN, head_sha=head, ledger_head=head,
+        qodo_commit=head, cr_triggers=spent, cr_attempts=attempts,
+    ) == []
+
+
+def test_trigger_state_discounts_an_edited_away_skip_notice():
+    comments = [
+        _trigger("iap", "@coderabbitai review", "2026-01-01", 1),
+        _edited_cr_comment(_SUCCESS_SUMMARY_BODY, earliest=_SKIP_NOTICE_BODY),
+        _trigger("iap", "@coderabbitai review", "2026-01-02", 4),
+    ]
+    assert gate._trigger_state(comments) == (2, 1)
+
+
+def test_trigger_state_does_not_discount_an_edited_notice_across_a_human_probe():
+    # The probe still breaks attribution: the edited-away notice follows the
+    # probe, not the first request, so neither request is discounted.
+    edited = _edited_cr_comment(_SUCCESS_SUMMARY_BODY, earliest=_RATE_LIMIT_NOTICE_BODY)
+    edited["created_at"] = "2026-01-03T00:00:00Z"
+    edited["updated_at"] = "2026-01-05T00:00:00Z"
+    comments = [
+        _trigger("iap", "@coderabbitai review", "2026-01-01", 1),
+        _trigger("iap", "@coderabbitai rate limit", "2026-01-02", 2),
+        edited,
+        _trigger("iap", "@coderabbitai review", "2026-01-06", 4),
+    ]
+    assert gate._trigger_state(comments) == (2, 2)
+
+
+def test_trigger_state_fails_closed_when_edit_history_is_unreadable():
+    # An edited CodeRabbit reply whose history could not be read must not be
+    # guessed into a discount, nor silently counted spent: the matcher
+    # raises so main reports could-not-run (exit 2).
+    import pytest
+
+    comments = [
+        _trigger("iap", "@coderabbitai review", "2026-01-01", 1),
+        _edited_cr_comment(_SUCCESS_SUMMARY_BODY, unreadable=True),
+        _trigger("iap", "@coderabbitai review", "2026-01-04", 4),
+    ]
+    with pytest.raises(RuntimeError, match="edit history is unreadable"):
+        gate._trigger_state(comments)
+
+
+def _edits_payload(database_id, created_at, includes_created, nodes, *, has_next=False, cursor=None):
+    return {
+        "data": {
+            "node": {
+                "databaseId": database_id,
+                "createdAt": created_at,
+                "includesCreatedEdit": includes_created,
+                "userContentEdits": {
+                    "nodes": nodes,
+                    "pageInfo": {"hasNextPage": has_next, "endCursor": cursor},
+                },
+            }
+        }
+    }
+
+
+def _edit_node(edited_at, diff):
+    return {"editedAt": edited_at, "diff": diff, "deletedAt": None}
+
+
+def test_annotate_cr_edit_history_reads_the_earliest_body():
+    # Connection order is newest-first; the creation node's diff (editedAt ==
+    # the comment's createdAt) is the original body, here the quota reply.
+    payload = _edits_payload(
+        8260952801,
+        "2026-01-01T00:05:00Z",
+        True,
+        [
+            _edit_node("2026-01-01T02:00:00Z", _SUCCESS_SUMMARY_BODY),
+            _edit_node("2026-01-01T00:05:00Z", _RATE_LIMIT_NOTICE_BODY),
+        ],
+    )
+    calls = []
+
+    def fake_gh_json(args):
+        calls.append(args)
+        return payload
+
+    annotated = gate._annotate_cr_edit_history(
+        [_edited_cr_comment(_SUCCESS_SUMMARY_BODY)], fake_gh_json
+    )
+    assert len(calls) == 1
+    assert annotated[0]["_earliest_body"] == _RATE_LIMIT_NOTICE_BODY
+    assert "_edit_history_unreadable" not in annotated[0]
+    comments = [
+        _trigger("iap", "@coderabbitai review", "2026-01-01T00:00:00Z", 1),
+        annotated[0],
+        _trigger("iap", "@coderabbitai review", "2026-01-01T03:00:00Z", 2),
+    ]
+    assert gate._trigger_state(comments) == (2, 1)
+
+
+def test_annotate_cr_edit_history_paginates_to_the_earliest_edit():
+    page1 = _edits_payload(
+        8260952801, "2026-01-01T00:05:00Z", True,
+        [_edit_node("2026-01-01T02:00:00Z", _SUCCESS_SUMMARY_BODY)],
+        has_next=True, cursor="c1",
+    )
+    page2 = _edits_payload(
+        8260952801, "2026-01-01T00:05:00Z", True,
+        [_edit_node("2026-01-01T00:05:00Z", _RATE_LIMIT_NOTICE_BODY)],
+    )
+
+    def fake_gh_json(args):
+        return page2 if "cursor=c1" in args else page1
+
+    annotated = gate._annotate_cr_edit_history(
+        [_edited_cr_comment(_SUCCESS_SUMMARY_BODY)], fake_gh_json
+    )
+    assert annotated[0]["_earliest_body"] == _RATE_LIMIT_NOTICE_BODY
+
+
+def test_annotate_cr_edit_history_marks_unreadable_without_creation_edit():
+    # includesCreatedEdit false: the oldest snapshot is only the body after
+    # the first edit, so the original refusal cannot be proven.
+    payload = _edits_payload(
+        8260952801, "2026-01-01T00:05:00Z", False,
+        [_edit_node("2026-01-01T01:00:00Z", _RATE_LIMIT_NOTICE_BODY)],
+    )
+    annotated = gate._annotate_cr_edit_history(
+        [_edited_cr_comment(_SUCCESS_SUMMARY_BODY)], lambda args: payload
+    )
+    assert annotated[0]["_edit_history_unreadable"] is True
+    assert "_earliest_body" not in annotated[0]
+
+
+def test_annotate_cr_edit_history_marks_unreadable_on_fetch_failure():
+    def failing_gh_json(args):
+        raise RuntimeError("gh graphQL boom")
+
+    annotated = gate._annotate_cr_edit_history(
+        [_edited_cr_comment(_SUCCESS_SUMMARY_BODY)], failing_gh_json
+    )
+    assert annotated[0]["_edit_history_unreadable"] is True
+
+
+def test_annotate_cr_edit_history_skips_comments_needing_no_history():
+    calls = []
+
+    def counting_gh_json(args):
+        calls.append(args)
+        raise AssertionError("must not fetch edit history")
+
+    current_notice = _edited_cr_comment(_RATE_LIMIT_NOTICE_BODY)
+    unedited = _edited_cr_comment(_SUCCESS_SUMMARY_BODY)
+    unedited["updated_at"] = unedited["created_at"]
+    human_edited = _trigger("iap", "@coderabbitai review", "2026-01-01", 9)
+    human_edited["updated_at"] = "2026-01-02"
+    human_edited["node_id"] = "IC_x"
+    annotated = gate._annotate_cr_edit_history(
+        [current_notice, unedited, human_edited], counting_gh_json
+    )
+    assert calls == []
+    assert all("_edit_history_unreadable" not in c for c in annotated)
+
+
 def test_unclosed_html_comment_hides_the_rest_of_the_body():
     labels = (
         "Qodo [bot] findings triaged",
