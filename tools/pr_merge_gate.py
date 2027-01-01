@@ -331,7 +331,9 @@ def _non_consuming_notice(comment: dict) -> bool:
     the refusal (#612). When fetch annotated the comment with its earliest
     edit-history body, that body is matched too, under the same rules. A
     comment whose decisive edit history could not be read raises instead of
-    guessing: main turns that into the could-not-run exit, never a discount.
+    guessing; _trigger_state defers that raise until the attribution window
+    ends without a verified notice, and main turns it into the could-not-run
+    exit, never a discount.
     """
     if _rate_limit_notice(comment) or _skip_notice(comment):
         return True
@@ -1916,11 +1918,6 @@ def fetch(
         comments_obj = comments_future.result()
         reviews_obj = reviews_future.result()
 
-    # Eligibility is read AFTER the batch: a PR can close, turn into a draft or
-    # move its head while the other reads are in flight, and .result() would
-    # only replay a cached response.
-    pull_obj = gh_json(["gh", "api", f"repos/{repo}/pulls/{pr}"])
-
     # Check runs paginate at 30 by default; `--slurp` keeps one array of pages.
     runs = load_check_runs(pages, pr)
 
@@ -1928,11 +1925,17 @@ def fetch(
 
     comment_pages: list[list[dict]] = comments_obj if isinstance(comments_obj, list) else [comments_obj]  # type: ignore[assignment]
     comments = [c for page in comment_pages for c in (page or [])]
-    # Annotate edit history HERE, before every head/eligibility re-read below:
-    # the annotation makes extra GraphQL calls, and a push landing during
-    # them must be caught by the final snapshot, never reported clean on the
-    # old head (#612 review rounds).
+    # Annotate edit history HERE, before the eligibility read and every
+    # head/eligibility re-read below: the annotation makes extra GraphQL
+    # calls (each up to the gh_json timeout), and a push, close or draft
+    # flip landing during them must be caught by a later snapshot, never
+    # reported clean on stale state (#612 review rounds).
     comments = _annotate_cr_edit_history(comments, gh_json)
+
+    # Eligibility is read AFTER the batch and after annotation: a PR can
+    # close, turn into a draft or move its head while the other reads are in
+    # flight, and .result() would only replay a cached response.
+    pull_obj = gh_json(["gh", "api", f"repos/{repo}/pulls/{pr}"])
     ledger_head = _ledger_head(comments)
     qodo_commit = _latest_qodo_commit(comments, repo)
     qodo_no_review = _ledger_no_review("Qodo", sha, comments)

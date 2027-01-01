@@ -262,7 +262,9 @@ exceptions), the PR-body attestation boxes, the unresolved thread count
   skip reply with the successful summary on the same comment, so the refusal
   survives only there (#612). The gates are unchanged (attempts <= 2,
   spent <= 1); unreadable edit history for an edited reply inside a
-  trigger's attribution window is a read failure (exit 2), never a discount.
+  trigger's attribution window is a read failure (exit 2) only when the
+  window ends without a verified notice - a verified notice before the
+  human boundary still discounts the attempt - and never a guessed discount.
 - **Offline mode.** `--json <runs> --body-file <body>` (both required
   together) expects a flat JSON array of check-run objects - not the paginated
   `[{total_count, check_runs}]` pages that `gh api --paginate --slurp`
@@ -917,7 +919,8 @@ only if the CODEOWNER wants a Bot-B review on bot PRs.
   the gate also reads each edited CodeRabbit comment's earliest body from
   GraphQL `userContentEdits`, so a rate-limit/skip reply CodeRabbit later
   overwrites with its review summary still discounts that attempt (#612);
-  unreadable edit history fails closed (exit 2) instead of guessing.
+  unreadable edit history fails closed (exit 2) when the attribution window
+  ends without a verified notice, instead of guessing.
   Wholly deleted comments leave no history to read, and every other check
   still reads current bodies only.
 - Full vs incremental Bot-B runs are indistinguishable to the machine gate
