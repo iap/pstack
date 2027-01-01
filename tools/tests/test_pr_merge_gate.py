@@ -1414,7 +1414,7 @@ def _edits_payload(database_id, created_at, includes_created, nodes, *, has_next
     return {
         "data": {
             "node": {
-                "databaseId": database_id,
+                "fullDatabaseId": str(database_id),
                 "createdAt": created_at,
                 "includesCreatedEdit": includes_created,
                 "userContentEdits": {
@@ -1428,6 +1428,36 @@ def _edits_payload(database_id, created_at, includes_created, nodes, *, has_next
 
 def _edit_node(edited_at, diff):
     return {"editedAt": edited_at, "diff": diff, "deletedAt": None}
+
+
+def test_trigger_state_unreadable_edit_does_not_hide_a_later_valid_notice():
+    # An unreadable edited reply must not mask a verified refusal later in
+    # the same attribution window: the valid notice still discounts.
+    valid = _trigger(
+        "coderabbitai[bot]", _RATE_LIMIT_NOTICE_BODY, "2026-01-03T00:00:00Z", 3
+    )
+    comments = [
+        _trigger("iap", "@coderabbitai review", "2026-01-01", 1),
+        _edited_cr_comment(_SUCCESS_SUMMARY_BODY, unreadable=True),
+        valid,
+    ]
+    assert gate._trigger_state(comments) == (1, 0)
+
+
+def test_trigger_state_unreadable_edit_still_fails_closed_at_window_end():
+    # No verified notice before the human break: the deferred unreadable
+    # history still fails closed instead of counting the attempt spent.
+    import pytest
+
+    edited = _edited_cr_comment(_SUCCESS_SUMMARY_BODY, unreadable=True)
+    edited["created_at"] = "2026-01-02T00:00:00Z"
+    comments = [
+        _trigger("iap", "@coderabbitai review", "2026-01-01", 1),
+        edited,
+        _trigger("iap", "@coderabbitai rate limit", "2026-01-03", 3),
+    ]
+    with pytest.raises(RuntimeError, match="edit history is unreadable"):
+        gate._trigger_state(comments)
 
 
 def test_annotate_cr_edit_history_reads_the_earliest_body():
@@ -1502,6 +1532,19 @@ def test_annotate_cr_edit_history_marks_unreadable_on_fetch_failure():
 
     annotated = gate._annotate_cr_edit_history(
         [_edited_cr_comment(_SUCCESS_SUMMARY_BODY)], failing_gh_json
+    )
+    assert annotated[0]["_edit_history_unreadable"] is True
+
+
+def test_annotate_cr_edit_history_marks_unreadable_on_timeout():
+    # A slow lookup raises TimeoutExpired (a SubprocessError), not
+    # RuntimeError; it must degrade to the unreadable marker, not abort the
+    # whole gate for a reply that may be outside every trigger window.
+    def timing_out_gh_json(args):
+        raise subprocess.TimeoutExpired(cmd="gh", timeout=120)
+
+    annotated = gate._annotate_cr_edit_history(
+        [_edited_cr_comment(_SUCCESS_SUMMARY_BODY)], timing_out_gh_json
     )
     assert annotated[0]["_edit_history_unreadable"] is True
 

@@ -386,15 +386,25 @@ def _trigger_state(comments: list[dict]) -> tuple[int, int]:
     for pos, index in enumerate(triggers):
         end = triggers[pos + 1] if pos + 1 < len(triggers) else len(ordered)
         non_consuming = False
+        unreadable: RuntimeError | None = None
         for c in ordered[index + 1:end]:
             login = _login(c)
-            if _non_consuming_notice(c):
+            try:
+                notice = _non_consuming_notice(c)
+            except RuntimeError as exc:
+                # Edit history unreadable: remember it, but keep scanning -
+                # a later reply in this window may still prove the refusal.
+                unreadable = unreadable or exc
+                continue
+            if notice:
                 non_consuming = True
                 break
             if login and not login.endswith("[bot]"):
                 # A human comment intervened (e.g. the free quota probe), so a
                 # later notice cannot be attributed to this request.
                 break
+        if unreadable is not None and not non_consuming:
+            raise unreadable
         if not non_consuming:
             spent += 1
     return len(triggers), spent
@@ -409,7 +419,7 @@ def _trigger_state(comments: list[dict]) -> tuple[int, int]:
 # original body. Anything else is treated as unreadable, never guessed.
 _CR_EDITS_QUERY = (
     "query($id:ID!,$cursor:String){node(id:$id){... on IssueComment{"
-    "databaseId createdAt includesCreatedEdit "
+    "fullDatabaseId createdAt includesCreatedEdit "
     "userContentEdits(first:100,after:$cursor){"
     "pageInfo{hasNextPage endCursor}nodes{editedAt diff deletedAt}}}}}"
 )
@@ -430,8 +440,10 @@ def _cr_edit_page(
         raise RuntimeError(f"malformed userContentEdits page: {exc}") from exc
     if not isinstance(node, dict):
         raise RuntimeError("malformed userContentEdits page: node is not an object")
-    if node.get("databaseId") != expected_id:
-        raise RuntimeError("malformed userContentEdits page: databaseId mismatch")
+    # fullDatabaseId (BigInt, decimal string): databaseId is declared Int
+    # and REST comment ids already exceed its range (8.26e9 on #610).
+    if node.get("fullDatabaseId") != str(expected_id):
+        raise RuntimeError("malformed userContentEdits page: fullDatabaseId mismatch")
     if not isinstance(node.get("includesCreatedEdit"), bool):
         raise RuntimeError("malformed userContentEdits page: includesCreatedEdit is not boolean")
     if not isinstance(node.get("createdAt"), str) or not node["createdAt"]:
@@ -528,8 +540,11 @@ def _annotate_cr_edit_history(
                     ):
                         copy.pop("_edit_history_unreadable", None)
                         copy["_earliest_body"] = earliest["diff"]
-            except (RuntimeError, json.JSONDecodeError):
-                pass  # stays unreadable: fail closed at the matcher
+            except (RuntimeError, json.JSONDecodeError, subprocess.SubprocessError):
+                # Includes TimeoutExpired from a slow history lookup: the
+                # comment stays unreadable and fails closed only if it ends
+                # up decisive inside a trigger window.
+                pass
         annotated.append(copy)
     return annotated
 
