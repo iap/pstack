@@ -15,7 +15,9 @@ the head named by the latest Qodo review comment (marker and repo-scoped
 commit link), a successful Greptile check on the head, a clean non-no-op
 CodeRabbit review run on the current head unless the PR is bot-authored or an
 accepted same-repo stale disposition / fork evidence applies, the number of
-CodeRabbit review requests, the unchecked boxes in the PR
+CodeRabbit review requests (a rate-limit/skip reply CodeRabbit later edited
+into its review summary still discounts its attempt, via the comment's
+earliest edit-history body), the unchecked boxes in the PR
 body's ``## Bot review (gate)`` section, unresolved review threads, and that
 the round-ledger comment names the current head
 (same-repo PRs only; the ledger workflow does not publish for forks). Bot
@@ -49,6 +51,7 @@ import json
 import re
 import subprocess
 import sys
+from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
@@ -321,8 +324,31 @@ def _skip_notice(comment: dict) -> bool:
 
 
 def _non_consuming_notice(comment: dict) -> bool:
-    """True when CodeRabbit refused the request without reviewing anything."""
-    return _rate_limit_notice(comment) or _skip_notice(comment)
+    """True when CodeRabbit refused the request without reviewing anything.
+
+    CodeRabbit overwrites its rate-limit/skip reply with the successful
+    review summary on the same comment, so a current-body check alone misses
+    the refusal (#612). When fetch annotated the comment with its earliest
+    edit-history body, that body is matched too, under the same rules. A
+    comment whose decisive edit history could not be read raises instead of
+    guessing; _trigger_state defers that raise until the attribution window
+    ends without a verified notice, and main turns it into the could-not-run
+    exit, never a discount.
+    """
+    if _rate_limit_notice(comment) or _skip_notice(comment):
+        return True
+    earliest = comment.get("_earliest_body")
+    if isinstance(earliest, str) and earliest != str(comment.get("body") or ""):
+        original = {**comment, "body": earliest}
+        if _rate_limit_notice(original) or _skip_notice(original):
+            return True
+    if comment.get("_edit_history_unreadable"):
+        raise RuntimeError(
+            f"CodeRabbit comment {comment.get('id')} was edited and its edit "
+            "history is unreadable; cannot prove whether it was a "
+            "rate-limit/skip notice"
+        )
+    return False
 
 
 def _trigger_state(comments: list[dict]) -> tuple[int, int]:
@@ -339,6 +365,10 @@ def _trigger_state(comments: list[dict]) -> tuple[int, int]:
     The notice must also be attributable: a reply that arrives after another
     human comment (e.g. the free ``@coderabbitai rate limit`` probe) is not a
     rejection of this request, so it never discounts it.
+
+    A notice overwritten by a later successful summary still counts: fetch
+    annotates edited CodeRabbit comments with their earliest edit-history
+    body (#612), and the matchers read that body under the same rules.
     """
     ordered = sorted(
         comments,
@@ -358,18 +388,167 @@ def _trigger_state(comments: list[dict]) -> tuple[int, int]:
     for pos, index in enumerate(triggers):
         end = triggers[pos + 1] if pos + 1 < len(triggers) else len(ordered)
         non_consuming = False
+        unreadable: RuntimeError | None = None
         for c in ordered[index + 1:end]:
             login = _login(c)
-            if _non_consuming_notice(c):
+            try:
+                notice = _non_consuming_notice(c)
+            except RuntimeError as exc:
+                # Edit history unreadable: remember it, but keep scanning -
+                # a later reply in this window may still prove the refusal.
+                unreadable = unreadable or exc
+                continue
+            if notice:
                 non_consuming = True
                 break
             if login and not login.endswith("[bot]"):
                 # A human comment intervened (e.g. the free quota probe), so a
                 # later notice cannot be attributed to this request.
                 break
+        if unreadable is not None and not non_consuming:
+            raise unreadable
         if not non_consuming:
             spent += 1
     return len(triggers), spent
+
+
+# CodeRabbit posts its rate-limit/skip reply as a comment body and later
+# overwrites that same comment with the successful review summary, so the
+# refusal survives only in the comment's edit history (#612). GraphQL
+# ``userContentEdits`` is the only source for prior bodies (REST exposes
+# none); each node's ``diff`` is the full body snapshot after that edit, and
+# the creation node - present only when ``includesCreatedEdit`` - carries the
+# original body. Anything else is treated as unreadable, never guessed.
+_CR_EDITS_QUERY = (
+    "query($id:ID!,$cursor:String){node(id:$id){... on IssueComment{"
+    "fullDatabaseId createdAt includesCreatedEdit "
+    "userContentEdits(first:100,after:$cursor){"
+    "pageInfo{hasNextPage endCursor}nodes{editedAt diff deletedAt}}}}}"
+)
+
+
+def _cr_edit_page(
+    payload: object, expected_id: int, seen_cursors: set[str]
+) -> tuple[list[dict], str | None, dict]:
+    """Validate one userContentEdits page; return (nodes, next cursor, node facts).
+
+    Raises RuntimeError on any malformed shape, mirroring _threads_page, so
+    the caller can mark the comment's history unreadable instead of trusting
+    a partial read.
+    """
+    try:
+        node = payload["data"]["node"]  # type: ignore[index]
+    except (KeyError, TypeError) as exc:
+        raise RuntimeError(f"malformed userContentEdits page: {exc}") from exc
+    if not isinstance(node, dict):
+        raise RuntimeError("malformed userContentEdits page: node is not an object")
+    # fullDatabaseId (BigInt, decimal string): databaseId is declared Int
+    # and REST comment ids already exceed its range (8.26e9 on #610).
+    if node.get("fullDatabaseId") != str(expected_id):
+        raise RuntimeError("malformed userContentEdits page: fullDatabaseId mismatch")
+    if not isinstance(node.get("includesCreatedEdit"), bool):
+        raise RuntimeError("malformed userContentEdits page: includesCreatedEdit is not boolean")
+    if not isinstance(node.get("createdAt"), str) or not node["createdAt"]:
+        raise RuntimeError("malformed userContentEdits page: createdAt is not a string")
+    conn = node.get("userContentEdits")
+    if not isinstance(conn, dict):
+        raise RuntimeError("malformed userContentEdits page: connection is not an object")
+    nodes = conn.get("nodes")
+    if not isinstance(nodes, list) or not all(
+        isinstance(n, dict)
+        and isinstance(n.get("editedAt"), str)
+        and (n.get("diff") is None or isinstance(n.get("diff"), str))
+        and (n.get("deletedAt") is None or isinstance(n.get("deletedAt"), str))
+        for n in nodes
+    ):
+        raise RuntimeError("malformed userContentEdits page: nodes are malformed")
+    info = conn.get("pageInfo")
+    if not isinstance(info, dict) or not isinstance(info.get("hasNextPage"), bool):
+        raise RuntimeError("malformed userContentEdits page: pageInfo.hasNextPage is not boolean")
+    facts = {"includesCreatedEdit": node["includesCreatedEdit"], "createdAt": node["createdAt"]}
+    if not info["hasNextPage"]:
+        return nodes, None, facts
+    cursor = info.get("endCursor")
+    if not isinstance(cursor, str) or not cursor or cursor in seen_cursors:
+        raise RuntimeError("malformed userContentEdits page: missing or repeated endCursor")
+    seen_cursors.add(cursor)
+    return nodes, cursor, facts
+
+
+def _annotate_cr_edit_history(
+    comments: list[dict], gh_json: Callable[[list[str]], object]
+) -> list[dict]:
+    """Annotate edited CodeRabbit comments with their earliest body, fail-closed.
+
+    Only a CodeRabbit comment that was actually edited (``updated_at`` past
+    ``created_at``) and whose current body is not already a notice needs its
+    history; every other comment passes through untouched. A readable
+    history sets ``_earliest_body``; anything else (no node id, GraphQL
+    failure, malformed page, no creation edit, redacted earliest revision)
+    sets ``_edit_history_unreadable``, which _non_consuming_notice turns
+    into a could-not-run verdict only when the comment sits inside a
+    trigger's attribution window.
+    """
+    annotated: list[dict] = []
+    for comment in comments:
+        if not isinstance(comment, dict) or _login(comment) not in CODERABBIT_LOGINS:
+            annotated.append(comment)
+            continue
+        if _rate_limit_notice(comment) or _skip_notice(comment):
+            annotated.append(comment)
+            continue
+        created_at = str(comment.get("created_at") or "")
+        updated_at = str(comment.get("updated_at") or "")
+        if not created_at or not updated_at or created_at == updated_at:
+            annotated.append(comment)
+            continue
+        copy = {**comment, "_edit_history_unreadable": True}
+        node_id = str(comment.get("node_id") or "")
+        try:
+            expected_id = int(comment.get("id") or 0)
+        except (TypeError, ValueError):
+            expected_id = 0
+        if node_id and expected_id:
+            try:
+                edits: list[dict] = []
+                facts: dict = {}
+                cursor = ""
+                seen_cursors: set[str] = set()
+                for _ in range(100):
+                    args = [
+                        "gh", "api", "graphql", "-f", f"query={_CR_EDITS_QUERY}",
+                        "-F", f"id={node_id}",
+                    ]
+                    if cursor:
+                        args += ["-F", f"cursor={cursor}"]
+                    page_nodes, next_cursor, facts = _cr_edit_page(
+                        gh_json(args), expected_id, seen_cursors
+                    )
+                    edits.extend(page_nodes)
+                    if next_cursor is None:
+                        break
+                    cursor = next_cursor
+                else:
+                    raise RuntimeError("userContentEdits pagination exceeded 100 pages")
+                if facts.get("includesCreatedEdit") and edits:
+                    earliest = min(edits, key=lambda e: str(e.get("editedAt") or ""))
+                    # The creation node's editedAt is the comment's createdAt;
+                    # without that anchor the oldest snapshot is not proven
+                    # to be the body CodeRabbit first posted.
+                    if (
+                        earliest.get("editedAt") == facts.get("createdAt")
+                        and earliest.get("deletedAt") is None
+                        and isinstance(earliest.get("diff"), str)
+                    ):
+                        copy.pop("_edit_history_unreadable", None)
+                        copy["_earliest_body"] = earliest["diff"]
+            except (RuntimeError, json.JSONDecodeError, subprocess.SubprocessError):
+                # Includes TimeoutExpired from a slow history lookup: the
+                # comment stays unreadable and fails closed only if it ends
+                # up decisive inside a trigger window.
+                pass
+        annotated.append(copy)
+    return annotated
 
 
 def _override_problem(
@@ -1018,6 +1197,9 @@ def fetch_preview(pr: int, repo: str) -> list[str]:
              f"repos/{repo}/issues/{pr}/comments?per_page=100"]
         )
     )
+    # Preview counts attempts/spent like the gate, so it reads the same
+    # edit-history annotation (#612) before preview_lines runs.
+    comments = _annotate_cr_edit_history(comments, gh_json)
     runs = load_check_runs(
         gh_json(
             ["gh", "api", "--paginate", "--slurp", _check_runs_url(repo, head_sha)]
@@ -1736,11 +1918,6 @@ def fetch(
         comments_obj = comments_future.result()
         reviews_obj = reviews_future.result()
 
-    # Eligibility is read AFTER the batch: a PR can close, turn into a draft or
-    # move its head while the other reads are in flight, and .result() would
-    # only replay a cached response.
-    pull_obj = gh_json(["gh", "api", f"repos/{repo}/pulls/{pr}"])
-
     # Check runs paginate at 30 by default; `--slurp` keeps one array of pages.
     runs = load_check_runs(pages, pr)
 
@@ -1748,6 +1925,17 @@ def fetch(
 
     comment_pages: list[list[dict]] = comments_obj if isinstance(comments_obj, list) else [comments_obj]  # type: ignore[assignment]
     comments = [c for page in comment_pages for c in (page or [])]
+    # Annotate edit history HERE, before the eligibility read and every
+    # head/eligibility re-read below: the annotation makes extra GraphQL
+    # calls (each up to the gh_json timeout), and a push, close or draft
+    # flip landing during them must be caught by a later snapshot, never
+    # reported clean on stale state (#612 review rounds).
+    comments = _annotate_cr_edit_history(comments, gh_json)
+
+    # Eligibility is read AFTER the batch and after annotation: a PR can
+    # close, turn into a draft or move its head while the other reads are in
+    # flight, and .result() would only replay a cached response.
+    pull_obj = gh_json(["gh", "api", f"repos/{repo}/pulls/{pr}"])
     ledger_head = _ledger_head(comments)
     qodo_commit = _latest_qodo_commit(comments, repo)
     qodo_no_review = _ledger_no_review("Qodo", sha, comments)
@@ -1810,7 +1998,8 @@ def fetch(
 
     # The one standing CodeRabbit trigger is counted from whole-comment
     # requests; bot-quoted copies and a rate-limited or skipped retry consume no
-    # review, so only the requests themselves count.
+    # review, so only the requests themselves count. A refusal CodeRabbit
+    # later edited into its summary still discounts its attempt (#612).
     author_obj = pull.get("user")
     author = str(author_obj.get("login") or "").casefold() if isinstance(author_obj, dict) else ""
     bot_authored = author.endswith("[bot]")
